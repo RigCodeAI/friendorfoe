@@ -878,7 +878,7 @@ fn matches_traversal_or_null_single(text: &str) -> bool {
         return true;
     }
     let lower = text.to_ascii_lowercase();
-    if lower.contains("%00")
+    lower.contains("%00")
         || lower.contains("%2500")
         || lower.contains("../")
         || lower.contains("..\\")
@@ -888,10 +888,6 @@ fn matches_traversal_or_null_single(text: &str) -> bool {
         || lower.contains("%2e%2e")
         || lower.contains("..%2f")
         || lower.contains("..%5c")
-    {
-        return true;
-    }
-    false
 }
 
 /// Well-known sensitive files requested directly, with no `../` needed.
