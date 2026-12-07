@@ -14,8 +14,12 @@ run of every target.
 ## Ground rules
 
 - **No dependencies in the library.** `crates/friendorfoe` uses the standard
-  library only. Benchmarks and fuzz targets may depend on what they need.
-- **No unsafe code.** The workspace forbids it.
+  library only. The facade, bindings, benchmarks and fuzz targets may depend
+  on what they need.
+- **No unsafe code.** The workspace forbids it. Language bindings, whose
+  frameworks generate it, live outside the workspace under `bindings/`.
+- **Bindings convert, they do not detect.** Detection behaviour belongs in the
+  library; the facade and bindings only reshape data.
 - **No I/O in the library.** No sockets, files, environment variables, clocks
   or logging. Time comes in through the `Clock` trait and cryptography through
   `CryptoProvider`.

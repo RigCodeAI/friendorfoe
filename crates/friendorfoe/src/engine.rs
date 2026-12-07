@@ -347,6 +347,19 @@ impl SerialLease<'_> {
     pub fn key(&self) -> &str {
         &self.key
     }
+
+    /// Give up the RAII guard but keep the route held, returning its key.
+    ///
+    /// For hosts that cannot keep a borrow of the engine alive across the
+    /// upstream call (a language binding, a callback API). The caller must
+    /// pass the key to [`Engine::release_serial_key`] when the mutation ends.
+    #[must_use = "the route stays held until the key is released"]
+    pub fn detach(mut self) -> String {
+        let key = std::mem::take(&mut self.key);
+        // Nothing is left to release: skip the destructor.
+        std::mem::forget(self);
+        key
+    }
 }
 
 impl Drop for SerialLease<'_> {
@@ -1800,6 +1813,25 @@ mod tests {
         let third = engine.guard(&mut ctx, &req);
         assert!(third.blocking.is_none());
         assert!(third.lease.is_some());
+    }
+
+    #[test]
+    fn detached_lease_holds_the_route_until_its_key_is_released() {
+        let engine = engine_with(|p| {
+            p.serialized_routes = vec!["/api/credits/redeem".to_string()];
+        });
+        let req = view("POST", "/api/credits/redeem");
+        let mut ctx = engine.begin(&req, None, Mode::Enforce);
+
+        let key = engine
+            .guard(&mut ctx, &req)
+            .lease
+            .expect("first mutation takes the lease")
+            .detach();
+        assert!(engine.guard(&mut ctx, &req).blocking.is_some());
+
+        engine.release_serial_key(&key);
+        assert!(engine.guard(&mut ctx, &req).blocking.is_none());
     }
 
     #[test]

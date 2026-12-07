@@ -45,6 +45,29 @@ jobs:
           toolchain: "1.85"
       - run: cargo check -p friendorfoe --all-features
 
+  # The Python binding is its own workspace, built with maturin.
+  python:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: bindings/python
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: cargo fmt --check
+      - run: cargo clippy -- -D warnings
+      - run: python -m venv .venv
+      - run: .venv/bin/pip install maturin pytest mypy
+      - run: .venv/bin/maturin develop
+      - run: .venv/bin/pytest
+      # The type stubs must match what the extension module really exposes.
+      - run: .venv/bin/python -m mypy.stubtest friendorfoe
+
   evaluate:
     runs-on: ubuntu-latest
     steps:

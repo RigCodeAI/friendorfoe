@@ -1,0 +1,25 @@
+[package]
+name = "friendorfoe-python"
+description = "Python bindings for the friendorfoe detection library"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+license = "PolyForm-Shield-1.0.0"
+publish = false
+
+[lib]
+name = "_native"
+crate-type = ["cdylib"]
+
+[dependencies]
+friendorfoe-facade = { path = "../../crates/friendorfoe-facade" }
+pyo3 = { version = "0.30", features = ["abi3-py39"] }
+
+# Its own workspace: an extension module links against Python, so it is built
+# with maturin, not as part of `cargo build --workspace`.
+[workspace]
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"

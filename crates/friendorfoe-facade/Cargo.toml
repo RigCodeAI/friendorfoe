@@ -1,0 +1,17 @@
+[package]
+name = "friendorfoe-facade"
+description = "A flat, owned-data front door to friendorfoe with cryptography built in, for language bindings and simple hosts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version = "1.88"
+publish.workspace = true
+
+[dependencies]
+friendorfoe = { path = "../friendorfoe" }
+ed25519-dalek = { version = "3", default-features = false }
+hmac = "0.13"
+sha2 = "0.11"
+
+[lints]
+workspace = true
