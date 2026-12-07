@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Lets the release workflow rerun this suite against a tag.
+  workflow_call:
 
 permissions:
   contents: read
