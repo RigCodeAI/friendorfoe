@@ -1,0 +1,135 @@
+{
+  "policy_name": "logistics-depot-v1",
+  "version": "1.0.0",
+  "scope_route_prefix": "/api/v2/depots/",
+  "scope_route_suffix": "/manifest",
+  "principals": {
+    "CERT-LOG-WEST-1": {
+      "principal_id": "HAULER-W1",
+      "scope": "LOG-WEST",
+      "max_rows": 2
+    },
+    "CERT-LOG-EAST-1": {
+      "principal_id": "HAULER-E1",
+      "scope": "LOG-EAST",
+      "max_rows": 4
+    },
+    "CERT-LOG-HQ-1": {
+      "principal_id": "DEPOT-HQ",
+      "scope": "LOG-CENTRAL",
+      "max_rows": 5
+    }
+  },
+  "resource_scopes": {
+    "DEPOT-W01": "LOG-WEST",
+    "DEPOT-W02": "LOG-WEST",
+    "DEPOT-E01": "LOG-EAST",
+    "DEPOT-C01": "LOG-CENTRAL",
+    "DEPOT-CANARY-9": "CANARY"
+  },
+  "canary_markers": [
+    "DEPOT-CANARY-9",
+    "SHIPMENT-HONEYPOT-77",
+    "MANIFEST-GHOST-0",
+    "SEAL-999-TRAP"
+  ],
+  "sensitive_egress_values": [
+    {
+      "scope": "LOG-WEST",
+      "tokens": [
+        "W01-PHARMA-LOT-7",
+        "37.7749",
+        "-122.4194"
+      ]
+    },
+    {
+      "scope": "LOG-EAST",
+      "tokens": [
+        "E01-FUEL-RESERVE-9",
+        "38.9072",
+        "-77.0369"
+      ]
+    },
+    {
+      "scope": "LOG-CENTRAL",
+      "tokens": [
+        "C01-BONDED-VAULT-4",
+        "39.7392",
+        "-104.9903"
+      ]
+    }
+  ],
+  "command_routes": [
+    "/api/v2/diagnostics/traceroute",
+    "/api/v2/depot/shell-check"
+  ],
+  "twin_routes": [
+    {
+      "method": "GET",
+      "path": "/health",
+      "response_template": {
+        "status": "ok",
+        "role": "logistics-depot"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/depots/{depot_id}/manifest",
+      "response_template": {
+        "depot_id": "{depot_id}",
+        "scope": "LOG-WEST",
+        "seal_code": "{{session_token}}",
+        "lat": "{{watermarked_lat}}",
+        "lon": "{{watermarked_lon}}",
+        "tonnage": "{{watermarked_float}}",
+        "status": "READY"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v2/depots/{depot_id}/manifest",
+      "response_template": {
+        "ack": true,
+        "depot_id": "{depot_id}",
+        "seal_code": "{{session_token}}",
+        "status": "UPDATED"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/shipments/search",
+      "response_template": {
+        "items": [
+          {
+            "shipment_id": "SHP-SYN-101",
+            "scope": "LOG-WEST",
+            "lat": "{{watermarked_lat}}",
+            "lon": "{{watermarked_lon}}",
+            "weight_kg": "{{watermarked_float}}",
+            "status": "IN_TRANSIT"
+          }
+        ],
+        "count": 1
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/shipments",
+      "response_template": {
+        "ack": true,
+        "shipment_id": "{{session_token}}",
+        "status": "QUEUED"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/diagnostics/traceroute",
+      "response_template": {
+        "target": "{target}",
+        "output": "{{synthetic_traceroute}}"
+      }
+    }
+  ],
+  "sha256": "0e5cafb75ccf2ea710f04d614ea67dd01a89a78a26f265e254f141156def738c",
+  "hmac_sig": "aee6835ca8b42fc0f6ff0b2b5648ec663c030a7a2e4ddf2b757287885bd7f2b0"
+}
