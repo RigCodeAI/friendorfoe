@@ -6,12 +6,15 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## [0.2.0] - 2026-12-07
+
 ### Added
 
 - `friendorfoe-facade`: a flat, owned-data API (`Detector`, `check_request`,
   `check_response`) with HMAC-SHA256 and Ed25519 built in, plus `seal_policy`
   for computing a policy's digest and signature.
-- Python bindings over the facade, under `bindings/python`.
+- Python bindings over the facade, under `bindings/python`, published to PyPI
+  as `friendorfoe-detect` (import `friendorfoe`).
 - Release builds of the Python package for Linux, macOS and Windows, uploaded
   to PyPI when a version is tagged.
 - `SerialLease::detach`, for hosts that cannot hold a borrow of the engine

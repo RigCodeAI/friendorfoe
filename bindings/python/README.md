@@ -5,13 +5,14 @@ Tell good actors from bad ones, whether human or agent. This package runs the
 your Python process: you show it each request and the response that came back,
 and it returns findings. It performs no I/O of its own.
 
-It is not on PyPI yet. Build it from this directory with
-[maturin](https://www.maturin.rs) (needs a Rust toolchain, 1.88 or newer):
-
 ```bash
-pip install maturin
-maturin develop --release
+pip install friendorfoe-detect
 ```
+
+The PyPI package is named `friendorfoe-detect` (the plain name was too close
+to an unrelated project); the module you import is `friendorfoe`. Wheels are
+published for Linux, macOS and Windows on Python 3.9 and later. Elsewhere pip
+builds from source, which needs a Rust toolchain (1.88 or newer).
 
 ## Use
 

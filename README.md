@@ -210,8 +210,8 @@ if check.allowed:
     response = check.check_response(upstream_status, upstream_body)
 ```
 
-See [`bindings/python`](bindings/python/README.md). It is built from source
-with maturin for now; nothing is published to PyPI.
+Install it with `pip install friendorfoe-detect`; the module you import is
+`friendorfoe`. See [`bindings/python`](bindings/python/README.md).
 
 ## Workspace layout
 

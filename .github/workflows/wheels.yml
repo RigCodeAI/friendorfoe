@@ -43,7 +43,7 @@ jobs:
         working-directory: bindings/python
         run: |
           python -m pip install pytest
-          python -m pip install --no-index --find-links dist friendorfoe
+          python -m pip install --no-index --find-links dist friendorfoe-detect
           python -m pytest
       - uses: actions/upload-artifact@v4
         with:
