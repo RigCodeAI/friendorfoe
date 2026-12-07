@@ -12,6 +12,8 @@ follows [Semantic Versioning](https://semver.org/).
   `check_response`) with HMAC-SHA256 and Ed25519 built in, plus `seal_policy`
   for computing a policy's digest and signature.
 - Python bindings over the facade, under `bindings/python`.
+- Release builds of the Python package for Linux, macOS and Windows, uploaded
+  to PyPI when a version is tagged.
 - `SerialLease::detach`, for hosts that cannot hold a borrow of the engine
   across the upstream call.
 

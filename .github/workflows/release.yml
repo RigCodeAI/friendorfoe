@@ -1,8 +1,9 @@
 name: Release
 
-# Pushing a tag such as v0.1.0 reruns the full CI suite against that commit
-# and, if it passes, publishes a GitHub release with that version's changelog
-# section as the notes. Versions are chosen by hand: see CONTRIBUTING.md.
+# Pushing a tag such as v0.2.0 reruns the full CI suite against that commit,
+# builds the Python package for every platform, uploads it to PyPI and then
+# publishes a GitHub release with that version's changelog section as the
+# notes. Versions are chosen by hand: see CONTRIBUTING.md.
 on:
   push:
     tags: ["v*"]
@@ -11,7 +12,8 @@ permissions:
   contents: read
 
 jobs:
-  # Fail fast, before the long jobs, if the tag, Cargo.toml and changelog disagree.
+  # Fail fast, before the long jobs, if the tag, the manifests and the
+  # changelog disagree.
   check:
     runs-on: ubuntu-latest
     steps:
@@ -22,13 +24,42 @@ jobs:
     needs: check
     uses: ./.github/workflows/ci.yml
 
+  wheels:
+    needs: check
+    uses: ./.github/workflows/wheels.yml
+
+  # Uploads with PyPI trusted publishing: no token is stored. PyPI must list
+  # this repository, this workflow file and the `pypi` environment as a
+  # publisher for the `friendorfoe` project.
+  pypi:
+    needs: [ci, wheels]
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/friendorfoe/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist
+
+  # Last, so a GitHub release never exists without its PyPI package.
   publish:
-    needs: ci
+    needs: pypi
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
       - run: scripts/release-notes.sh "$GITHUB_REF_NAME" > notes.md
       - name: Create GitHub release
         env:
@@ -36,5 +67,5 @@ jobs:
         run: |
           prerelease=()
           case "$GITHUB_REF_NAME" in *-*) prerelease=(--prerelease) ;; esac
-          gh release create "$GITHUB_REF_NAME" --verify-tag \
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag \
             --title "$GITHUB_REF_NAME" --notes-file notes.md "${prerelease[@]}"

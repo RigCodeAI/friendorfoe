@@ -61,6 +61,8 @@ jobs:
           python-version: "3.12"
       - run: cargo fmt --check
       - run: cargo clippy -- -D warnings
+      - name: Packaged licence matches the repository's
+        run: cmp ../../LICENSE.md LICENSE.md
       - run: python -m venv .venv
       - run: .venv/bin/pip install maturin pytest mypy
       - run: .venv/bin/maturin develop

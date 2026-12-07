@@ -20,6 +20,19 @@ if [[ "$manifest" != "$version" ]]; then
   exit 1
 fi
 
+# The Python package is versioned with the library.
+python_manifest="$(sed -n '/^\[package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' "$root/bindings/python/Cargo.toml")"
+if [[ "$python_manifest" != "$version" ]]; then
+  echo "error: tag is $version but bindings/python/Cargo.toml says '$python_manifest'" >&2
+  exit 1
+fi
+
+# PyPI ships its own copy of the licence; it must match the repository's.
+if ! cmp -s "$root/LICENSE.md" "$root/bindings/python/LICENSE.md"; then
+  echo "error: bindings/python/LICENSE.md differs from LICENSE.md" >&2
+  exit 1
+fi
+
 # The section runs from "## X.Y.Z" or "## [X.Y.Z]" to the next "## " heading.
 notes="$(awk -v v="$version" '
   /^## / {
