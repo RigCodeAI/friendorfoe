@@ -1,0 +1,1 @@
+{"sub":"AMBER-1","sector":"NORTH-1","exp":1800003600,"act":"agent","max_calls":3,"scopes":["GET /api/v1/units/*"],"resource_ids":["AMBER-1"]}

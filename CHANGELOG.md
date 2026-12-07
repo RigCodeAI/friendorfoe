@@ -1,0 +1,41 @@
+# Changelog
+
+All notable changes are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project will
+follow [Semantic Versioning](https://semver.org/) from 0.1.0.
+
+## Unreleased
+
+### Added
+
+- The staged, I/O-free engine: `begin`, `screen`, `guard`, `evaluate_response`
+  and `evaluate_mirror`, plus `screen_upgrade` for WebSocket sessions.
+- `CustomLayer`, `CryptoProvider` and `Clock` traits for host-supplied
+  detection, cryptography and time.
+- Typed errors for JSON, hex, base64, JWT and policy loading.
+- Blind SQL-injection rules (time delays, numeric boolean tests, column-count
+  probes), a sensitive-file check, and binary-path and shell-call rules for
+  command injection.
+- Eight fuzz targets, a criterion benchmark suite, and an evaluator for the
+  public HttpParamsDataset.
+- A `test-util` feature exposing a reference crypto provider and sample policy.
+
+### Changed
+
+- Wire vocabulary is now product-neutral. Policy principals use `principal_id`
+  and `scope` (the earlier `unit_id` and `sector` still load); the partition
+  claim in tokens is `principal_scope` (`sector` still accepted). Findings are
+  reported as `resource_scope_violation` and `sensitive_value_egress`.
+- Certificate and session headers are declared by the policy
+  (`identity_headers`) and default to `X-Client-Cert` / `X-Principal-Cert`.
+- Per-session canary identifiers are an HMAC under a host-supplied key with a
+  host-chosen prefix, and are planted only once that key is set.
+- Decoy records come from a `DecoyFactory`; the default mirrors a neighbouring
+  record and carries no marker field.
+
+### Fixed
+
+- The JSON parser panicked on a `\u` escape followed by a multi-byte
+  character, and accepted a sign as a hex digit.
+- Score signals and error responses were remembered without limit inside a
+  scoring window, so a flood from one session cost growing time and memory.

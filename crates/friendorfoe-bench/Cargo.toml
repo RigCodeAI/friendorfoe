@@ -1,0 +1,21 @@
+[package]
+name = "friendorfoe-bench"
+description = "Performance benchmarks for friendorfoe"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version = "1.88"
+publish = false
+
+[dependencies]
+friendorfoe = { path = "../friendorfoe", features = ["test-util"] }
+
+[dev-dependencies]
+criterion = { version = "0.8", default-features = false }
+
+[[bench]]
+name = "engine"
+harness = false
+
+[lints]
+workspace = true

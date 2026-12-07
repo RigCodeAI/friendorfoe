@@ -1,0 +1,9 @@
+/target
+/fuzz/target
+/fuzz/corpus
+/fuzz/artifacts
+/fuzz/coverage
+/fuzz/*.log
+/eval-data/*/
+!/eval-data/README.md
+.DS_Store

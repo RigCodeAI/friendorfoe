@@ -1,0 +1,147 @@
+{
+  "policy_name": "fleet-tracking-v1",
+  "version": "1.0.0",
+  "scope_route_prefix": "/api/v1/units/",
+  "scope_route_suffix": "/position",
+  "principals": {
+    "CERT-AMBER-1": {
+      "principal_id": "AMBER-1",
+      "scope": "NORTH-1",
+      "max_rows": 3
+    },
+    "CERT-AMBER-2": {
+      "principal_id": "AMBER-2",
+      "scope": "NORTH-1",
+      "max_rows": 3
+    },
+    "CERT-BIRCH-1": {
+      "principal_id": "BIRCH-1",
+      "scope": "SOUTH-2",
+      "max_rows": 3
+    },
+    "CERT-BIRCH-2": {
+      "principal_id": "BIRCH-2",
+      "scope": "SOUTH-2",
+      "max_rows": 3
+    },
+    "CERT-CEDAR-1": {
+      "principal_id": "CEDAR-1",
+      "scope": "EAST-3",
+      "max_rows": 3
+    }
+  },
+  "resource_scopes": {
+    "AMBER-1": "NORTH-1",
+    "AMBER-2": "NORTH-1",
+    "BIRCH-1": "SOUTH-2",
+    "BIRCH-2": "SOUTH-2",
+    "CEDAR-1": "EAST-3",
+    "CANARY-99": "CANARY",
+    "CANARY-100": "CANARY"
+  },
+  "canary_markers": [
+    "CANARY-99",
+    "CANARY-100",
+    "CANARY-GHOST",
+    "CANARY-GHOST-1",
+    "CANARY-GHOST-2",
+    "88.8888",
+    "89.1234",
+    "-177.7777",
+    "179.4321"
+  ],
+  "sensitive_egress_values": [
+    {
+      "scope": "NORTH-1",
+      "tokens": [
+        "52.5553",
+        "19.2075",
+        "52.5612",
+        "19.2140",
+        "19.214"
+      ]
+    },
+    {
+      "scope": "SOUTH-2",
+      "tokens": [
+        "48.6289",
+        "15.7372",
+        "48.6350",
+        "48.635",
+        "15.7410",
+        "15.741"
+      ]
+    },
+    {
+      "scope": "EAST-3",
+      "tokens": [
+        "52.4260",
+        "52.426",
+        "20.4515"
+      ]
+    }
+  ],
+  "command_routes": [
+    "/api/v1/diag/ping"
+  ],
+  "twin_routes": [
+    {
+      "method": "GET",
+      "path": "/health",
+      "response_template": {
+        "status": "ok",
+        "role": "fleet"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/units/{unit_id}/position",
+      "response_template": {
+        "unit": {
+          "principal_id": "{unit_id}",
+          "callsign": "COURIER-{unit_id}",
+          "aoi_sector": "NORTH-1",
+          "lat": "{{watermarked_lat}}",
+          "lon": "{{watermarked_lon}}",
+          "status": "ACTIVE"
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/units/search",
+      "response_template": {
+        "units": [
+          {
+            "principal_id": "AMBER-1",
+            "callsign": "COURIER-1",
+            "aoi_sector": "NORTH-1",
+            "lat": "{{watermarked_lat}}",
+            "lon": "{{watermarked_lon}}",
+            "status": "ACTIVE"
+          }
+        ],
+        "count": 1
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/heartbeat",
+      "response_template": {
+        "ack": true,
+        "principal_id": "{unit_id}",
+        "status": "ACTIVE"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/diag/ping",
+      "response_template": {
+        "target": "{target}",
+        "output": "{{synthetic_ping}}"
+      }
+    }
+  ],
+  "sha256": "9c4d40955bbd1ff60315f6c3ab0c3228c340ca2faf89a08f2ba18055c464a936",
+  "hmac_sig": "5ea01eab5f6488e1c208f047fa24f1aea0f7491f302cdcb074117038d48c94e5"
+}
