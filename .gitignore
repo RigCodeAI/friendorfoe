@@ -7,3 +7,10 @@
 /eval-data/*/
 !/eval-data/README.md
 .DS_Store
+/bindings/python/target
+/bindings/python/python/friendorfoe/*.so
+/bindings/python/python/friendorfoe/*.pyd
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+.venv/

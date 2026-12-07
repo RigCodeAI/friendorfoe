@@ -155,16 +155,42 @@ cargo install cargo-fuzz
 fuzz/run.sh 60        # seconds per target; needs a nightly toolchain
 ```
 
+## Other languages
+
+The engine borrows its inputs and asks the host for cryptography, which suits
+Rust and little else. `friendorfoe-facade` wraps it for everyone else: owned
+data, two calls (`check_request`, then `check_response`), and HMAC and Ed25519
+supplied from the RustCrypto and dalek crates. It trades away custom layers,
+WebSocket frames, mirrored traffic and a replaceable clock; hosts that need
+those use the engine directly.
+
+Language bindings are thin layers over the facade. Python is the first:
+
+```python
+from friendorfoe import Detector
+
+detector = Detector(policy_json, policy_hmac_secret=secret)
+check = detector.check_request("GET", path, query=raw_query, headers=headers)
+if check.allowed:
+    response = check.check_response(upstream_status, upstream_body)
+```
+
+See [`bindings/python`](bindings/python/README.md). It is built from source
+with maturin for now; nothing is published to PyPI.
+
 ## Workspace layout
 
 | Path | Contents |
 |---|---|
 | `crates/friendorfoe` | The library |
+| `crates/friendorfoe-facade` | A flat, owned-data API with cryptography built in |
 | `crates/friendorfoe-bench` | Benchmarks and the dataset evaluator |
+| `bindings/python` | The Python package, built on the facade |
 | `fuzz` | Fuzz targets and seed inputs |
 | `eval-data` | Third-party evaluation data, fetched on demand |
 
-Minimum supported Rust version: 1.85 for the library (1.88 for the benchmarks).
+Minimum supported Rust version: 1.85 for the library; 1.88 for the facade, the
+Python binding and the benchmarks.
 
 ## Licence
 
