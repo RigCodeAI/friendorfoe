@@ -44,3 +44,19 @@ False positives on the benign set must stay at zero.
 Anything that reads untrusted bytes needs a fuzz target under `fuzz/`. If a
 fuzzer finds a crash, add the input to `fuzz/seeds/<target>/` and a unit test
 beside the fix.
+
+## Releasing
+
+Versions are chosen by a maintainer, never bumped automatically. Before 1.0 a
+minor release (`0.2.0`) may break the Rust API, the policy format, finding
+labels or what gets flagged; a patch release (`0.1.1`) may not.
+
+1. Set `version` under `[workspace.package]` in `Cargo.toml`.
+2. In `CHANGELOG.md`, rename `## Unreleased` to `## [X.Y.Z] - YYYY-MM-DD` and
+   add a fresh, empty `## Unreleased` above it.
+3. Check the two agree: `scripts/release-notes.sh vX.Y.Z` prints the notes.
+4. Commit, wait for CI on `main`, then tag that commit and push the tag:
+   `git tag vX.Y.Z && git push origin vX.Y.Z`.
+
+The tag starts the release workflow, which reruns CI against the tag and then
+publishes a GitHub release with that changelog section as its notes.
