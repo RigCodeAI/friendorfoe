@@ -62,7 +62,7 @@ fn sql_injection_in_a_raw_query_string_is_blocked() {
     let check = detector.check_request(request);
     assert_eq!(
         check.blocking.map(|f| f.reason).as_deref(),
-        Some("sqli_turn0_invariant")
+        Some("sql_injection")
     );
 }
 

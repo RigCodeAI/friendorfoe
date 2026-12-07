@@ -103,4 +103,5 @@ pytest
 
 ## Licence
 
+Copyright 2026 Cortex Coding, Corp. Licensed under
 [PolyForm Shield 1.0.0](https://github.com/RigCodeAI/friendorfoe/blob/main/LICENSE.md).

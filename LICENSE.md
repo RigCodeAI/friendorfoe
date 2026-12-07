@@ -2,6 +2,8 @@
 
 <https://polyformproject.org/licenses/shield/1.0.0>
 
+Required Notice: Copyright 2026 Cortex Coding, Corp. (https://github.com/RigCodeAI/friendorfoe)
+
 ## Acceptance
 
 In order to get any license under these terms, you must agree to them as both strict obligations and conditions to all your licenses.

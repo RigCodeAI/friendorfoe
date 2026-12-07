@@ -15,6 +15,12 @@ follows [Semantic Versioning](https://semver.org/).
 - `SerialLease::detach`, for hosts that cannot hold a borrow of the engine
   across the upstream call.
 
+### Changed
+
+- Injection findings are reported as `sql_injection` and `command_injection`
+  (previously `sqli_turn0_invariant` and `cmdi_turn0_invariant`).
+- The licence now carries its copyright notice.
+
 ## [0.1.0] - 2026-12-07
 
 ### Added
