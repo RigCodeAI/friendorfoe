@@ -26,8 +26,10 @@ decision.
 - **Observe before you enforce.** `Mode::Observe` records what would have been
   blocked without blocking anything.
 
-> **Status: pre-release.** The API and the policy wire format will change
-> before 0.1 is tagged. See [What is and is not validated](#what-is-and-is-not-validated).
+> **Status: early (0.x).** Released and usable, but the API, the policy format
+> and finding labels may change in any minor release; the
+> [changelog](CHANGELOG.md) records each one. See
+> [What is and is not validated](#what-is-and-is-not-validated).
 
 ## Quick start
 
@@ -79,6 +81,39 @@ cargo run -p friendorfoe --example screen_requests --features test-util
 
 Each layer can be run on its own with `Engine::screen_layers`, and you can add
 your own by implementing `CustomLayer`.
+
+## Telling a good agent from a bad one
+
+Being an agent is not an offence. The engine never blocks a caller for being
+automated; it asks two separate questions.
+
+**Who does the caller say it is?** Every request gets an actor class: `human`,
+`agent`, or whatever your policy names. It comes from the signed `act` claim
+of a bearer token, or from the principal's entry in the policy, and defaults
+to `human`. A token can also carry the scopes, resources and call budget the
+agent was issued.
+
+**Does it behave like that?** The stateful layers compare what the session
+does with what it declared:
+
+- A **declared agent** is expected to be fast and regular, so the tempo
+  signals do not count against it. It is held to its token instead: the
+  scopes, resources and number of calls it was granted, and the workflow
+  order and route transitions its role allows. Policies can give agents their
+  own behavioural envelope.
+- An **undeclared agent** is a session presenting itself as human while moving
+  like a machine: bursts at machine tempo, or the think-then-act rhythm of an
+  LLM working through a chain of routes. That mismatch is itself a signal.
+- **Either kind** is hostile once it does what no legitimate caller does:
+  replays a planted canary, reads outside its scope, enumerates identifiers,
+  fans out across resources or routes, or sends an injection payload.
+
+So a good agent is one that says what it is and stays inside what it was
+granted, and a bad one is caught by overstepping or by pretending. Two limits
+apply. The actor class is only as trustworthy as your tokens: sign them, and
+do not accept a class the client chose for itself. And the behavioural
+signals are [not yet validated on public data](#what-is-and-is-not-validated),
+so observe them before you enforce on them.
 
 ## Canaries and decoys
 
