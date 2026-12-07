@@ -60,7 +60,7 @@ def test_out_of_scope_read_is_blocked(detector):
 )
 def test_sql_injection_is_blocked_however_the_query_arrives(detector, query):
     check = detector.check_request("GET", "/api/v1/search", query=query)
-    assert check.blocking.reason == "sqli_turn0_invariant"
+    assert check.blocking.reason == "sql_injection"
 
 
 def test_headers_may_be_asgi_style_byte_pairs(detector):

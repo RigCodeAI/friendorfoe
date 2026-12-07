@@ -1947,7 +1947,7 @@ mod tests {
         for i in 0..10_000 {
             total = scorer.record_signal(
                 "flood",
-                "sqli_turn0_invariant",
+                "sql_injection",
                 80,
                 false,
                 Some(1000.0 + i as f64 * 0.001),

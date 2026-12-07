@@ -194,6 +194,7 @@ Python binding and the benchmarks.
 
 ## Licence
 
+Copyright 2026 Cortex Coding, Corp. Licensed under
 [PolyForm Shield 1.0.0](LICENSE.md). You may use, modify and redistribute
 `friendorfoe` for any purpose, including inside a company to defend its own
 systems, except to provide a product that competes with it or with a product

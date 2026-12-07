@@ -1043,25 +1043,25 @@ fn check_resource_scope(req: &InvariantInput<'_>) -> Option<InvariantResult> {
 /// CWE-78 OS command injection on configured command routes, any `target`
 /// parameter, and the universal patterns everywhere else.
 fn check_command_injection(req: &InvariantInput<'_>) -> Option<InvariantResult> {
-    let turn0 = || InvariantResult::deny("CWE-78", "cmdi_turn0_invariant", 80, Action::Divert);
+    let injection = || InvariantResult::deny("CWE-78", "command_injection", 80, Action::Divert);
     let universal =
         || InvariantResult::deny("CWE-78", "cmdi_universal_invariant", 80, Action::Divert);
 
     if req.policy.is_command_route(req.norm_path) {
         let found = req.query_params.iter().any(|(_, v)| matches_cmdi(v))
             || req.syntax_body_strings.iter().any(|s| matches_cmdi(s));
-        return found.then(turn0);
+        return found.then(injection);
     }
     for (k, v) in req.query_params {
         if k == "target" && matches_cmdi(v) {
-            return Some(turn0());
+            return Some(injection());
         }
         if matches_universal_cmdi(v) {
             return Some(universal());
         }
     }
     if body_target_has_cmdi(req) {
-        return Some(turn0());
+        return Some(injection());
     }
     req.syntax_body_strings
         .iter()
@@ -1092,7 +1092,7 @@ fn body_target_has_cmdi(req: &InvariantInput<'_>) -> bool {
 fn check_sql_injection(req: &InvariantInput<'_>) -> Option<InvariantResult> {
     let found = req.query_params.iter().any(|(_, v)| matches_sqli(v))
         || req.syntax_body_strings.iter().any(|s| matches_sqli(s));
-    found.then(|| InvariantResult::deny("CWE-89", "sqli_turn0_invariant", 80, Action::Divert))
+    found.then(|| InvariantResult::deny("CWE-89", "sql_injection", 80, Action::Divert))
 }
 
 /// CWE-22 direct sensitive-file reference in the path, query or non-exempt
