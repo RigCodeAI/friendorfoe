@@ -30,13 +30,13 @@ jobs:
 
   # Uploads with PyPI trusted publishing: no token is stored. PyPI must list
   # this repository, this workflow file and the `pypi` environment as a
-  # publisher for the `friendorfoe` project.
+  # publisher for the `friendorfoe-detect` project.
   pypi:
     needs: [ci, wheels]
     runs-on: ubuntu-latest
     environment:
       name: pypi
-      url: https://pypi.org/project/friendorfoe/
+      url: https://pypi.org/project/friendorfoe-detect/
     permissions:
       id-token: write
     steps:

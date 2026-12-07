@@ -123,11 +123,11 @@ checksum = "64cd1e32ddd350061ae6edb1b082d7c54915b5c672c389143b9a63403a109f24"
 
 [[package]]
 name = "friendorfoe"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "friendorfoe-facade"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ed25519-dalek",
  "friendorfoe",
@@ -137,7 +137,7 @@ dependencies = [
 
 [[package]]
 name = "friendorfoe-python"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "friendorfoe-facade",
  "pyo3",
