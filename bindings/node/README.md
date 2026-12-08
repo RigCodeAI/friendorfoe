@@ -5,14 +5,11 @@ Tell good actors from bad ones, whether human or agent. This package runs the
 your Node.js process: you show it each request and the response that came
 back, and it returns findings. It performs no I/O of its own.
 
-It is not on npm yet; until it is, build it from this directory (see
-[Develop](#develop)). Once published:
-
 ```bash
 npm install @rigcodeai/friendorfoe
 ```
 
-Prebuilt binaries will cover Linux (glibc and musl) and macOS on x64 and arm64, and
+Prebuilt binaries cover Linux (glibc and musl) and macOS on x64 and arm64, and
 Windows on x64. Node.js 18 or later. TypeScript types are included.
 
 ## Use
