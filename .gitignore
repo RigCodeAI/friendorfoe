@@ -14,3 +14,8 @@ __pycache__/
 .pytest_cache/
 .mypy_cache/
 .venv/
+/bindings/node/target
+/bindings/node/node_modules
+/bindings/node/npm
+/bindings/node/artifacts
+/bindings/node/*.node

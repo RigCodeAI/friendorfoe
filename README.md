@@ -199,7 +199,9 @@ supplied from the RustCrypto and dalek crates. It trades away custom layers,
 WebSocket frames, mirrored traffic and a replaceable clock; hosts that need
 those use the engine directly.
 
-Language bindings are thin layers over the facade. Python is the first:
+Language bindings are thin layers over the facade. There are two so far.
+
+Python:
 
 ```python
 from friendorfoe import Detector
@@ -213,6 +215,21 @@ if check.allowed:
 Install it with `pip install friendorfoe-detect`; the module you import is
 `friendorfoe`. See [`bindings/python`](bindings/python/README.md).
 
+Node.js, with TypeScript types:
+
+```js
+const { Detector } = require('friendorfoe')
+
+const detector = new Detector(policyJson, { policyHmacSecret: secret })
+const check = detector.checkRequest({ method, path, query, headers: req.headers })
+if (check.allowed) {
+  const response = check.checkResponse(upstreamStatus, upstreamBody)
+}
+```
+
+See [`bindings/node`](bindings/node/README.md). It is not on npm yet; build it
+from that directory for now.
+
 ## Workspace layout
 
 | Path | Contents |
@@ -221,11 +238,12 @@ Install it with `pip install friendorfoe-detect`; the module you import is
 | `crates/friendorfoe-facade` | A flat, owned-data API with cryptography built in |
 | `crates/friendorfoe-bench` | Benchmarks and the dataset evaluator |
 | `bindings/python` | The Python package, built on the facade |
+| `bindings/node` | The Node.js package, built on the facade |
 | `fuzz` | Fuzz targets and seed inputs |
 | `eval-data` | Third-party evaluation data, fetched on demand |
 
 Minimum supported Rust version: 1.85 for the library; 1.88 for the facade, the
-Python binding and the benchmarks.
+bindings and the benchmarks.
 
 ## Licence
 

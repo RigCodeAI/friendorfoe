@@ -1,0 +1,60 @@
+name: Node addons
+
+# Builds the Node.js addon for every supported platform. Called by the
+# release workflow; can also be run by hand to check packaging without
+# releasing anything.
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: bindings/node
+    shell: bash
+
+jobs:
+  addon:
+    name: addon (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # glibc builds link against 2.17 so they load on old distributions.
+          - { name: linux-x64-gnu, os: ubuntu-latest, target: x86_64-unknown-linux-gnu, flags: --use-napi-cross, test: native }
+          - { name: linux-arm64-gnu, os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, flags: --use-napi-cross, test: native }
+          - { name: linux-x64-musl, os: ubuntu-latest, target: x86_64-unknown-linux-musl, flags: --cross-compile, test: alpine }
+          - { name: linux-arm64-musl, os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, flags: --cross-compile, test: alpine }
+          - { name: darwin-arm64, os: macos-latest, target: aarch64-apple-darwin, flags: "", test: native }
+          - { name: darwin-x64, os: macos-latest, target: x86_64-apple-darwin, flags: "", test: none }
+          - { name: win32-x64-msvc, os: windows-latest, target: x86_64-pc-windows-msvc, flags: "", test: native }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      # cargo-zigbuild, which the napi CLI uses for musl, needs zig.
+      - if: contains(matrix.target, 'musl')
+        run: pip install ziglang cargo-zigbuild
+      - run: npm ci
+      - run: npx napi build --platform --release --target ${{ matrix.target }} ${{ matrix.flags }}
+      - name: Test the built addon
+        if: matrix.test == 'native'
+        run: npm test
+      - name: Test the built addon on Alpine
+        if: matrix.test == 'alpine'
+        working-directory: .
+        run: >
+          docker run --rm -v "$PWD:/repo" -w /repo/bindings/node node:22-alpine
+          node --test test/detector.test.js
+      - uses: actions/upload-artifact@v4
+        with:
+          name: addon-${{ matrix.name }}
+          path: bindings/node/friendorfoe.*.node
+          if-no-files-found: error

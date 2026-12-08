@@ -1,0 +1,41 @@
+{
+  "name": "friendorfoe",
+  "version": "0.2.0",
+  "description": "Tell good actors from bad ones, human or agent: detection for HTTP traffic, in-process",
+  "license": "SEE LICENSE IN LICENSE.md",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/RigCodeAI/friendorfoe.git",
+    "directory": "bindings/node"
+  },
+  "keywords": ["security", "detection", "waf", "api", "agents"],
+  "main": "index.js",
+  "types": "index.d.ts",
+  "files": ["index.js", "index.d.ts", "README.md", "LICENSE.md"],
+  "engines": {
+    "node": ">=18"
+  },
+  "napi": {
+    "binaryName": "friendorfoe",
+    "targets": [
+      "x86_64-unknown-linux-gnu",
+      "aarch64-unknown-linux-gnu",
+      "x86_64-unknown-linux-musl",
+      "aarch64-unknown-linux-musl",
+      "x86_64-apple-darwin",
+      "aarch64-apple-darwin",
+      "x86_64-pc-windows-msvc"
+    ]
+  },
+  "scripts": {
+    "build": "napi build --platform --release",
+    "build:debug": "napi build --platform",
+    "test": "node --test test/detector.test.js",
+    "typecheck": "tsc --noEmit -p test"
+  },
+  "devDependencies": {
+    "@napi-rs/cli": "^3.12.0",
+    "@types/node": "^22",
+    "typescript": "^5"
+  }
+}

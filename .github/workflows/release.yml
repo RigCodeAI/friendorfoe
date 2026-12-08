@@ -1,8 +1,8 @@
 name: Release
 
 # Pushing a tag such as v0.2.0 reruns the full CI suite against that commit,
-# builds the Python package for every platform, uploads it to PyPI and then
-# publishes a GitHub release with that version's changelog section as the
+# builds the Python and Node.js packages for every platform, uploads them to
+# PyPI and npm, and then publishes a GitHub release with that version's changelog section as the
 # notes. Versions are chosen by hand: see CONTRIBUTING.md.
 on:
   push:
@@ -28,6 +28,10 @@ jobs:
     needs: check
     uses: ./.github/workflows/wheels.yml
 
+  addons:
+    needs: check
+    uses: ./.github/workflows/node-addons.yml
+
   # Uploads with PyPI trusted publishing: no token is stored. PyPI must list
   # this repository, this workflow file and the `pypi` environment as a
   # publisher for the `friendorfoe-detect` project.
@@ -42,15 +46,57 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
+          pattern: wheel-*
           path: dist
           merge-multiple: true
       - uses: pypa/gh-action-pypi-publish@release/v1
         with:
           packages-dir: dist
 
-  # Last, so a GitHub release never exists without its PyPI package.
+  # Publishes the root npm package and one package per platform. Off until
+  # the repository variable NPM_PUBLISH is "true" and the `npm` environment
+  # holds an NPM_TOKEN secret allowed to publish them.
+  npm:
+    needs: [ci, addons]
+    if: vars.NPM_PUBLISH == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: npm
+      url: https://www.npmjs.com/package/friendorfoe
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: bindings/node
+    env:
+      NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      NPM_CONFIG_PROVENANCE: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: addon-*
+          path: bindings/node/artifacts
+          merge-multiple: true
+      - run: npx napi create-npm-dirs
+      - run: npx napi artifacts --output-dir artifacts
+      - name: Ship the licence with every platform package
+        run: for dir in npm/*/; do cp LICENSE.md "$dir"; done
+      # Publishes the platform packages and lists them as optional
+      # dependencies of the root package.
+      - run: npx napi pre-publish -t npm
+      - run: npm publish --access public
+
+  # Last, so a GitHub release never exists without its packages.
   publish:
-    needs: pypi
+    needs: [pypi, npm]
+    if: ${{ !cancelled() && needs.pypi.result == 'success' && (needs.npm.result == 'success' || needs.npm.result == 'skipped') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -58,6 +104,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
+          pattern: wheel-*
           path: dist
           merge-multiple: true
       - run: scripts/release-notes.sh "$GITHUB_REF_NAME" > notes.md
