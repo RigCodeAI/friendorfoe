@@ -218,7 +218,7 @@ Install it with `pip install friendorfoe-detect`; the module you import is
 Node.js, with TypeScript types:
 
 ```js
-const { Detector } = require('friendorfoe')
+const { Detector } = require('@rigcodeai/friendorfoe')
 
 const detector = new Detector(policyJson, { policyHmacSecret: secret })
 const check = detector.checkRequest({ method, path, query, headers: req.headers })

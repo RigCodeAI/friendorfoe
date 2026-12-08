@@ -74,9 +74,13 @@ twice, so a release that fails after an upload is fixed by releasing the next
 patch version.
 
 The npm upload runs only when the repository variable `NPM_PUBLISH` is `true`.
-It needs an `npm` environment holding an `NPM_TOKEN` secret that may publish
-`friendorfoe` and its per-platform packages (`friendorfoe-linux-x64-gnu` and
-so on).
+It stores no token: each npm package (`@rigcodeai/friendorfoe` and one per
+platform, such as `@rigcodeai/friendorfoe-linux-x64-gnu`) must list this
+repository, `release.yml` and the `npm` environment as a trusted publisher.
+npm only allows that for packages that already exist, so the first version is
+published once by hand with `scripts/npm-first-publish.sh`. A new trusted
+publisher expires unless it is used within two days, so add them shortly
+before the release that will use them.
 
 To check packaging without releasing, run the Wheels or Node addons workflow
 by hand from the Actions tab.

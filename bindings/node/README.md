@@ -9,7 +9,7 @@ It is not on npm yet; until it is, build it from this directory (see
 [Develop](#develop)). Once published:
 
 ```bash
-npm install friendorfoe
+npm install @rigcodeai/friendorfoe
 ```
 
 Prebuilt binaries will cover Linux (glibc and musl) and macOS on x64 and arm64, and
@@ -18,7 +18,7 @@ Windows on x64. Node.js 18 or later. TypeScript types are included.
 ## Use
 
 ```js
-const { Detector } = require('friendorfoe')
+const { Detector } = require('@rigcodeai/friendorfoe')
 
 const detector = new Detector(policyJson, { policyHmacSecret: secret })
 
@@ -67,7 +67,7 @@ carrying a SHA-256 digest of its own contents, and loading fails if the digest
 does not match. After writing or editing one, seal it:
 
 ```js
-const { sealPolicy } = require('friendorfoe')
+const { sealPolicy } = require('@rigcodeai/friendorfoe')
 
 const sealed = sealPolicy(policyJson, hmacSecret)   // the secret is optional
 ```

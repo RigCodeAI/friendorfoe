@@ -53,30 +53,31 @@ jobs:
         with:
           packages-dir: dist
 
-  # Publishes the root npm package and one package per platform. Off until
-  # the repository variable NPM_PUBLISH is "true" and the `npm` environment
-  # holds an NPM_TOKEN secret allowed to publish them.
+  # Publishes the root npm package and one package per platform, by npm
+  # trusted publishing: no token is stored. Each of those packages must list
+  # this repository, this workflow file and the `npm` environment as a trusted
+  # publisher. Off until the repository variable NPM_PUBLISH is "true", because
+  # the packages must first be published once by hand
+  # (scripts/npm-first-publish.sh).
   npm:
     needs: [ci, addons]
     if: vars.NPM_PUBLISH == 'true'
     runs-on: ubuntu-latest
     environment:
       name: npm
-      url: https://www.npmjs.com/package/friendorfoe
+      url: https://www.npmjs.com/package/@rigcodeai/friendorfoe
     permissions:
       contents: read
       id-token: write
     defaults:
       run:
         working-directory: bindings/node
-    env:
-      NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-      NPM_CONFIG_PROVENANCE: "true"
     steps:
       - uses: actions/checkout@v4
+      # Trusted publishing needs npm 11.5.1 or later.
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           registry-url: https://registry.npmjs.org
       - run: npm ci
       - uses: actions/download-artifact@v4
@@ -88,10 +89,15 @@ jobs:
       - run: npx napi artifacts --output-dir artifacts
       - name: Ship the licence with every platform package
         run: for dir in npm/*/; do cp LICENSE.md "$dir"; done
-      # Publishes the platform packages and lists them as optional
-      # dependencies of the root package.
-      - run: npx napi pre-publish -t npm
-      - run: npm publish --access public
+      # Lists the platform packages as optional dependencies of the root one.
+      - run: npx napi pre-publish -t npm --skip-optional-publish
+      # Platform packages first, so the root never points at a missing one.
+      - name: Publish
+        run: |
+          for dir in npm/*/; do
+            (cd "$dir" && npm publish --access public)
+          done
+          npm publish --access public
 
   # Last, so a GitHub release never exists without its packages.
   publish:
