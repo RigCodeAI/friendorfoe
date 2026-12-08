@@ -1,0 +1,37 @@
+# A runnable demonstration: Envoy, the sidecar, and a stand-in upstream.
+#
+#   docker compose -f integrations/envoy/example/docker-compose.yaml up --build
+#
+# then send requests to http://localhost:8080. smoke.sh does this for you.
+
+services:
+  envoy:
+    image: envoyproxy/envoy:v1.35-latest
+    command: ["envoy", "-c", "/etc/envoy/envoy.yaml", "--log-level", "warn"]
+    volumes:
+      - ./envoy.yaml:/etc/envoy/envoy.yaml:ro
+    ports:
+      - "${FRIENDORFOE_DEMO_PORT:-8080}:8080"
+    depends_on: [friendorfoe, upstream]
+
+  friendorfoe:
+    build:
+      context: ../../..
+      dockerfile: integrations/envoy/Dockerfile
+    environment:
+      FRIENDORFOE_POLICY: /etc/friendorfoe/policy.json
+      # The sidecar observes unless told to enforce.
+      FRIENDORFOE_MODE: ${FRIENDORFOE_MODE:-enforce}
+      # Demonstration values. Real keys come from your secret store.
+      FRIENDORFOE_SESSION_CANARY_KEY: demo-only-session-canary-key-0001
+      FRIENDORFOE_SESSION_CANARY_PREFIX: ORD-
+      # Names the reason in a response header. Leave off in production.
+      FRIENDORFOE_EXPOSE_REASON: "true"
+    volumes:
+      - ./policy.json:/etc/friendorfoe/policy.json:ro
+
+  upstream:
+    image: python:3.13-alpine
+    command: ["python", "-u", "/srv/upstream.py"]
+    volumes:
+      - ./upstream.py:/srv/upstream.py:ro

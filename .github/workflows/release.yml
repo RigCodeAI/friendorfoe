@@ -32,11 +32,15 @@ jobs:
     needs: check
     uses: ./.github/workflows/node-addons.yml
 
+  envoy:
+    needs: check
+    uses: ./.github/workflows/envoy.yml
+
   # Uploads with PyPI trusted publishing: no token is stored. PyPI must list
   # this repository, this workflow file and the `pypi` environment as a
   # publisher for the `friendorfoe-detect` project.
   pypi:
-    needs: [ci, wheels]
+    needs: [ci, wheels, envoy]
     runs-on: ubuntu-latest
     environment:
       name: pypi
@@ -60,7 +64,7 @@ jobs:
   # the packages must first be published once by hand
   # (scripts/npm-first-publish.sh).
   npm:
-    needs: [ci, addons]
+    needs: [ci, addons, envoy]
     if: vars.NPM_PUBLISH == 'true'
     runs-on: ubuntu-latest
     environment:

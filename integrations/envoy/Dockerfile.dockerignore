@@ -1,0 +1,9 @@
+# Send only what the build reads.
+*
+!Cargo.toml
+!LICENSE.md
+!crates
+!integrations/envoy/Cargo.toml
+!integrations/envoy/Cargo.lock
+!integrations/envoy/src
+**/target

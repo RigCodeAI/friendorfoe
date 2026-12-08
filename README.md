@@ -230,6 +230,18 @@ if (check.allowed) {
 Install it with `npm install @rigcodeai/friendorfoe`. See
 [`bindings/node`](bindings/node/README.md).
 
+## In front of a service you cannot change
+
+The [Envoy sidecar](integrations/envoy/README.md) runs the library behind
+Envoy's external-processing filter, so it can sit in front of a service in any
+language without touching the service's code. It refuses what the policy
+forbids, adds decoys to responses, and reports every finding as a JSON line.
+It observes by default and enforces when told to.
+
+```bash
+integrations/envoy/example/smoke.sh   # Envoy, the sidecar and a stand-in app, in Docker
+```
+
 ## Workspace layout
 
 | Path | Contents |
@@ -239,11 +251,12 @@ Install it with `npm install @rigcodeai/friendorfoe`. See
 | `crates/friendorfoe-bench` | Benchmarks and the dataset evaluator |
 | `bindings/python` | The Python package, built on the facade |
 | `bindings/node` | The Node.js package, built on the facade |
+| `integrations/envoy` | The Envoy external-processing sidecar, built on the facade |
 | `fuzz` | Fuzz targets and seed inputs |
 | `eval-data` | Third-party evaluation data, fetched on demand |
 
 Minimum supported Rust version: 1.85 for the library; 1.88 for the facade, the
-bindings and the benchmarks.
+bindings, the Envoy sidecar and the benchmarks.
 
 ## Licence
 

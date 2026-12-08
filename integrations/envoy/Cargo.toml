@@ -1,0 +1,28 @@
+[package]
+name = "friendorfoe-envoy"
+description = "Envoy external-processing sidecar for the friendorfoe detection library"
+version = "0.2.0"
+edition = "2021"
+rust-version = "1.88"
+license = "PolyForm-Shield-1.0.0"
+publish = false
+
+[dependencies]
+friendorfoe-facade = { path = "../../crates/friendorfoe-facade" }
+envoy-types = "0.8"
+tonic = "0.14"
+tonic-health = "0.14"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "net", "sync"] }
+tokio-stream = { version = "0.1", features = ["net"] }
+
+# Its own workspace: the sidecar brings an async runtime and a gRPC stack
+# that the library workspace should never have to build or lock.
+[workspace]
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

@@ -11,6 +11,12 @@ follows [Semantic Versioning](https://semver.org/).
 - Node.js bindings over the facade, with TypeScript types, under
   `bindings/node`, published to npm as `@rigcodeai/friendorfoe` with prebuilt
   binaries for Linux, macOS and Windows.
+- An Envoy external-processing (`ext_proc`) sidecar under
+  `integrations/envoy`, with a container image definition, an example Envoy
+  configuration and a test that runs it behind a real Envoy. It refuses
+  blocked requests and responses, adds decoys to response bodies, reports
+  findings as JSON lines, reloads its policy on `SIGHUP`, and observes unless
+  set to enforce.
 
 ## [0.2.0] - 2026-12-07
 
