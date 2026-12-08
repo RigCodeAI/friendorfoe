@@ -3,9 +3,10 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::clock::SharedClock;
+use crate::horizon::{HorizonTracker, HorizonUsage};
 use crate::invariants::get_header_ci;
 use crate::policy::{
-    BehavioralEnvelope, ClientClass, IdentityHeaders, PolicyConfig, PolicyPrincipal,
+    BehavioralEnvelope, ClientClass, IdentityHeaders, LongHorizon, PolicyConfig, PolicyPrincipal,
     MAX_STEP_UP_TTL_SECONDS,
 };
 use crate::sha256::sha256_hex;
@@ -310,22 +311,27 @@ struct ValidTrafficEntry {
     is_write: bool,
 }
 
+/// What counts as one resource: the lowercased canonical path, plus the query
+/// parameters in sorted order when there are any.
+fn resource_key(canon_lower: &str, query_params: &[(String, String)]) -> String {
+    if query_params.is_empty() {
+        return canon_lower.to_string();
+    }
+    let mut sorted_q = query_params.to_vec();
+    sorted_q.sort();
+    let q_str: Vec<String> = sorted_q
+        .iter()
+        .map(|(k, v)| format!("{}={}", k.to_ascii_lowercase(), v.to_ascii_lowercase()))
+        .collect();
+    format!("{}?{}", canon_lower, q_str.join("&"))
+}
+
 impl ValidTrafficEntry {
     fn new(ts: f64, step: &TrafficStep<'_>) -> Self {
         let canon = PolicyConfig::canonicalize_route_path(step.path);
         let canon_lower = canon.to_ascii_lowercase();
         let route_template = normalize_route_template(&canon);
-        let mut sorted_q = step.query_params.to_vec();
-        sorted_q.sort();
-        let resource_key = if sorted_q.is_empty() {
-            canon_lower.clone()
-        } else {
-            let q_str: Vec<String> = sorted_q
-                .iter()
-                .map(|(k, v)| format!("{}={}", k.to_ascii_lowercase(), v.to_ascii_lowercase()))
-                .collect();
-            format!("{}?{}", canon_lower, q_str.join("&"))
-        };
+        let resource_key = resource_key(&canon_lower, step.query_params);
         let method = step.method.to_ascii_uppercase();
         let is_write = matches!(method.as_str(), "POST" | "PUT" | "PATCH" | "DELETE");
         Self {
@@ -536,6 +542,42 @@ fn envelope_candidates(
     candidates
 }
 
+/// Every long-window budget the principal is currently over, with its score.
+fn long_horizon_candidates(usage: &HorizonUsage, rules: &LongHorizon) -> Vec<(&'static str, i32)> {
+    let mut candidates = Vec::new();
+    if rules.max_distinct_resources > 0 && usage.distinct_resources > rules.max_distinct_resources {
+        candidates.push(("long_horizon_resource_budget", rules.score));
+    }
+    if rules.max_requests > 0 && usage.requests > rules.max_requests as u64 {
+        candidates.push(("long_horizon_request_budget", rules.score));
+    }
+    if rules.max_response_rows > 0 && usage.response_rows > rules.max_response_rows as u64 {
+        candidates.push(("long_horizon_row_budget", rules.score));
+    }
+    candidates
+}
+
+/// Signal an off-path review raises for a principal whose requests keep
+/// reaching for resources it has not touched before.
+pub const SUSTAINED_ENUMERATION: &str = "sustained_enumeration";
+
+/// One principal's long-window record, as an off-path review judged it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionReview {
+    pub principal_id: String,
+    /// The session the principal was last seen under, which is what a
+    /// diversion applies to.
+    pub session_hash: String,
+    pub window_seconds: u64,
+    pub usage: HorizonUsage,
+    /// What the review found. Empty when the record looks ordinary.
+    pub findings: Vec<&'static str>,
+    /// The session's score after the review.
+    pub score: i32,
+    /// True when the session is diverted, by this review or already.
+    pub diverted: bool,
+}
+
 /// Result of evaluating a syntactically clean `200 OK` request against a policy's `BehavioralEnvelope`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValidTrafficVerdict {
@@ -680,6 +722,8 @@ pub struct TrafficStep<'a> {
     pub method: &'a str,
     pub path: &'a str,
     pub query_params: &'a [(String, String)],
+    /// Rows in the response, counted against the long-window row budget.
+    pub response_rows: usize,
 }
 
 /// 30-second sliding-window behavioral scorer with sticky shunting (TTL 900s).
@@ -720,6 +764,7 @@ pub struct BehavioralScorer {
     presence_proofs: HashMap<String, f64>,
     token_call_counts: HashMap<String, usize>,
     token_call_order: VecDeque<String>,
+    horizon: HorizonTracker,
     clock: SharedClock,
 }
 
@@ -758,6 +803,7 @@ impl BehavioralScorer {
             presence_proofs: HashMap::new(),
             token_call_counts: HashMap::new(),
             token_call_order: VecDeque::new(),
+            horizon: HorizonTracker::new(),
         }
     }
 
@@ -1537,9 +1583,26 @@ impl BehavioralScorer {
                 envelope.workflow_lookback_seconds as f64,
             );
         }
+        // Long-window budgets follow the principal, not the session, so a
+        // caller cannot reset them by presenting a fresh token.
+        let long_usage = principal
+            .filter(|_| is_verified_friendly && envelope.long_horizon.is_enabled())
+            .map(|p| {
+                self.horizon.record(
+                    &p.principal_id,
+                    session_hash,
+                    &entry.resource_key,
+                    step.response_rows,
+                    &envelope.long_horizon,
+                    ts,
+                )
+            });
         let stats = self.record_valid_step(session_hash, entry, cutoff);
-        let candidates =
+        let mut candidates =
             envelope_candidates(&stats, envelope, is_authorized_agent, non_console_client);
+        if let Some(usage) = long_usage {
+            candidates.extend(long_horizon_candidates(&usage, &envelope.long_horizon));
+        }
         let newly_triggered = self.unfired_envelope_signals(session_hash, candidates, cutoff, ts);
 
         let charge = Charge::for_enforcing(enforce_shunt);
@@ -1595,6 +1658,98 @@ impl BehavioralScorer {
             canon_path_lower: entry.canon_path_lower.clone(),
             route_template_lower: entry.route_template.to_ascii_lowercase(),
         });
+    }
+
+    /// Judge every tracked principal's long-window record, away from the
+    /// request path. A host calls this on a timer.
+    ///
+    /// A principal is flagged with [`SUSTAINED_ENUMERATION`] when it has made
+    /// enough requests for the policy's review rule to apply and nearly all of
+    /// them reached for a resource it had not touched in the window. With
+    /// `enforce`, a flagged principal's latest session is scored, which diverts
+    /// it at the policy's default review score.
+    pub fn review_principals(&mut self, enforce: bool, now: Option<f64>) -> Vec<SessionReview> {
+        let ts = now.unwrap_or_else(|| self.clock.now_unix_secs());
+        let mut reviews = Vec::new();
+        for record in self.horizon.usages(ts) {
+            let rules = record.rules;
+            let flagged = rules.review_min_requests > 0
+                && record.usage.requests >= rules.review_min_requests as u64
+                && record.usage.novelty_percent() >= rules.review_min_novelty_percent;
+            let session = record.session_hash.as_str();
+            let already_shunted = self.is_shunted(session, Some(ts));
+            // One review finding per scoring window: reviews that run more
+            // often than the window must not stack into a diversion.
+            let already_scored = self
+                .prune_signals(session, ts)
+                .iter()
+                .any(|(_, name, _)| name == SUSTAINED_ENUMERATION);
+            let score = if flagged && enforce && !already_shunted && !already_scored {
+                self.record_signal(
+                    session,
+                    SUSTAINED_ENUMERATION,
+                    rules.review_score,
+                    true,
+                    Some(ts),
+                )
+            } else {
+                self.get_score(session, Some(ts))
+            };
+            reviews.push(SessionReview {
+                diverted: self.is_shunted(session, Some(ts)),
+                principal_id: record.principal_id,
+                session_hash: record.session_hash,
+                window_seconds: rules.window_seconds,
+                usage: record.usage,
+                findings: if flagged {
+                    vec![SUSTAINED_ENUMERATION]
+                } else {
+                    Vec::new()
+                },
+                score,
+            });
+        }
+        reviews
+    }
+
+    /// Long-window budgets this request would break if it were served, judged
+    /// before the upstream call and without counting the request.
+    ///
+    /// The budgets are also scored when a response comes back, but a diversion
+    /// lapses after `shunt_ttl`. Without this check a principal that is over
+    /// budget would get one more request served each time it did.
+    pub fn long_horizon_precheck(
+        &mut self,
+        principal_id: &str,
+        step: &TrafficStep<'_>,
+        rules: &LongHorizon,
+        now: Option<f64>,
+    ) -> Vec<&'static str> {
+        let ts = now.unwrap_or_else(|| self.clock.now_unix_secs());
+        let canon_lower = PolicyConfig::canonicalize_route_path(step.path).to_ascii_lowercase();
+        let key = resource_key(&canon_lower, step.query_params);
+        let Some((usage, novel)) = self.horizon.peek(principal_id, &key, ts) else {
+            return Vec::new();
+        };
+        let mut broken = Vec::new();
+        if rules.max_distinct_resources > 0
+            && usage.distinct_resources + usize::from(novel) > rules.max_distinct_resources
+        {
+            broken.push("long_horizon_resource_budget");
+        }
+        if rules.max_requests > 0 && usage.requests >= rules.max_requests as u64 {
+            broken.push("long_horizon_request_budget");
+        }
+        // Rows in the coming response are unknown, so this one only looks back.
+        if rules.max_response_rows > 0 && usage.response_rows > rules.max_response_rows as u64 {
+            broken.push("long_horizon_row_budget");
+        }
+        broken
+    }
+
+    /// Principals with a long-window record.
+    pub fn tracked_principals(&self) -> usize {
+        self.horizon.len()
     }
 
     /// Add one step to the session's sliding window, dropping entries older than
@@ -1840,6 +1995,7 @@ mod tests {
                     method: "GET",
                     path: "/api/v1/units/AMBER-1/position",
                     query_params: &[],
+                    response_rows: 0,
                 },
                 &env,
                 true,
@@ -1869,6 +2025,7 @@ mod tests {
                     method: "GET",
                     path: &path,
                     query_params: &[],
+                    response_rows: 0,
                 },
                 &env,
                 true,
@@ -1899,6 +2056,7 @@ mod tests {
                     method: "GET",
                     path: &path,
                     query_params: &[],
+                    response_rows: 0,
                 },
                 &env,
                 false,
@@ -1950,6 +2108,7 @@ mod tests {
                 method: "GET",
                 path: "/api/v1/plc/status",
                 query_params: &[],
+                response_rows: 0,
             },
             &env,
             true,
@@ -2048,6 +2207,7 @@ mod tests {
                 method: "GET",
                 path: "/api/v1/plc/status",
                 query_params: &[],
+                response_rows: 0,
             },
             &env,
             true,
@@ -2083,6 +2243,7 @@ mod tests {
                 method: "GET",
                 path: "/api/v1/plc/status",
                 query_params: &[],
+                response_rows: 0,
             },
             &env,
             true,
@@ -2124,6 +2285,7 @@ mod tests {
                     method: "GET",
                     path: "/api/v1/units/AMBER-1/position",
                     query_params: &[],
+                    response_rows: 0,
                 },
                 &env,
                 true,
@@ -2165,6 +2327,7 @@ mod tests {
                     method: "GET",
                     path: route,
                     query_params: &[],
+                    response_rows: 0,
                 },
                 &env,
                 true,
@@ -2199,6 +2362,7 @@ mod tests {
                     method: "GET",
                     path: route,
                     query_params: &[],
+                    response_rows: 0,
                 },
                 &env,
                 true,
@@ -2260,6 +2424,7 @@ mod tests {
                     method: "GET",
                     path: route,
                     query_params: &[],
+                    response_rows: 0,
                 },
                 &env,
                 true,
@@ -2288,6 +2453,7 @@ mod tests {
                     method: "GET",
                     path: route,
                     query_params: &[],
+                    response_rows: 0,
                 },
                 &env,
                 true,
@@ -2317,6 +2483,7 @@ mod tests {
                     method: "GET",
                     path: route,
                     query_params: &[],
+                    response_rows: 0,
                 },
                 &env,
                 true,
@@ -2350,6 +2517,7 @@ mod tests {
                     method: "GET",
                     path: route,
                     query_params: &[],
+                    response_rows: 0,
                 },
                 &env,
                 true,
@@ -2383,6 +2551,7 @@ mod tests {
                     method: "GET",
                     path: route,
                     query_params: &[],
+                    response_rows: 0,
                 },
                 &env,
                 true,
@@ -2578,6 +2747,7 @@ mod tests {
                     method,
                     path,
                     query_params: &[],
+                    response_rows: 0,
                 },
                 envelope,
                 true,
@@ -2725,6 +2895,7 @@ mod tests {
             method: "GET",
             path,
             query_params: &[],
+            response_rows: 0,
         }
     }
 

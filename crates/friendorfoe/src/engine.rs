@@ -52,7 +52,7 @@ use crate::policy::{ClientClass, PolicyConfig, PolicyPrincipal};
 use crate::sha256::sha256_hex;
 use crate::shunt::{
     compute_bound_session_hash, is_authorized_agent, verified_identity_key, BehavioralScorer,
-    Caller, Charge, SessionHash, TrafficStep,
+    Caller, Charge, SessionHash, SessionReview, TrafficStep,
 };
 
 pub const MAX_OWNED_RESOURCES: usize = 10_000;
@@ -1045,13 +1045,15 @@ impl Engine {
 
         // Built-in layers, in evaluation order. A later layer never runs once an
         // earlier one blocks, which matters for the layers that keep state.
-        const BUILT_IN: [ScreenStep; 8] = [
+        const BUILT_IN: [ScreenStep; 10] = [
             Engine::screen_invariants,
             Engine::screen_session_canary,
             Engine::screen_static_canary,
+            Engine::screen_token_required,
             Engine::screen_jwt_capability,
             Engine::screen_jwt_call_budget,
             Engine::screen_sticky_shunt,
+            Engine::screen_long_horizon,
             Engine::screen_workflow,
             Engine::screen_route_transition,
         ];
@@ -1294,6 +1296,42 @@ impl Engine {
         })
     }
 
+    /// An actor class the policy says must carry a capability token, without one.
+    fn screen_token_required(
+        &self,
+        ctx: &RequestContext,
+        _req: &RequestView<'_>,
+        layers: Layers,
+    ) -> Option<Hit> {
+        let principal = ctx
+            .principal
+            .as_ref()
+            .filter(|_| layers.contains(Layer::JwtCapability))?;
+        let required = {
+            let rules = &self
+                .policy
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .token_rules;
+            // Either the class the policy gave the principal or the class its
+            // token claims: a token cannot talk its holder out of the rule.
+            rules.required_for(principal.actor_class()) || rules.required_for(&ctx.actor_class)
+        };
+        let carries_limits = ctx
+            .jwt_claims
+            .as_ref()
+            .is_some_and(|c| c.has_capability_constraints());
+        (required && !carries_limits).then(|| Hit {
+            finding: Finding::new(
+                Layer::JwtCapability,
+                Disposition::Deny,
+                "capability_token_required",
+                Some("CWE-306"),
+            ),
+            penalty: Penalty::None,
+        })
+    }
+
     /// Task-scoped token capabilities: route scopes and resource ids.
     fn screen_jwt_capability(
         &self,
@@ -1383,6 +1421,57 @@ impl Engine {
                 Some(ctx.inferred_cwe_default),
             ),
             penalty: Penalty::None,
+        })
+    }
+
+    /// A principal already at a long-window budget. Refused before the upstream
+    /// call, so being over budget never earns one more served request.
+    fn screen_long_horizon(
+        &self,
+        ctx: &RequestContext,
+        req: &RequestView<'_>,
+        layers: Layers,
+    ) -> Option<Hit> {
+        let principal = ctx
+            .principal
+            .as_ref()
+            .filter(|_| layers.contains(Layer::Envelope))?;
+        let rules = {
+            let policy = self.policy.read().unwrap_or_else(PoisonError::into_inner);
+            policy
+                .effective_envelope(ctx.principal_role(), &ctx.actor_class)
+                .filter(|env| env.enabled && env.long_horizon.is_enabled())
+                .map(|env| env.long_horizon)
+        }?;
+        let broken = self
+            .scorer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .long_horizon_precheck(
+                &principal.principal_id,
+                &TrafficStep {
+                    method: req.method,
+                    path: req.path,
+                    query_params: req.query_params,
+                    response_rows: 0,
+                },
+                &rules,
+                None,
+            );
+        if broken.is_empty() {
+            return None;
+        }
+        Some(Hit {
+            finding: Finding::new(
+                Layer::Envelope,
+                Disposition::Divert,
+                &broken.join(","),
+                Some("CWE-799"),
+            ),
+            penalty: Penalty::Signal {
+                delta: rules.score,
+                shunt: false,
+            },
         })
     }
 
@@ -1707,6 +1796,7 @@ impl Engine {
         &self,
         ctx: &RequestContext,
         req: &RequestView<'_>,
+        response_body: Option<&[u8]>,
         apply: bool,
         shadow: &mut Vec<Finding>,
     ) -> Option<EnvelopeOutcome> {
@@ -1747,6 +1837,11 @@ impl Engine {
                 return None;
             }
         };
+        // The body is parsed for a row count only when a row budget is set.
+        let response_rows = response_body
+            .filter(|_| env.long_horizon.max_response_rows > 0)
+            .map(estimate_response_rows)
+            .unwrap_or(0);
         let verdict = self
             .scorer
             .lock()
@@ -1762,6 +1857,7 @@ impl Engine {
                     method: req.method,
                     path: req.path,
                     query_params: req.query_params,
+                    response_rows,
                 },
                 ctx.client_class,
                 &env,
@@ -1795,6 +1891,27 @@ impl Engine {
         Some(outcome)
     }
 
+    /// Review every principal's long-window record, away from the request path.
+    ///
+    /// The per-request layers each see one request, or a 30-second window. A
+    /// caller who slows down and stays inside every rule gets past them. This
+    /// looks at what each authenticated principal has done over the policy's
+    /// `long_horizon` window and flags the ones whose requests keep reaching
+    /// for something new. Call it on a timer, from outside the request path:
+    /// it costs one pass over the tracked principals and nothing per request.
+    ///
+    /// In [`Mode::Enforce`] a flagged principal's latest session is scored and
+    /// diverted; in [`Mode::Observe`] the reviews are only returned. Every
+    /// reviewed principal comes back, flagged or not, so a host can hand the
+    /// records to a heavier judge of its own and act on the answer with
+    /// [`BehavioralScorer::force_shunt`].
+    pub fn review_sessions(&self, mode: Mode) -> Vec<SessionReview> {
+        self.scorer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .review_principals(mode == Mode::Enforce, None)
+    }
+
     /// Observe a mirrored request that will never be forwarded. Never enforces.
     ///
     /// The envelope is scored into the shadow ledger, so `would_shunt` builds
@@ -1807,7 +1924,7 @@ impl Engine {
         let envelope = if ctx.would_block() {
             None
         } else {
-            self.score_envelope(ctx, req, false, &mut shadow)
+            self.score_envelope(ctx, req, None, false, &mut shadow)
         };
         MirrorEvaluation { shadow, envelope }
     }
@@ -1860,7 +1977,8 @@ impl Engine {
         // Valid-credential behaviour: authenticated agents use their role envelope and
         // are exempt from cadence signals; humans and telemetry keep the strict checks.
         if is_2xx {
-            eval.envelope = self.score_envelope(ctx, req, ctx.enforcing(), &mut eval.shadow);
+            eval.envelope =
+                self.score_envelope(ctx, req, Some(body), ctx.enforcing(), &mut eval.shadow);
         }
 
         eval

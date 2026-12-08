@@ -6,6 +6,8 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## [0.3.0] - 2026-12-07
+
 ### Added
 
 - Node.js bindings over the facade, with TypeScript types, under
@@ -17,6 +19,32 @@ follows [Semantic Versioning](https://semver.org/).
   blocked requests and responses, adds decoys to response bodies, reports
   findings as JSON lines, reloads its policy on `SIGHUP`, and observes unless
   set to enforce.
+- Long-window budgets for authenticated principals: a `long_horizon` block in
+  a behavioural envelope caps the distinct resources, requests and response
+  rows one principal may reach over a window of a minute to a week. The
+  30-second envelope cannot see a caller who slows down; these can. Budgets
+  follow the principal, so a fresh token does not reset them, and they are
+  checked before the upstream call as well as after the response. Findings:
+  `long_horizon_resource_budget`, `long_horizon_request_budget` and
+  `long_horizon_row_budget`.
+- `Engine::review_sessions`, an off-path review a host runs on a timer. It
+  returns every tracked principal's long-window record and flags
+  `sustained_enumeration` when nearly all of a principal's requests reached
+  for something it had not touched before. In `Mode::Enforce` it diverts the
+  flagged principal's session.
+- `token_rules` in a policy: `require_expiry` and `max_lifetime_seconds`
+  refuse bearer tokens that never expire or stay valid too long, and
+  `required_for_actor_classes` refuses a caller of a listed class that has no
+  token carrying capability limits, even behind a certificate
+  (`capability_token_required`).
+
+### Changed
+
+- `BehavioralEnvelope` gained `long_horizon`, `PolicyConfig` gained
+  `token_rules`, `JwtClaims` gained `exp`, and `TrafficStep` gained
+  `response_rows`. Code that builds any of them field by field needs the new
+  field; policies and tokens that do not use the new settings behave, and
+  hash, exactly as before.
 
 ## [0.2.0] - 2026-12-07
 

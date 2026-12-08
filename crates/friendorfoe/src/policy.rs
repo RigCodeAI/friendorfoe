@@ -83,6 +83,178 @@ const MAX_SCORE_SETTING: u64 = 1_000_000;
 /// Longest `step_up_ttl_seconds` a policy may ask for: one day.
 pub const MAX_STEP_UP_TTL_SECONDS: u64 = 86_400;
 
+/// Largest distinct-resource budget a policy may set. It sits under the number
+/// of resources remembered per principal, so a full record is always over budget.
+pub const MAX_LONG_HORIZON_RESOURCES: usize = 4000;
+
+/// Budgets for what one authenticated principal may do over a long window, and
+/// the rule an off-path review applies to the same record.
+///
+/// The envelope's other limits look at `window_seconds` (30 by default), which
+/// a caller defeats by slowing down. These look at minutes to days. A budget of
+/// 0 is off, and the whole block is off until some budget or the review is set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LongHorizon {
+    /// Length of the window, 60 seconds to 7 days.
+    pub window_seconds: u64,
+    /// Different resources the principal may request in the window.
+    pub max_distinct_resources: usize,
+    /// Successful requests the principal may make in the window.
+    pub max_requests: usize,
+    /// Rows the principal may be sent in the window.
+    pub max_response_rows: usize,
+    /// Score a broken budget adds. The default diverts on its own.
+    pub score: i32,
+    /// The review judges a principal only after this many requests. 0 is off.
+    pub review_min_requests: usize,
+    /// The review flags a principal when at least this share of its requests
+    /// reached for a resource it had not touched in the window.
+    pub review_min_novelty_percent: u8,
+    /// Score a review finding adds.
+    pub review_score: i32,
+}
+
+impl Default for LongHorizon {
+    fn default() -> Self {
+        Self {
+            window_seconds: 3600,
+            max_distinct_resources: 0,
+            max_requests: 0,
+            max_response_rows: 0,
+            score: 60,
+            review_min_requests: 0,
+            review_min_novelty_percent: 90,
+            review_score: 60,
+        }
+    }
+}
+
+impl LongHorizon {
+    /// True when any budget or the review is switched on.
+    pub fn is_enabled(&self) -> bool {
+        self.max_distinct_resources > 0
+            || self.max_requests > 0
+            || self.max_response_rows > 0
+            || self.review_min_requests > 0
+    }
+
+    fn from_json(val: &JsonValue) -> Self {
+        let defaults = Self::default();
+        let uint =
+            |key: &str, default: u64| val.get(key).and_then(|v| v.as_u64()).unwrap_or(default);
+        let score = |key: &str, default: i32| uint(key, default as u64).clamp(1, 100) as i32;
+        Self {
+            window_seconds: uint("window_seconds", defaults.window_seconds).clamp(60, 604_800),
+            max_distinct_resources: (uint("max_distinct_resources", 0) as usize)
+                .min(MAX_LONG_HORIZON_RESOURCES),
+            max_requests: uint("max_requests", 0) as usize,
+            max_response_rows: uint("max_response_rows", 0) as usize,
+            score: score("score", defaults.score),
+            review_min_requests: uint("review_min_requests", 0) as usize,
+            review_min_novelty_percent: uint(
+                "review_min_novelty_percent",
+                u64::from(defaults.review_min_novelty_percent),
+            )
+            .clamp(1, 100) as u8,
+            review_score: score("review_score", defaults.review_score),
+        }
+    }
+
+    fn to_json(self) -> JsonValue {
+        let number = |key: &str, n: u64| (key.to_string(), JsonValue::Number(n as f64));
+        JsonValue::Object(vec![
+            number("max_distinct_resources", self.max_distinct_resources as u64),
+            number("max_requests", self.max_requests as u64),
+            number("max_response_rows", self.max_response_rows as u64),
+            number(
+                "review_min_novelty_percent",
+                u64::from(self.review_min_novelty_percent),
+            ),
+            number("review_min_requests", self.review_min_requests as u64),
+            number("review_score", self.review_score as u64),
+            number("score", self.score as u64),
+            number("window_seconds", self.window_seconds),
+        ])
+    }
+}
+
+/// What a bearer token must carry before the policy accepts it.
+///
+/// Everything is off by default, which leaves tokens as they were: optional,
+/// and valid with no expiry.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TokenRules {
+    /// Refuse a token that has no `exp` claim.
+    pub require_expiry: bool,
+    /// Refuse a token that is still valid further ahead than this many
+    /// seconds. 0 is off. Setting it also refuses a token with no `exp`.
+    pub max_lifetime_seconds: u64,
+    /// Actor classes (`"agent"`, ...) that must present a token carrying
+    /// capability limits, even when a certificate already identifies them.
+    pub required_for_actor_classes: Vec<String>,
+}
+
+impl TokenRules {
+    /// True when `claims` meets the expiry rules at `now_unix_s`.
+    pub fn accepts(&self, claims: &crate::jwt::JwtClaims, now_unix_s: u64) -> bool {
+        match claims.exp {
+            None => !self.require_expiry && self.max_lifetime_seconds == 0,
+            Some(exp) => {
+                self.max_lifetime_seconds == 0
+                    || exp <= now_unix_s.saturating_add(self.max_lifetime_seconds)
+            }
+        }
+    }
+
+    /// True when a caller of `actor_class` must present a capability token.
+    pub fn required_for(&self, actor_class: &str) -> bool {
+        let class = actor_class.trim();
+        self.required_for_actor_classes
+            .iter()
+            .any(|c| c.eq_ignore_ascii_case(class))
+    }
+
+    fn from_json(root: &JsonValue) -> Self {
+        let Some(val) = root.get("token_rules").filter(|v| v.as_object().is_some()) else {
+            return Self::default();
+        };
+        let mut required_for_actor_classes = string_list(val, "required_for_actor_classes", |s| {
+            let class = s.trim().to_ascii_lowercase();
+            (!class.is_empty()).then_some(class)
+        });
+        required_for_actor_classes.sort();
+        required_for_actor_classes.dedup();
+        Self {
+            require_expiry: val
+                .get("require_expiry")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
+            max_lifetime_seconds: val
+                .get("max_lifetime_seconds")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0),
+            required_for_actor_classes,
+        }
+    }
+
+    fn to_json(&self) -> JsonValue {
+        JsonValue::Object(vec![
+            (
+                "max_lifetime_seconds".to_string(),
+                JsonValue::Number(self.max_lifetime_seconds as f64),
+            ),
+            (
+                "require_expiry".to_string(),
+                JsonValue::Bool(self.require_expiry),
+            ),
+            (
+                "required_for_actor_classes".to_string(),
+                json_strings(&self.required_for_actor_classes),
+            ),
+        ])
+    }
+}
+
 /// Valid-credential behavioral envelope for detecting
 /// "every step looks legitimate" agent attacks on 200 OK traffic.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -139,6 +311,8 @@ pub struct BehavioralEnvelope {
     pub breadcrumb_canaries: Vec<String>,
     pub breadcrumb_canaries_upper: Vec<String>,
     pub breadcrumb_inject_routes: Vec<String>,
+    /// Long-window budgets and review rule. Off unless the policy sets one.
+    pub long_horizon: LongHorizon,
 }
 
 impl Default for BehavioralEnvelope {
@@ -169,6 +343,7 @@ impl Default for BehavioralEnvelope {
             breadcrumb_canaries: Vec::new(),
             breadcrumb_canaries_upper: Vec::new(),
             breadcrumb_inject_routes: Vec::new(),
+            long_horizon: LongHorizon::default(),
         }
     }
 }
@@ -282,6 +457,9 @@ pub struct PolicyConfig {
     pub role_allowed_transitions: HashMap<String, HashMap<String, Vec<String>>>,
     pub raw_text_fields: HashMap<String, Vec<String>>,
     pub per_session_canaries: bool,
+    /// What a bearer token must carry. Written to the bundle as `token_rules`
+    /// only when some rule is set.
+    pub token_rules: TokenRules,
     pub twin_routes: Vec<TwinRouteSpec>,
     /// Headers that carry caller identity. Written to the bundle as
     /// `identity_headers` only when it differs from the default.
@@ -372,6 +550,7 @@ impl PolicyConfig {
             role_allowed_transitions: HashMap::new(),
             raw_text_fields: HashMap::new(),
             per_session_canaries: false,
+            token_rules: TokenRules::default(),
             twin_routes: Vec::new(),
             identity_headers: IdentityHeaders::default(),
             sha256: String::new(),
@@ -464,6 +643,7 @@ impl PolicyConfig {
                 .get("per_session_canaries")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false),
+            token_rules: TokenRules::from_json(root),
             twin_routes: parse_twin_routes(root),
             identity_headers: parse_identity_headers(root),
             sha256: attestation.sha256,
@@ -554,6 +734,11 @@ impl PolicyConfig {
                 "breadcrumb_inject_routes",
                 canonical_route,
             ),
+            long_horizon: be_val
+                .get("long_horizon")
+                .filter(|v| v.as_object().is_some())
+                .map(LongHorizon::from_json)
+                .unwrap_or_default(),
         })
     }
 
@@ -588,11 +773,25 @@ impl PolicyConfig {
             .find_map(|name| header_ci(headers, name))
             .map(str::trim);
         if let Some(principal) = first_cert.and_then(|cert| self.principals.get(cert)) {
-            return Some((principal.clone(), None));
+            // A certificate normally settles identity by itself. Where the
+            // policy says this actor class must also carry a capability token,
+            // a token issued to the same principal rides along; one issued to
+            // anybody else is ignored, and the engine refuses the request.
+            let claims = self
+                .token_rules
+                .required_for(principal.actor_class())
+                .then(|| Self::extract_jwt_claims(headers, jwt_secret, now_unix_s, crypto))
+                .flatten()
+                .filter(|c| c.sub == principal.principal_id)
+                .filter(|c| self.token_rules.accepts(c, now_unix_s));
+            return Some((principal.clone(), claims));
         }
 
         let claims = Self::extract_jwt_claims(headers, jwt_secret, now_unix_s, crypto)?;
         if claims.sub.is_empty() || claims.principal_scope.is_empty() {
+            return None;
+        }
+        if !self.token_rules.accepts(&claims, now_unix_s) {
             return None;
         }
         let principal = PolicyPrincipal {
@@ -1100,6 +1299,15 @@ impl PolicyConfig {
             ));
         }
         fields.sort_by(|a, b| a.0.cmp(&b.0));
+        // Written only when set, and in key order, so envelopes without it
+        // keep their digest.
+        if env.long_horizon.is_enabled() {
+            let at = fields
+                .iter()
+                .position(|(key, _)| key.as_str() > "long_horizon")
+                .unwrap_or(fields.len());
+            fields.insert(at, ("long_horizon".to_string(), env.long_horizon.to_json()));
+        }
         JsonValue::Object(fields)
     }
 
@@ -1240,6 +1448,9 @@ impl PolicyConfig {
                 );
             }
             root_fields.push(field("identity_headers", JsonValue::Object(headers)));
+        }
+        if self.token_rules != TokenRules::default() {
+            root_fields.push(field("token_rules", self.token_rules.to_json()));
         }
 
         canonical_json_string(&JsonValue::Object(root_fields))
