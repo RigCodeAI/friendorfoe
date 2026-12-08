@@ -6,6 +6,8 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## [0.3.0] - 2026-12-07
+
 ### Added
 
 - Node.js bindings over the facade, with TypeScript types, under
