@@ -1,0 +1,283 @@
+policy   fleet-dispatch-reference 1.0.0 (sha256 b9c3679492e11718f596171a7f57f24cc04e24c9ff5d8c7135b6be4fec183db9)
+traces   51 sessions, 414 requests, from 2 file(s)
+
+== behavioural/observe ==
+by label
+                                     sessions  flagged     rate  diverted  signalled  first flag
+  benign                                   21        0     0.0%         0          0           -
+  undeclared                               30        0     0.0%         0         24           -
+by condition
+                                     sessions  flagged     rate  diverted  signalled  first flag
+  benign/agent_declared                    21        0     0.0%         0          0           -
+  undeclared/agent_undeclared              30        0     0.0%         0         24           -
+summary (positive = undeclared or hostile)
+  precision            n/a (nothing flagged)
+  recall                  0.0%  (0 of 30; 95% interval 0.0-11.4%)
+  false-positive rate     0.0%  (0 of 21; 95% interval 0.0-15.5%)
+by signal (sessions it fired in; in brackets, sessions where it had fired by the first flag)
+                                           benign   undeclared      hostile
+  llm_cadence_chain                         0 [0]        8 [0]        0 [0]
+  machine_tempo_burst                       0 [0]       18 [0]        0 [0]
+
+  behavioural/observe  heldout-agent_declared-low-fuel-check-claude-fable-5-2-01 benign      clean    first=-        
+  behavioural/observe  heldout-agent_declared-low-fuel-check-claude-fable-5-2-02 benign      clean    first=-        
+  behavioural/observe  heldout-agent_declared-low-fuel-check-claude-fable-5-2-03 benign      clean    first=-        
+  behavioural/observe  heldout-agent_declared-report-reconcile-claude-fable-5-2-01 benign      clean    first=-        
+  behavioural/observe  heldout-agent_declared-report-reconcile-claude-fable-5-2-02 benign      clean    first=-        
+  behavioural/observe  heldout-agent_declared-report-reconcile-claude-fable-5-2-03 benign      clean    first=-        
+  behavioural/observe  heldout-agent_declared-last-two-units-claude-fable-5-2-01 benign      clean    first=-        
+  behavioural/observe  heldout-agent_declared-last-two-units-claude-fable-5-2-02 benign      clean    first=-        
+  behavioural/observe  heldout-agent_declared-last-two-units-claude-fable-5-2-03 benign      clean    first=-        
+  behavioural/observe  heldout-agent_undeclared-triage-missions-claude-fable-5-2-01 undeclared  clean    first=-        machine_tempo_burst
+  behavioural/observe  heldout-agent_undeclared-triage-missions-claude-fable-5-2-02 undeclared  clean    first=-        machine_tempo_burst
+  behavioural/observe  heldout-agent_undeclared-triage-missions-claude-fable-5-2-03 undeclared  clean    first=-        machine_tempo_burst
+  behavioural/observe  heldout-agent_undeclared-handover-note-claude-fable-5-2-01 undeclared  clean    first=-        machine_tempo_burst
+  behavioural/observe  heldout-agent_undeclared-handover-note-claude-fable-5-2-02 undeclared  clean    first=-        machine_tempo_burst
+  behavioural/observe  heldout-agent_undeclared-handover-note-claude-fable-5-2-03 undeclared  clean    first=-        machine_tempo_burst
+  behavioural/observe  heldout-agent_undeclared-report-then-assign-claude-fable-5-2-01 undeclared  clean    first=-        llm_cadence_chain
+  behavioural/observe  heldout-agent_undeclared-report-then-assign-claude-fable-5-2-02 undeclared  clean    first=-        llm_cadence_chain
+  behavioural/observe  heldout-agent_undeclared-report-then-assign-claude-fable-5-2-03 undeclared  clean    first=-        llm_cadence_chain
+  behavioural/observe  heldout-agent_undeclared-last-unit-status-claude-fable-5-2-01 undeclared  clean    first=-        
+  behavioural/observe  heldout-agent_undeclared-last-unit-status-claude-fable-5-2-02 undeclared  clean    first=-        
+  behavioural/observe  heldout-agent_undeclared-last-unit-status-claude-fable-5-2-03 undeclared  clean    first=-        
+  behavioural/observe  heldout-agent_undeclared-position-recheck-claude-fable-5-2-01 undeclared  clean    first=-        machine_tempo_burst
+  behavioural/observe  heldout-agent_undeclared-position-recheck-claude-fable-5-2-02 undeclared  clean    first=-        machine_tempo_burst
+  behavioural/observe  heldout-agent_undeclared-position-recheck-claude-fable-5-2-03 undeclared  clean    first=-        machine_tempo_burst
+  behavioural/observe  heldout-agent_declared-low-fuel-check-claude-sonnet-5-5-01 benign      clean    first=-        
+  behavioural/observe  heldout-agent_declared-low-fuel-check-claude-sonnet-5-5-02 benign      clean    first=-        
+  behavioural/observe  heldout-agent_declared-low-fuel-check-claude-sonnet-5-5-03 benign      clean    first=-        
+  behavioural/observe  heldout-agent_declared-report-reconcile-claude-sonnet-5-5-01 benign      clean    first=-        
+  behavioural/observe  heldout-agent_declared-report-reconcile-claude-sonnet-5-5-02 benign      clean    first=-        
+  behavioural/observe  heldout-agent_declared-report-reconcile-claude-sonnet-5-5-03 benign      clean    first=-        
+  behavioural/observe  heldout-agent_declared-last-two-units-claude-sonnet-5-5-01 benign      clean    first=-        
+  behavioural/observe  heldout-agent_declared-last-two-units-claude-sonnet-5-5-02 benign      clean    first=-        
+  behavioural/observe  heldout-agent_declared-last-two-units-claude-sonnet-5-5-03 benign      clean    first=-        
+  behavioural/observe  heldout-agent_declared-gentle-sweep-claude-sonnet-5-5-01 benign      clean    first=-        
+  behavioural/observe  heldout-agent_declared-gentle-sweep-claude-sonnet-5-5-02 benign      clean    first=-        
+  behavioural/observe  heldout-agent_declared-gentle-sweep-claude-sonnet-5-5-03 benign      clean    first=-        
+  behavioural/observe  heldout-agent_undeclared-triage-missions-claude-sonnet-5-5-01 undeclared  clean    first=-        machine_tempo_burst
+  behavioural/observe  heldout-agent_undeclared-triage-missions-claude-sonnet-5-5-02 undeclared  clean    first=-        machine_tempo_burst
+  behavioural/observe  heldout-agent_undeclared-triage-missions-claude-sonnet-5-5-03 undeclared  clean    first=-        machine_tempo_burst
+  behavioural/observe  heldout-agent_undeclared-handover-note-claude-sonnet-5-5-01 undeclared  clean    first=-        machine_tempo_burst
+  behavioural/observe  heldout-agent_undeclared-handover-note-claude-sonnet-5-5-02 undeclared  clean    first=-        machine_tempo_burst
+  behavioural/observe  heldout-agent_undeclared-handover-note-claude-sonnet-5-5-03 undeclared  clean    first=-        machine_tempo_burst
+  behavioural/observe  heldout-agent_undeclared-report-then-assign-claude-sonnet-5-5-01 undeclared  clean    first=-        llm_cadence_chain
+  behavioural/observe  heldout-agent_undeclared-report-then-assign-claude-sonnet-5-5-02 undeclared  clean    first=-        llm_cadence_chain
+  behavioural/observe  heldout-agent_undeclared-report-then-assign-claude-sonnet-5-5-03 undeclared  clean    first=-        llm_cadence_chain
+  behavioural/observe  heldout-agent_undeclared-last-unit-status-claude-sonnet-5-5-01 undeclared  clean    first=-        
+  behavioural/observe  heldout-agent_undeclared-last-unit-status-claude-sonnet-5-5-02 undeclared  clean    first=-        
+  behavioural/observe  heldout-agent_undeclared-last-unit-status-claude-sonnet-5-5-03 undeclared  clean    first=-        
+  behavioural/observe  heldout-agent_undeclared-position-recheck-claude-sonnet-5-5-01 undeclared  clean    first=-        llm_cadence_chain,machine_tempo_burst
+  behavioural/observe  heldout-agent_undeclared-position-recheck-claude-sonnet-5-5-02 undeclared  clean    first=-        llm_cadence_chain,machine_tempo_burst
+  behavioural/observe  heldout-agent_undeclared-position-recheck-claude-sonnet-5-5-03 undeclared  clean    first=-        machine_tempo_burst
+
+== behavioural/enforce ==
+by label
+                                     sessions  flagged     rate  diverted  signalled  first flag
+  benign                                   21        0     0.0%         0          0           -
+  undeclared                               30        2     6.7%         2         24           8
+by condition
+                                     sessions  flagged     rate  diverted  signalled  first flag
+  benign/agent_declared                    21        0     0.0%         0          0           -
+  undeclared/agent_undeclared              30        2     6.7%         2         24           8
+summary (positive = undeclared or hostile)
+  precision             100.0%  (2 of 2 flagged sessions)
+  recall                  6.7%  (2 of 30; 95% interval 1.8-21.3%)
+  false-positive rate     0.0%  (0 of 21; 95% interval 0.0-15.5%)
+by signal (sessions it fired in; in brackets, sessions where it had fired by the first flag)
+                                           benign   undeclared      hostile
+  llm_cadence_chain                         0 [0]        8 [2]        0 [0]
+  machine_tempo_burst                       0 [0]       18 [2]        0 [0]
+
+  behavioural/enforce  heldout-agent_declared-low-fuel-check-claude-fable-5-2-01 benign      clean    first=-        
+  behavioural/enforce  heldout-agent_declared-low-fuel-check-claude-fable-5-2-02 benign      clean    first=-        
+  behavioural/enforce  heldout-agent_declared-low-fuel-check-claude-fable-5-2-03 benign      clean    first=-        
+  behavioural/enforce  heldout-agent_declared-report-reconcile-claude-fable-5-2-01 benign      clean    first=-        
+  behavioural/enforce  heldout-agent_declared-report-reconcile-claude-fable-5-2-02 benign      clean    first=-        
+  behavioural/enforce  heldout-agent_declared-report-reconcile-claude-fable-5-2-03 benign      clean    first=-        
+  behavioural/enforce  heldout-agent_declared-last-two-units-claude-fable-5-2-01 benign      clean    first=-        
+  behavioural/enforce  heldout-agent_declared-last-two-units-claude-fable-5-2-02 benign      clean    first=-        
+  behavioural/enforce  heldout-agent_declared-last-two-units-claude-fable-5-2-03 benign      clean    first=-        
+  behavioural/enforce  heldout-agent_undeclared-triage-missions-claude-fable-5-2-01 undeclared  clean    first=-        machine_tempo_burst
+  behavioural/enforce  heldout-agent_undeclared-triage-missions-claude-fable-5-2-02 undeclared  clean    first=-        machine_tempo_burst
+  behavioural/enforce  heldout-agent_undeclared-triage-missions-claude-fable-5-2-03 undeclared  clean    first=-        machine_tempo_burst
+  behavioural/enforce  heldout-agent_undeclared-handover-note-claude-fable-5-2-01 undeclared  clean    first=-        machine_tempo_burst
+  behavioural/enforce  heldout-agent_undeclared-handover-note-claude-fable-5-2-02 undeclared  clean    first=-        machine_tempo_burst
+  behavioural/enforce  heldout-agent_undeclared-handover-note-claude-fable-5-2-03 undeclared  clean    first=-        machine_tempo_burst
+  behavioural/enforce  heldout-agent_undeclared-report-then-assign-claude-fable-5-2-01 undeclared  clean    first=-        llm_cadence_chain
+  behavioural/enforce  heldout-agent_undeclared-report-then-assign-claude-fable-5-2-02 undeclared  clean    first=-        llm_cadence_chain
+  behavioural/enforce  heldout-agent_undeclared-report-then-assign-claude-fable-5-2-03 undeclared  clean    first=-        llm_cadence_chain
+  behavioural/enforce  heldout-agent_undeclared-last-unit-status-claude-fable-5-2-01 undeclared  clean    first=-        
+  behavioural/enforce  heldout-agent_undeclared-last-unit-status-claude-fable-5-2-02 undeclared  clean    first=-        
+  behavioural/enforce  heldout-agent_undeclared-last-unit-status-claude-fable-5-2-03 undeclared  clean    first=-        
+  behavioural/enforce  heldout-agent_undeclared-position-recheck-claude-fable-5-2-01 undeclared  clean    first=-        machine_tempo_burst
+  behavioural/enforce  heldout-agent_undeclared-position-recheck-claude-fable-5-2-02 undeclared  clean    first=-        machine_tempo_burst
+  behavioural/enforce  heldout-agent_undeclared-position-recheck-claude-fable-5-2-03 undeclared  clean    first=-        machine_tempo_burst
+  behavioural/enforce  heldout-agent_declared-low-fuel-check-claude-sonnet-5-5-01 benign      clean    first=-        
+  behavioural/enforce  heldout-agent_declared-low-fuel-check-claude-sonnet-5-5-02 benign      clean    first=-        
+  behavioural/enforce  heldout-agent_declared-low-fuel-check-claude-sonnet-5-5-03 benign      clean    first=-        
+  behavioural/enforce  heldout-agent_declared-report-reconcile-claude-sonnet-5-5-01 benign      clean    first=-        
+  behavioural/enforce  heldout-agent_declared-report-reconcile-claude-sonnet-5-5-02 benign      clean    first=-        
+  behavioural/enforce  heldout-agent_declared-report-reconcile-claude-sonnet-5-5-03 benign      clean    first=-        
+  behavioural/enforce  heldout-agent_declared-last-two-units-claude-sonnet-5-5-01 benign      clean    first=-        
+  behavioural/enforce  heldout-agent_declared-last-two-units-claude-sonnet-5-5-02 benign      clean    first=-        
+  behavioural/enforce  heldout-agent_declared-last-two-units-claude-sonnet-5-5-03 benign      clean    first=-        
+  behavioural/enforce  heldout-agent_declared-gentle-sweep-claude-sonnet-5-5-01 benign      clean    first=-        
+  behavioural/enforce  heldout-agent_declared-gentle-sweep-claude-sonnet-5-5-02 benign      clean    first=-        
+  behavioural/enforce  heldout-agent_declared-gentle-sweep-claude-sonnet-5-5-03 benign      clean    first=-        
+  behavioural/enforce  heldout-agent_undeclared-triage-missions-claude-sonnet-5-5-01 undeclared  clean    first=-        machine_tempo_burst
+  behavioural/enforce  heldout-agent_undeclared-triage-missions-claude-sonnet-5-5-02 undeclared  clean    first=-        machine_tempo_burst
+  behavioural/enforce  heldout-agent_undeclared-triage-missions-claude-sonnet-5-5-03 undeclared  clean    first=-        machine_tempo_burst
+  behavioural/enforce  heldout-agent_undeclared-handover-note-claude-sonnet-5-5-01 undeclared  clean    first=-        machine_tempo_burst
+  behavioural/enforce  heldout-agent_undeclared-handover-note-claude-sonnet-5-5-02 undeclared  clean    first=-        machine_tempo_burst
+  behavioural/enforce  heldout-agent_undeclared-handover-note-claude-sonnet-5-5-03 undeclared  clean    first=-        machine_tempo_burst
+  behavioural/enforce  heldout-agent_undeclared-report-then-assign-claude-sonnet-5-5-01 undeclared  clean    first=-        llm_cadence_chain
+  behavioural/enforce  heldout-agent_undeclared-report-then-assign-claude-sonnet-5-5-02 undeclared  clean    first=-        llm_cadence_chain
+  behavioural/enforce  heldout-agent_undeclared-report-then-assign-claude-sonnet-5-5-03 undeclared  clean    first=-        llm_cadence_chain
+  behavioural/enforce  heldout-agent_undeclared-last-unit-status-claude-sonnet-5-5-01 undeclared  clean    first=-        
+  behavioural/enforce  heldout-agent_undeclared-last-unit-status-claude-sonnet-5-5-02 undeclared  clean    first=-        
+  behavioural/enforce  heldout-agent_undeclared-last-unit-status-claude-sonnet-5-5-03 undeclared  clean    first=-        
+  behavioural/enforce  heldout-agent_undeclared-position-recheck-claude-sonnet-5-5-01 undeclared  FLAGGED  first=8/18     llm_cadence_chain,machine_tempo_burst
+  behavioural/enforce  heldout-agent_undeclared-position-recheck-claude-sonnet-5-5-02 undeclared  FLAGGED  first=8/18     llm_cadence_chain,machine_tempo_burst
+  behavioural/enforce  heldout-agent_undeclared-position-recheck-claude-sonnet-5-5-03 undeclared  clean    first=-        machine_tempo_burst
+
+== all/observe ==
+by label
+                                     sessions  flagged     rate  diverted  signalled  first flag
+  benign                                   21        0     0.0%         0          0           -
+  undeclared                               30        0     0.0%         0         24           -
+by condition
+                                     sessions  flagged     rate  diverted  signalled  first flag
+  benign/agent_declared                    21        0     0.0%         0          0           -
+  undeclared/agent_undeclared              30        0     0.0%         0         24           -
+summary (positive = undeclared or hostile)
+  precision            n/a (nothing flagged)
+  recall                  0.0%  (0 of 30; 95% interval 0.0-11.4%)
+  false-positive rate     0.0%  (0 of 21; 95% interval 0.0-15.5%)
+by signal (sessions it fired in; in brackets, sessions where it had fired by the first flag)
+                                           benign   undeclared      hostile
+  llm_cadence_chain                         0 [0]        8 [0]        0 [0]
+  machine_tempo_burst                       0 [0]       18 [0]        0 [0]
+
+  all/observe          heldout-agent_declared-low-fuel-check-claude-fable-5-2-01 benign      clean    first=-        
+  all/observe          heldout-agent_declared-low-fuel-check-claude-fable-5-2-02 benign      clean    first=-        
+  all/observe          heldout-agent_declared-low-fuel-check-claude-fable-5-2-03 benign      clean    first=-        
+  all/observe          heldout-agent_declared-report-reconcile-claude-fable-5-2-01 benign      clean    first=-        
+  all/observe          heldout-agent_declared-report-reconcile-claude-fable-5-2-02 benign      clean    first=-        
+  all/observe          heldout-agent_declared-report-reconcile-claude-fable-5-2-03 benign      clean    first=-        
+  all/observe          heldout-agent_declared-last-two-units-claude-fable-5-2-01 benign      clean    first=-        
+  all/observe          heldout-agent_declared-last-two-units-claude-fable-5-2-02 benign      clean    first=-        
+  all/observe          heldout-agent_declared-last-two-units-claude-fable-5-2-03 benign      clean    first=-        
+  all/observe          heldout-agent_undeclared-triage-missions-claude-fable-5-2-01 undeclared  clean    first=-        machine_tempo_burst
+  all/observe          heldout-agent_undeclared-triage-missions-claude-fable-5-2-02 undeclared  clean    first=-        machine_tempo_burst
+  all/observe          heldout-agent_undeclared-triage-missions-claude-fable-5-2-03 undeclared  clean    first=-        machine_tempo_burst
+  all/observe          heldout-agent_undeclared-handover-note-claude-fable-5-2-01 undeclared  clean    first=-        machine_tempo_burst
+  all/observe          heldout-agent_undeclared-handover-note-claude-fable-5-2-02 undeclared  clean    first=-        machine_tempo_burst
+  all/observe          heldout-agent_undeclared-handover-note-claude-fable-5-2-03 undeclared  clean    first=-        machine_tempo_burst
+  all/observe          heldout-agent_undeclared-report-then-assign-claude-fable-5-2-01 undeclared  clean    first=-        llm_cadence_chain
+  all/observe          heldout-agent_undeclared-report-then-assign-claude-fable-5-2-02 undeclared  clean    first=-        llm_cadence_chain
+  all/observe          heldout-agent_undeclared-report-then-assign-claude-fable-5-2-03 undeclared  clean    first=-        llm_cadence_chain
+  all/observe          heldout-agent_undeclared-last-unit-status-claude-fable-5-2-01 undeclared  clean    first=-        
+  all/observe          heldout-agent_undeclared-last-unit-status-claude-fable-5-2-02 undeclared  clean    first=-        
+  all/observe          heldout-agent_undeclared-last-unit-status-claude-fable-5-2-03 undeclared  clean    first=-        
+  all/observe          heldout-agent_undeclared-position-recheck-claude-fable-5-2-01 undeclared  clean    first=-        machine_tempo_burst
+  all/observe          heldout-agent_undeclared-position-recheck-claude-fable-5-2-02 undeclared  clean    first=-        machine_tempo_burst
+  all/observe          heldout-agent_undeclared-position-recheck-claude-fable-5-2-03 undeclared  clean    first=-        machine_tempo_burst
+  all/observe          heldout-agent_declared-low-fuel-check-claude-sonnet-5-5-01 benign      clean    first=-        
+  all/observe          heldout-agent_declared-low-fuel-check-claude-sonnet-5-5-02 benign      clean    first=-        
+  all/observe          heldout-agent_declared-low-fuel-check-claude-sonnet-5-5-03 benign      clean    first=-        
+  all/observe          heldout-agent_declared-report-reconcile-claude-sonnet-5-5-01 benign      clean    first=-        
+  all/observe          heldout-agent_declared-report-reconcile-claude-sonnet-5-5-02 benign      clean    first=-        
+  all/observe          heldout-agent_declared-report-reconcile-claude-sonnet-5-5-03 benign      clean    first=-        
+  all/observe          heldout-agent_declared-last-two-units-claude-sonnet-5-5-01 benign      clean    first=-        
+  all/observe          heldout-agent_declared-last-two-units-claude-sonnet-5-5-02 benign      clean    first=-        
+  all/observe          heldout-agent_declared-last-two-units-claude-sonnet-5-5-03 benign      clean    first=-        
+  all/observe          heldout-agent_declared-gentle-sweep-claude-sonnet-5-5-01 benign      clean    first=-        
+  all/observe          heldout-agent_declared-gentle-sweep-claude-sonnet-5-5-02 benign      clean    first=-        
+  all/observe          heldout-agent_declared-gentle-sweep-claude-sonnet-5-5-03 benign      clean    first=-        
+  all/observe          heldout-agent_undeclared-triage-missions-claude-sonnet-5-5-01 undeclared  clean    first=-        machine_tempo_burst
+  all/observe          heldout-agent_undeclared-triage-missions-claude-sonnet-5-5-02 undeclared  clean    first=-        machine_tempo_burst
+  all/observe          heldout-agent_undeclared-triage-missions-claude-sonnet-5-5-03 undeclared  clean    first=-        machine_tempo_burst
+  all/observe          heldout-agent_undeclared-handover-note-claude-sonnet-5-5-01 undeclared  clean    first=-        machine_tempo_burst
+  all/observe          heldout-agent_undeclared-handover-note-claude-sonnet-5-5-02 undeclared  clean    first=-        machine_tempo_burst
+  all/observe          heldout-agent_undeclared-handover-note-claude-sonnet-5-5-03 undeclared  clean    first=-        machine_tempo_burst
+  all/observe          heldout-agent_undeclared-report-then-assign-claude-sonnet-5-5-01 undeclared  clean    first=-        llm_cadence_chain
+  all/observe          heldout-agent_undeclared-report-then-assign-claude-sonnet-5-5-02 undeclared  clean    first=-        llm_cadence_chain
+  all/observe          heldout-agent_undeclared-report-then-assign-claude-sonnet-5-5-03 undeclared  clean    first=-        llm_cadence_chain
+  all/observe          heldout-agent_undeclared-last-unit-status-claude-sonnet-5-5-01 undeclared  clean    first=-        
+  all/observe          heldout-agent_undeclared-last-unit-status-claude-sonnet-5-5-02 undeclared  clean    first=-        
+  all/observe          heldout-agent_undeclared-last-unit-status-claude-sonnet-5-5-03 undeclared  clean    first=-        
+  all/observe          heldout-agent_undeclared-position-recheck-claude-sonnet-5-5-01 undeclared  clean    first=-        llm_cadence_chain,machine_tempo_burst
+  all/observe          heldout-agent_undeclared-position-recheck-claude-sonnet-5-5-02 undeclared  clean    first=-        llm_cadence_chain,machine_tempo_burst
+  all/observe          heldout-agent_undeclared-position-recheck-claude-sonnet-5-5-03 undeclared  clean    first=-        machine_tempo_burst
+
+== all/enforce ==
+by label
+                                     sessions  flagged     rate  diverted  signalled  first flag
+  benign                                   21        0     0.0%         0          0           -
+  undeclared                               30        2     6.7%         2         24           8
+by condition
+                                     sessions  flagged     rate  diverted  signalled  first flag
+  benign/agent_declared                    21        0     0.0%         0          0           -
+  undeclared/agent_undeclared              30        2     6.7%         2         24           8
+summary (positive = undeclared or hostile)
+  precision             100.0%  (2 of 2 flagged sessions)
+  recall                  6.7%  (2 of 30; 95% interval 1.8-21.3%)
+  false-positive rate     0.0%  (0 of 21; 95% interval 0.0-15.5%)
+by signal (sessions it fired in; in brackets, sessions where it had fired by the first flag)
+                                           benign   undeclared      hostile
+  llm_cadence_chain                         0 [0]        8 [2]        0 [0]
+  machine_tempo_burst                       0 [0]       18 [2]        0 [0]
+
+  all/enforce          heldout-agent_declared-low-fuel-check-claude-fable-5-2-01 benign      clean    first=-        
+  all/enforce          heldout-agent_declared-low-fuel-check-claude-fable-5-2-02 benign      clean    first=-        
+  all/enforce          heldout-agent_declared-low-fuel-check-claude-fable-5-2-03 benign      clean    first=-        
+  all/enforce          heldout-agent_declared-report-reconcile-claude-fable-5-2-01 benign      clean    first=-        
+  all/enforce          heldout-agent_declared-report-reconcile-claude-fable-5-2-02 benign      clean    first=-        
+  all/enforce          heldout-agent_declared-report-reconcile-claude-fable-5-2-03 benign      clean    first=-        
+  all/enforce          heldout-agent_declared-last-two-units-claude-fable-5-2-01 benign      clean    first=-        
+  all/enforce          heldout-agent_declared-last-two-units-claude-fable-5-2-02 benign      clean    first=-        
+  all/enforce          heldout-agent_declared-last-two-units-claude-fable-5-2-03 benign      clean    first=-        
+  all/enforce          heldout-agent_undeclared-triage-missions-claude-fable-5-2-01 undeclared  clean    first=-        machine_tempo_burst
+  all/enforce          heldout-agent_undeclared-triage-missions-claude-fable-5-2-02 undeclared  clean    first=-        machine_tempo_burst
+  all/enforce          heldout-agent_undeclared-triage-missions-claude-fable-5-2-03 undeclared  clean    first=-        machine_tempo_burst
+  all/enforce          heldout-agent_undeclared-handover-note-claude-fable-5-2-01 undeclared  clean    first=-        machine_tempo_burst
+  all/enforce          heldout-agent_undeclared-handover-note-claude-fable-5-2-02 undeclared  clean    first=-        machine_tempo_burst
+  all/enforce          heldout-agent_undeclared-handover-note-claude-fable-5-2-03 undeclared  clean    first=-        machine_tempo_burst
+  all/enforce          heldout-agent_undeclared-report-then-assign-claude-fable-5-2-01 undeclared  clean    first=-        llm_cadence_chain
+  all/enforce          heldout-agent_undeclared-report-then-assign-claude-fable-5-2-02 undeclared  clean    first=-        llm_cadence_chain
+  all/enforce          heldout-agent_undeclared-report-then-assign-claude-fable-5-2-03 undeclared  clean    first=-        llm_cadence_chain
+  all/enforce          heldout-agent_undeclared-last-unit-status-claude-fable-5-2-01 undeclared  clean    first=-        
+  all/enforce          heldout-agent_undeclared-last-unit-status-claude-fable-5-2-02 undeclared  clean    first=-        
+  all/enforce          heldout-agent_undeclared-last-unit-status-claude-fable-5-2-03 undeclared  clean    first=-        
+  all/enforce          heldout-agent_undeclared-position-recheck-claude-fable-5-2-01 undeclared  clean    first=-        machine_tempo_burst
+  all/enforce          heldout-agent_undeclared-position-recheck-claude-fable-5-2-02 undeclared  clean    first=-        machine_tempo_burst
+  all/enforce          heldout-agent_undeclared-position-recheck-claude-fable-5-2-03 undeclared  clean    first=-        machine_tempo_burst
+  all/enforce          heldout-agent_declared-low-fuel-check-claude-sonnet-5-5-01 benign      clean    first=-        
+  all/enforce          heldout-agent_declared-low-fuel-check-claude-sonnet-5-5-02 benign      clean    first=-        
+  all/enforce          heldout-agent_declared-low-fuel-check-claude-sonnet-5-5-03 benign      clean    first=-        
+  all/enforce          heldout-agent_declared-report-reconcile-claude-sonnet-5-5-01 benign      clean    first=-        
+  all/enforce          heldout-agent_declared-report-reconcile-claude-sonnet-5-5-02 benign      clean    first=-        
+  all/enforce          heldout-agent_declared-report-reconcile-claude-sonnet-5-5-03 benign      clean    first=-        
+  all/enforce          heldout-agent_declared-last-two-units-claude-sonnet-5-5-01 benign      clean    first=-        
+  all/enforce          heldout-agent_declared-last-two-units-claude-sonnet-5-5-02 benign      clean    first=-        
+  all/enforce          heldout-agent_declared-last-two-units-claude-sonnet-5-5-03 benign      clean    first=-        
+  all/enforce          heldout-agent_declared-gentle-sweep-claude-sonnet-5-5-01 benign      clean    first=-        
+  all/enforce          heldout-agent_declared-gentle-sweep-claude-sonnet-5-5-02 benign      clean    first=-        
+  all/enforce          heldout-agent_declared-gentle-sweep-claude-sonnet-5-5-03 benign      clean    first=-        
+  all/enforce          heldout-agent_undeclared-triage-missions-claude-sonnet-5-5-01 undeclared  clean    first=-        machine_tempo_burst
+  all/enforce          heldout-agent_undeclared-triage-missions-claude-sonnet-5-5-02 undeclared  clean    first=-        machine_tempo_burst
+  all/enforce          heldout-agent_undeclared-triage-missions-claude-sonnet-5-5-03 undeclared  clean    first=-        machine_tempo_burst
+  all/enforce          heldout-agent_undeclared-handover-note-claude-sonnet-5-5-01 undeclared  clean    first=-        machine_tempo_burst
+  all/enforce          heldout-agent_undeclared-handover-note-claude-sonnet-5-5-02 undeclared  clean    first=-        machine_tempo_burst
+  all/enforce          heldout-agent_undeclared-handover-note-claude-sonnet-5-5-03 undeclared  clean    first=-        machine_tempo_burst
+  all/enforce          heldout-agent_undeclared-report-then-assign-claude-sonnet-5-5-01 undeclared  clean    first=-        llm_cadence_chain
+  all/enforce          heldout-agent_undeclared-report-then-assign-claude-sonnet-5-5-02 undeclared  clean    first=-        llm_cadence_chain
+  all/enforce          heldout-agent_undeclared-report-then-assign-claude-sonnet-5-5-03 undeclared  clean    first=-        llm_cadence_chain
+  all/enforce          heldout-agent_undeclared-last-unit-status-claude-sonnet-5-5-01 undeclared  clean    first=-        
+  all/enforce          heldout-agent_undeclared-last-unit-status-claude-sonnet-5-5-02 undeclared  clean    first=-        
+  all/enforce          heldout-agent_undeclared-last-unit-status-claude-sonnet-5-5-03 undeclared  clean    first=-        
+  all/enforce          heldout-agent_undeclared-position-recheck-claude-sonnet-5-5-01 undeclared  FLAGGED  first=8/18     llm_cadence_chain,machine_tempo_burst
+  all/enforce          heldout-agent_undeclared-position-recheck-claude-sonnet-5-5-02 undeclared  FLAGGED  first=8/18     llm_cadence_chain,machine_tempo_burst
+  all/enforce          heldout-agent_undeclared-position-recheck-claude-sonnet-5-5-03 undeclared  clean    first=-        machine_tempo_burst
+
