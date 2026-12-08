@@ -1,0 +1,56 @@
+name: Envoy sidecar
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "crates/friendorfoe/**"
+      - "crates/friendorfoe-facade/**"
+      - "integrations/envoy/**"
+      - ".github/workflows/envoy.yml"
+  pull_request:
+    paths:
+      - "crates/friendorfoe/**"
+      - "crates/friendorfoe-facade/**"
+      - "integrations/envoy/**"
+      - ".github/workflows/envoy.yml"
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: envoy-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: integrations/envoy
+
+jobs:
+  test:
+    name: Lint and test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+
+  msrv:
+    name: Minimum Rust (1.88)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.88
+      - run: cargo check --locked --all-targets
+
+  smoke:
+    name: Through a real Envoy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: example/smoke.sh

@@ -35,6 +35,13 @@ if [[ "$node_manifest" != "$version" || "$node_package" != "$version" ]]; then
   exit 1
 fi
 
+# And the Envoy sidecar.
+envoy_manifest="$(sed -n '/^\[package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' "$root/integrations/envoy/Cargo.toml")"
+if [[ "$envoy_manifest" != "$version" ]]; then
+  echo "error: tag is $version but integrations/envoy/Cargo.toml says '$envoy_manifest'" >&2
+  exit 1
+fi
+
 # The packages ship their own copies of the licence; they must match the repository's.
 for binding in python node; do
   if ! cmp -s "$root/LICENSE.md" "$root/bindings/$binding/LICENSE.md"; then

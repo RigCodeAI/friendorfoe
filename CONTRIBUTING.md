@@ -17,9 +17,12 @@ run of every target.
   library only. The facade, bindings, benchmarks and fuzz targets may depend
   on what they need.
 - **No unsafe code.** The workspace forbids it. Language bindings, whose
-  frameworks generate it, live outside the workspace under `bindings/`.
-- **Bindings convert, they do not detect.** Detection behaviour belongs in the
-  library; the facade and bindings only reshape data.
+  frameworks generate it, live outside the workspace under `bindings/`. So do
+  integrations such as the Envoy sidecar under `integrations/`, which bring
+  an async runtime and a network stack the library must never need.
+- **Bindings and integrations convert, they do not detect.** Detection
+  behaviour belongs in the library; the facade, bindings and integrations
+  only reshape data.
 - **No I/O in the library.** No sockets, files, environment variables, clocks
   or logging. Time comes in through the `Clock` trait and cryptography through
   `CryptoProvider`.
@@ -55,10 +58,11 @@ Versions are chosen by a maintainer, never bumped automatically. Before 1.0 a
 minor release (`0.2.0`) may break the Rust API, the policy format, finding
 labels or what gets flagged; a patch release (`0.1.1`) may not.
 
-1. Set `version` in four places: `[workspace.package]` in `Cargo.toml`,
-   `[package]` in `bindings/python/Cargo.toml` and `bindings/node/Cargo.toml`,
-   and `bindings/node/package.json`. Then run `cargo check` in the root and in
-   both binding directories, and `npm install` in `bindings/node`, so the lock
+1. Set `version` in five places: `[workspace.package]` in `Cargo.toml`,
+   `[package]` in `bindings/python/Cargo.toml`, `bindings/node/Cargo.toml` and
+   `integrations/envoy/Cargo.toml`, and `bindings/node/package.json`. Then run
+   `cargo check` in the root, in both binding directories and in
+   `integrations/envoy`, and `npm install` in `bindings/node`, so the lock
    files follow.
 2. In `CHANGELOG.md`, rename `## Unreleased` to `## [X.Y.Z] - YYYY-MM-DD` and
    add a fresh, empty `## Unreleased` above it.

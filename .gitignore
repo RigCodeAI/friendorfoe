@@ -19,3 +19,4 @@ __pycache__/
 /bindings/node/npm
 /bindings/node/artifacts
 /bindings/node/*.node
+/integrations/envoy/target
