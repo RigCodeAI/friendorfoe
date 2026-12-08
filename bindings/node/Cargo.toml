@@ -1,0 +1,28 @@
+[package]
+name = "friendorfoe-node"
+description = "Node.js bindings for the friendorfoe detection library"
+version = "0.2.0"
+edition = "2021"
+rust-version = "1.88"
+license = "PolyForm-Shield-1.0.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+friendorfoe-facade = { path = "../../crates/friendorfoe-facade" }
+napi = { version = "3", features = ["napi8"] }
+napi-derive = "3"
+
+[build-dependencies]
+napi-build = "2"
+
+# Its own workspace: a Node addon is built with the napi CLI, not as part of
+# `cargo build --workspace`.
+[workspace]
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

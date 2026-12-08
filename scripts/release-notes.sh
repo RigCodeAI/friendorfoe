@@ -27,11 +27,21 @@ if [[ "$python_manifest" != "$version" ]]; then
   exit 1
 fi
 
-# PyPI ships its own copy of the licence; it must match the repository's.
-if ! cmp -s "$root/LICENSE.md" "$root/bindings/python/LICENSE.md"; then
-  echo "error: bindings/python/LICENSE.md differs from LICENSE.md" >&2
+# So is the Node.js package, in its crate manifest and in package.json.
+node_manifest="$(sed -n '/^\[package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' "$root/bindings/node/Cargo.toml")"
+node_package="$(sed -n 's/^  "version": *"\(.*\)",$/\1/p' "$root/bindings/node/package.json")"
+if [[ "$node_manifest" != "$version" || "$node_package" != "$version" ]]; then
+  echo "error: tag is $version but bindings/node says '$node_manifest' (Cargo.toml) and '$node_package' (package.json)" >&2
   exit 1
 fi
+
+# The packages ship their own copies of the licence; they must match the repository's.
+for binding in python node; do
+  if ! cmp -s "$root/LICENSE.md" "$root/bindings/$binding/LICENSE.md"; then
+    echo "error: bindings/$binding/LICENSE.md differs from LICENSE.md" >&2
+    exit 1
+  fi
+done
 
 # The section runs from "## X.Y.Z" or "## [X.Y.Z]" to the next "## " heading.
 notes="$(awk -v v="$version" '

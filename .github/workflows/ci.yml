@@ -70,6 +70,32 @@ jobs:
       # The type stubs must match what the extension module really exposes.
       - run: .venv/bin/python -m mypy.stubtest friendorfoe
 
+  # The Node.js binding is its own workspace, built with the napi CLI.
+  node:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: bindings/node
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: cargo fmt --check
+      - run: cargo clippy -- -D warnings
+      - name: Packaged licence matches the repository's
+        run: cmp ../../LICENSE.md LICENSE.md
+      - run: npm ci
+      - run: npm run build:debug
+      # The loader and type declarations are generated, and committed.
+      - name: Generated files are up to date
+        run: git diff --exit-code -- index.js index.d.ts
+      - run: npm test
+      - run: npm run typecheck
+
   evaluate:
     runs-on: ubuntu-latest
     steps:

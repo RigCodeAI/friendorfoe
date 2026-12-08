@@ -73,6 +73,6 @@ jobs:
           python -m pytest
       - uses: actions/upload-artifact@v4
         with:
-          name: sdist
+          name: wheel-sdist
           path: bindings/python/dist/*.tar.gz
           if-no-files-found: error

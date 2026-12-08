@@ -55,9 +55,11 @@ Versions are chosen by a maintainer, never bumped automatically. Before 1.0 a
 minor release (`0.2.0`) may break the Rust API, the policy format, finding
 labels or what gets flagged; a patch release (`0.1.1`) may not.
 
-1. Set `version` under `[workspace.package]` in `Cargo.toml` and under
-   `[package]` in `bindings/python/Cargo.toml`, then run `cargo check` in both
-   places so the lock files follow.
+1. Set `version` in four places: `[workspace.package]` in `Cargo.toml`,
+   `[package]` in `bindings/python/Cargo.toml` and `bindings/node/Cargo.toml`,
+   and `bindings/node/package.json`. Then run `cargo check` in the root and in
+   both binding directories, and `npm install` in `bindings/node`, so the lock
+   files follow.
 2. In `CHANGELOG.md`, rename `## Unreleased` to `## [X.Y.Z] - YYYY-MM-DD` and
    add a fresh, empty `## Unreleased` above it.
 3. Check everything agrees: `scripts/release-notes.sh vX.Y.Z` prints the notes.
@@ -65,10 +67,16 @@ labels or what gets flagged; a patch release (`0.1.1`) may not.
    `git tag vX.Y.Z && git push origin vX.Y.Z`.
 
 The tag starts the release workflow. It reruns CI against the tag, builds the
-Python package for Linux, macOS and Windows, uploads it to PyPI, and then
-publishes a GitHub release with that changelog section as its notes and the
-wheels attached. A version cannot be uploaded to PyPI twice, so a release that
-fails after the upload is fixed by releasing the next patch version.
+Python and Node.js packages for Linux, macOS and Windows, uploads them to PyPI
+and npm, and then publishes a GitHub release with that changelog section as
+its notes and the wheels attached. Neither registry accepts the same version
+twice, so a release that fails after an upload is fixed by releasing the next
+patch version.
 
-To check packaging without releasing, run the Wheels workflow by hand from the
-Actions tab.
+The npm upload runs only when the repository variable `NPM_PUBLISH` is `true`.
+It needs an `npm` environment holding an `NPM_TOKEN` secret that may publish
+`friendorfoe` and its per-platform packages (`friendorfoe-linux-x64-gnu` and
+so on).
+
+To check packaging without releasing, run the Wheels or Node addons workflow
+by hand from the Actions tab.
