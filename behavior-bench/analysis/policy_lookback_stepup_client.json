@@ -356,7 +356,10 @@
     ],
     "client_class": [
       "X-Client-Class"
+    ],
+    "step_up_proof": [
+      "X-Step-Up-Proof"
     ]
   },
-  "sha256": "561fda12a0ed899ec51b1139473e130bd8a17cf33dfd4fc34125f8a90cc0250e"
+  "sha256": "5ef6ed70267254642cfb1a409a1a94cde5b70a0f4ff89fec60c9f7805e680858"
 }

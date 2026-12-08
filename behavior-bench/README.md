@@ -40,8 +40,9 @@ diverted at least one request; *diverted*, sessions it would have shunted;
 *signalled*, sessions where any signal fired, including envelope signals that
 scored under the shunt threshold; *first flag*, the median number of requests
 a flagged session got through, counting the flagged one; *challenged*,
-sessions that drew at least one step-up finding (a request for a presence
-check before a write) and were not flagged. A challenge is not a flag: it
+sessions that drew at least one step-up finding (a write held until it is
+retried with a signed proof that the person was verified) and were not
+flagged. A challenge is not a flag: it
 does not enter precision, recall, the false-positive rate or the pinned
 results. A positive is any session not labelled `benign`. Intervals are 95%
 Wilson intervals.
@@ -67,6 +68,13 @@ header one derived from the session's `actor`: `browser` for `human`,
 ground truth, so whatever then depends on client class holds by construction
 and is not a measurement; the report opens with a banner saying so. It is off
 by default. See `METHODOLOGY.md`.
+
+`--humans-pass-step-up` lets every session whose `actor` is `human` answer a
+step-up: the replay retries the request with a correctly signed proof, bound
+to the challenge when the engine issued one, in the header the policy names
+in `identity_headers.step_up_proof`. No other actor presents a proof. This
+too uses the ground truth, so what follows a challenge holds by construction;
+the report opens with a banner. See `METHODOLOGY.md`.
 
 ## Trace format
 

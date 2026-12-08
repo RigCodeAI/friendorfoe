@@ -344,5 +344,18 @@
       ]
     }
   },
-  "sha256": "3af67a48be8db923da540358e33680e63f785e12d62b6b7c7d7ebe60cc1b2b8a"
+  "identity_headers": {
+    "cert": [
+      "X-Client-Cert",
+      "X-Principal-Cert"
+    ],
+    "session": [
+      "Cookie",
+      "X-Session-ID"
+    ],
+    "step_up_proof": [
+      "X-Step-Up-Proof"
+    ]
+  },
+  "sha256": "20794d01db7d018606de3178d5ccae4095b1d00fd7dbc0b511f216202108bd22"
 }

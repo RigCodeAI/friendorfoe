@@ -5,9 +5,10 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use crate::clock::SharedClock;
 use crate::horizon::{HorizonTracker, HorizonUsage};
 use crate::invariants::get_header_ci;
+use crate::jwt::StepUpProof;
 use crate::policy::{
     BehavioralEnvelope, ClientClass, IdentityHeaders, LongHorizon, PolicyConfig, PolicyPrincipal,
-    MAX_STEP_UP_TTL_SECONDS,
+    MAX_STEP_UP_PROOF_MAX_AGE_SECONDS, MAX_STEP_UP_TTL_SECONDS,
 };
 use crate::sha256::sha256_hex;
 
@@ -97,22 +98,122 @@ fn bound_shunt_map(shunted_until: &mut HashMap<String, f64>, now: f64) {
     }
 }
 
-/// Bound the presence-proof map: drop the proofs too old for any TTL, then,
-/// if it is still full, the older half.
-fn bound_presence_map(proofs: &mut HashMap<String, f64>, now: f64) {
-    if proofs.len() < MAX_TRACKED_SESSIONS {
-        return;
+/// Most step-up challenges kept pending for one session. Issuing another
+/// drops the oldest, so a session cannot grow its record by asking.
+pub const MAX_PENDING_STEP_UP_CHALLENGES: usize = 8;
+
+/// How long past the proof lifetime a challenge stays answerable, and an
+/// answered one stays remembered: room for clock skew and the round trip.
+const STEP_UP_CHALLENGE_SLACK_SECONDS: f64 = 30.0;
+
+/// A step-up the engine asked for on one high-impact action and is still
+/// waiting on.
+#[derive(Debug, Clone)]
+struct PendingChallenge {
+    id: String,
+    /// Digest of the action it was issued for: method, path, query and body.
+    action: String,
+    expires_at: f64,
+}
+
+/// What one session has proved and been asked to prove.
+#[derive(Debug, Default)]
+struct SessionStepUp {
+    /// Start of the low-impact grace window: the `iat` of the newest proof
+    /// accepted. Counting from `iat`, not from when the proof was shown,
+    /// means showing a proof again never stretches the window.
+    proved_at: Option<f64>,
+    /// At most [`MAX_PENDING_STEP_UP_CHALLENGES`], oldest first.
+    pending: VecDeque<PendingChallenge>,
+    /// Ids of challenges already answered, each with the time it can be
+    /// forgotten. Same cap as `pending`.
+    consumed: VecDeque<(String, f64)>,
+    /// When this record was last written, for pruning.
+    touched: f64,
+}
+
+impl SessionStepUp {
+    fn drop_expired(&mut self, now: f64) {
+        self.pending.retain(|c| now < c.expires_at);
+        self.consumed.retain(|(_, until)| now < *until);
     }
-    let cutoff = now - MAX_STEP_UP_TTL_SECONDS as f64;
-    proofs.retain(|_, ts| *ts >= cutoff);
-    if proofs.len() >= MAX_TRACKED_SESSIONS {
-        let mut by_age: Vec<(String, f64)> = proofs.iter().map(|(k, &v)| (k.clone(), v)).collect();
-        by_age.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
-        let drop_count = by_age.len() / 2;
-        for (k, _) in by_age.into_iter().take(drop_count) {
-            proofs.remove(&k);
+
+    fn was_consumed(&self, challenge: &str) -> bool {
+        self.consumed.iter().any(|(id, _)| id == challenge)
+    }
+
+    fn prove(&mut self, proof: &StepUpProof, now: f64) {
+        let at = (proof.iat as f64).min(now);
+        self.proved_at = Some(self.proved_at.map_or(at, |earlier| earlier.max(at)));
+    }
+}
+
+/// Step-up state for every session of one ledger (real or shadow).
+#[derive(Debug, Default)]
+struct StepUpLedger {
+    sessions: HashMap<String, SessionStepUp>,
+    /// Challenges issued so far; part of each id, so two are never alike.
+    issued: u64,
+}
+
+impl StepUpLedger {
+    /// Bound the map: drop the records too old to matter to any TTL, then,
+    /// if it is still full, the half written longest ago.
+    fn bound(&mut self, now: f64) {
+        if self.sessions.len() < MAX_TRACKED_SESSIONS {
+            return;
+        }
+        let cutoff = now - MAX_STEP_UP_TTL_SECONDS as f64;
+        self.sessions.retain(|_, state| state.touched >= cutoff);
+        if self.sessions.len() >= MAX_TRACKED_SESSIONS {
+            let mut by_age: Vec<(String, f64)> = self
+                .sessions
+                .iter()
+                .map(|(k, state)| (k.clone(), state.touched))
+                .collect();
+            by_age.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+            let drop_count = by_age.len() / 2;
+            for (k, _) in by_age.into_iter().take(drop_count) {
+                self.sessions.remove(&k);
+            }
         }
     }
+
+    fn has_presence(&self, session_hash: &str, ttl_seconds: u64, now: f64) -> bool {
+        let ttl = ttl_seconds.min(MAX_STEP_UP_TTL_SECONDS) as f64;
+        self.sessions
+            .get(session_hash)
+            .and_then(|state| state.proved_at)
+            .is_some_and(|proved_at| now - proved_at < ttl)
+    }
+}
+
+/// One write the step-up layer has found due, with what it carries.
+pub(crate) struct StepUpAttempt<'a> {
+    pub session_hash: &'a str,
+    pub envelope: &'a BehavioralEnvelope,
+    /// Real ledger when true, shadow ledger when observing.
+    pub enforce: bool,
+    pub now: f64,
+    /// Digest of the action, for a high-impact write; `None` for a
+    /// low-impact one.
+    pub action: Option<&'a str>,
+    /// The proof on the request, already verified in every respect but the
+    /// challenge it names.
+    pub proof: Option<&'a StepUpProof>,
+    /// Whether to issue a challenge when none is pending. False for a caller
+    /// that cannot be prompted.
+    pub issue: bool,
+}
+
+/// What became of a [`StepUpAttempt`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum StepUpResolution {
+    /// The proof satisfied the step-up; the write goes ahead.
+    Passed,
+    /// Still due. `challenge` is the id a proof must name, for a high-impact
+    /// action that was (or already had been) issued one.
+    Held { challenge: Option<String> },
 }
 
 /// True for a caller that authenticated as a known principal of the `agent`
@@ -759,9 +860,12 @@ pub struct BehavioralScorer {
     valid_history: HashMap<String, VecDeque<ValidTrafficEntry>>,
     fired_envelope_signals: HashMap<String, HashMap<String, f64>>,
     last_route: HashMap<String, (f64, String, String)>,
-    /// When each session last passed a presence check. Bounded like the
-    /// shunt maps and never kept past [`MAX_STEP_UP_TTL_SECONDS`].
-    presence_proofs: HashMap<String, f64>,
+    /// Presence proofs accepted and challenges pending, per session. Bounded
+    /// like the shunt maps and never kept past [`MAX_STEP_UP_TTL_SECONDS`].
+    step_up: StepUpLedger,
+    /// The same for observed-only traffic, so observing previews enforcing
+    /// without a proof shown to one ever counting for the other.
+    shadow_step_up: StepUpLedger,
     token_call_counts: HashMap<String, usize>,
     token_call_order: VecDeque<String>,
     horizon: HorizonTracker,
@@ -800,7 +904,8 @@ impl BehavioralScorer {
             valid_history: HashMap::new(),
             fired_envelope_signals: HashMap::new(),
             last_route: HashMap::new(),
-            presence_proofs: HashMap::new(),
+            step_up: StepUpLedger::default(),
+            shadow_step_up: StepUpLedger::default(),
             token_call_counts: HashMap::new(),
             token_call_order: VecDeque::new(),
             horizon: HorizonTracker::new(),
@@ -813,7 +918,8 @@ impl BehavioralScorer {
         bound_signal_map(&mut self.shadow_signals, signal_cutoff);
         bound_shunt_map(&mut self.shunted_until, now);
         bound_shunt_map(&mut self.shadow_shunted_until, now);
-        bound_presence_map(&mut self.presence_proofs, now);
+        self.step_up.bound(now);
+        self.shadow_step_up.bound(now);
         if self.workflow_visits.len() >= MAX_TRACKED_SESSIONS {
             let cutoff = now - self.workflow_retention;
             self.workflow_visits
@@ -1137,18 +1243,10 @@ impl BehavioralScorer {
             .count()
     }
 
-    /// Record that the person behind `session_hash` just passed a presence
-    /// check (WebAuthn or similar), so [`BehavioralScorer::step_up_due`] lets
-    /// the session's writes through until the envelope's
-    /// `step_up_ttl_seconds` lapses. The score is not changed.
-    pub fn record_user_presence(&mut self, session_hash: &str, now: Option<f64>) {
-        let ts = now.unwrap_or_else(|| self.clock.now_unix_secs());
-        self.prune_stale_sessions_if_needed(ts);
-        self.presence_proofs.insert(session_hash.to_string(), ts);
-    }
-
-    /// True while the session holds a presence proof younger than
-    /// `ttl_seconds` (capped at [`MAX_STEP_UP_TTL_SECONDS`]).
+    /// True while the session's low-impact writes are covered by a verified
+    /// step-up proof: one whose `iat` is less than `ttl_seconds` ago (capped
+    /// at [`MAX_STEP_UP_TTL_SECONDS`]). Reads the real ledger. A high-impact
+    /// write is never covered by this.
     pub fn has_user_presence(
         &self,
         session_hash: &str,
@@ -1156,19 +1254,18 @@ impl BehavioralScorer {
         now: Option<f64>,
     ) -> bool {
         let ts = now.unwrap_or_else(|| self.clock.now_unix_secs());
-        let ttl = ttl_seconds.min(MAX_STEP_UP_TTL_SECONDS) as f64;
-        self.presence_proofs
-            .get(session_hash)
-            .is_some_and(|proved_at| ts - *proved_at < ttl)
+        self.step_up.has_presence(session_hash, ttl_seconds, ts)
     }
 
-    /// Whether a write from this session should be held for a presence check:
+    /// Whether a write from this session should be held for a step-up:
     /// `Some(score)` when `envelope.step_up_threshold` is set, the session's
-    /// score has reached it, the session is not shunted (a shunted session is
-    /// diverted instead) and it holds no fresh presence proof.
+    /// score has reached it and the session is not shunted (a shunted session
+    /// is diverted instead). A low-impact write is also let through while a
+    /// verified proof covers the session ([`Self::has_user_presence`]); a
+    /// `high_impact` one never is, because each needs a proof of its own.
     ///
-    /// With `enforce_shunt` the real score and shunt decide; without it the
-    /// shadow ones do ([`BehavioralScorer::shadow_score`],
+    /// With `enforce_shunt` the real score, shunt and proofs decide; without
+    /// it the shadow ones do ([`BehavioralScorer::shadow_score`],
     /// [`BehavioralScorer::would_shunt`]), so observing previews enforcing.
     /// Nothing is recorded either way. The caller decides that the request is
     /// a write and that the sender is not an authorized agent.
@@ -1177,6 +1274,7 @@ impl BehavioralScorer {
         session_hash: &str,
         envelope: &BehavioralEnvelope,
         enforce_shunt: bool,
+        high_impact: bool,
         now: Option<f64>,
     ) -> Option<i32> {
         if !envelope.enabled || envelope.step_up_threshold <= 0 {
@@ -1194,10 +1292,120 @@ impl BehavioralScorer {
                 self.would_shunt(session_hash, Some(ts)),
             )
         };
-        let due = score >= envelope.step_up_threshold
-            && !shunted
-            && !self.has_user_presence(session_hash, envelope.step_up_ttl_seconds, Some(ts));
-        due.then_some(score)
+        if score < envelope.step_up_threshold || shunted {
+            return None;
+        }
+        let ledger = if enforce_shunt {
+            &self.step_up
+        } else {
+            &self.shadow_step_up
+        };
+        let covered =
+            !high_impact && ledger.has_presence(session_hash, envelope.step_up_ttl_seconds, ts);
+        (!covered).then_some(score)
+    }
+
+    /// Settle a write that [`Self::step_up_due`] found due.
+    ///
+    /// Low-impact: any verified proof passes and starts the grace window,
+    /// except one that names a challenge already answered. A spent proof
+    /// buys nothing more.
+    ///
+    /// High-impact: the proof must name the challenge pending for exactly
+    /// this action. Passing consumes the challenge, so the same proof shown
+    /// again finds nothing to answer and the write is held under a new one:
+    /// a replay cannot run the action twice. Otherwise the pending challenge
+    /// for the action is returned, or a new one issued, so resending a paused
+    /// action does not mint challenges without bound.
+    pub(crate) fn resolve_step_up(&mut self, attempt: StepUpAttempt<'_>) -> StepUpResolution {
+        let StepUpAttempt {
+            session_hash,
+            envelope,
+            enforce,
+            now,
+            action,
+            proof,
+            issue,
+        } = attempt;
+        const HELD: StepUpResolution = StepUpResolution::Held { challenge: None };
+        self.prune_stale_sessions_if_needed(now);
+        let ledger = if enforce {
+            &mut self.step_up
+        } else {
+            &mut self.shadow_step_up
+        };
+        // A write that brings nothing and is owed nothing leaves no record.
+        let writes = proof.is_some() || (action.is_some() && issue);
+        if !writes && !ledger.sessions.contains_key(session_hash) {
+            return HELD;
+        }
+        let state = ledger.sessions.entry(session_hash.to_string()).or_default();
+        state.drop_expired(now);
+
+        let Some(action) = action else {
+            let Some(proof) = proof else {
+                return HELD;
+            };
+            let spent = proof
+                .challenge
+                .as_deref()
+                .is_some_and(|id| state.was_consumed(id));
+            if spent {
+                return HELD;
+            }
+            state.touched = now;
+            state.prove(proof, now);
+            return StepUpResolution::Passed;
+        };
+
+        let pending_at = state.pending.iter().position(|c| c.action == action);
+        if let (Some(at), Some(proof)) = (pending_at, proof) {
+            if proof.challenge.as_deref() == Some(state.pending[at].id.as_str()) {
+                if let Some(answered) = state.pending.remove(at) {
+                    if state.consumed.len() >= MAX_PENDING_STEP_UP_CHALLENGES {
+                        state.consumed.pop_front();
+                    }
+                    let forget_at = proof.exp as f64 + STEP_UP_CHALLENGE_SLACK_SECONDS;
+                    state.consumed.push_back((answered.id, forget_at));
+                }
+                state.touched = now;
+                // The person was verifiably present for this action, so the
+                // proof also starts the low-impact grace window.
+                state.prove(proof, now);
+                return StepUpResolution::Passed;
+            }
+        }
+        if let Some(at) = pending_at {
+            return StepUpResolution::Held {
+                challenge: Some(state.pending[at].id.clone()),
+            };
+        }
+        if !issue {
+            return HELD;
+        }
+        ledger.issued = ledger.issued.wrapping_add(1);
+        let id = sha256_hex(
+            format!(
+                "friendorfoe-step-up-challenge\n{session_hash}\n{action}\n{:.3}\n{}",
+                now, ledger.issued
+            )
+            .as_bytes(),
+        );
+        if state.pending.len() >= MAX_PENDING_STEP_UP_CHALLENGES {
+            state.pending.pop_front();
+        }
+        let max_age = envelope
+            .step_up_proof_max_age_seconds
+            .min(MAX_STEP_UP_PROOF_MAX_AGE_SECONDS) as f64;
+        state.pending.push_back(PendingChallenge {
+            id: id.clone(),
+            action: action.to_string(),
+            expires_at: now + max_age + STEP_UP_CHALLENGE_SLACK_SECONDS,
+        });
+        state.touched = now;
+        StepUpResolution::Held {
+            challenge: Some(id),
+        }
     }
 
     /// Apply one detection to the ledger `charge` names and return the score
@@ -3408,17 +3616,32 @@ mod tests {
     fn a_step_up_is_due_between_the_threshold_and_a_shunt() {
         let env = step_up_envelope();
         let mut scorer = BehavioralScorer::new();
-        assert_eq!(scorer.step_up_due("s", &env, true, Some(1000.0)), None);
+        assert_eq!(
+            scorer.step_up_due("s", &env, true, false, Some(1000.0)),
+            None
+        );
         scorer.record_signal("s", "probe", 29, true, Some(1000.0));
-        assert_eq!(scorer.step_up_due("s", &env, true, Some(1000.0)), None);
+        assert_eq!(
+            scorer.step_up_due("s", &env, true, false, Some(1000.0)),
+            None
+        );
         scorer.record_signal("s", "probe", 1, true, Some(1000.0));
-        assert_eq!(scorer.step_up_due("s", &env, true, Some(1000.0)), Some(30));
+        assert_eq!(
+            scorer.step_up_due("s", &env, true, false, Some(1000.0)),
+            Some(30)
+        );
         // The score leaves the window and the step-up with it.
-        assert_eq!(scorer.step_up_due("s", &env, true, Some(1031.0)), None);
+        assert_eq!(
+            scorer.step_up_due("s", &env, true, false, Some(1031.0)),
+            None
+        );
         // A shunted session is diverted, not challenged.
         scorer.record_signal("s", "probe", 60, true, Some(1040.0));
         assert!(scorer.is_shunted("s", Some(1040.0)));
-        assert_eq!(scorer.step_up_due("s", &env, true, Some(1040.0)), None);
+        assert_eq!(
+            scorer.step_up_due("s", &env, true, false, Some(1040.0)),
+            None
+        );
 
         let mut off = step_up_envelope();
         off.step_up_threshold = 0;
@@ -3426,8 +3649,14 @@ mod tests {
         disabled.enabled = false;
         let mut scorer = BehavioralScorer::new();
         scorer.record_signal("s", "probe", 40, true, Some(1000.0));
-        assert_eq!(scorer.step_up_due("s", &off, true, Some(1000.0)), None);
-        assert_eq!(scorer.step_up_due("s", &disabled, true, Some(1000.0)), None);
+        assert_eq!(
+            scorer.step_up_due("s", &off, true, false, Some(1000.0)),
+            None
+        );
+        assert_eq!(
+            scorer.step_up_due("s", &disabled, true, false, Some(1000.0)),
+            None
+        );
     }
 
     #[test]
@@ -3435,31 +3664,100 @@ mod tests {
         let env = step_up_envelope();
         let mut scorer = BehavioralScorer::new();
         scorer.record_shadow_signal("s", "probe", 40, true, Some(1000.0));
-        assert_eq!(scorer.step_up_due("s", &env, true, Some(1000.0)), None);
-        assert_eq!(scorer.step_up_due("s", &env, false, Some(1000.0)), Some(40));
+        assert_eq!(
+            scorer.step_up_due("s", &env, true, false, Some(1000.0)),
+            None
+        );
+        assert_eq!(
+            scorer.step_up_due("s", &env, false, false, Some(1000.0)),
+            Some(40)
+        );
         assert_eq!(scorer.get_score("s", Some(1000.0)), 0);
         // A session enforcing would have shunted would be diverted instead.
         scorer.record_shadow_signal("s", "probe", 40, true, Some(1001.0));
         assert!(scorer.would_shunt("s", Some(1001.0)));
-        assert_eq!(scorer.step_up_due("s", &env, false, Some(1001.0)), None);
+        assert_eq!(
+            scorer.step_up_due("s", &env, false, false, Some(1001.0)),
+            None
+        );
     }
+
+    fn proof(iat: u64, challenge: Option<&str>) -> StepUpProof {
+        StepUpProof {
+            sub: "p".to_string(),
+            iat,
+            exp: iat + 60,
+            acr: None,
+            challenge: challenge.map(str::to_string),
+        }
+    }
+
+    /// Resolve a due write for session `s` on the real ledger.
+    fn resolve(
+        scorer: &mut BehavioralScorer,
+        now: f64,
+        action: Option<&str>,
+        proof: Option<&StepUpProof>,
+    ) -> StepUpResolution {
+        scorer.resolve_step_up(StepUpAttempt {
+            session_hash: "s",
+            envelope: &step_up_envelope(),
+            enforce: true,
+            now,
+            action,
+            proof,
+            issue: true,
+        })
+    }
+
+    fn challenge_of(resolution: StepUpResolution) -> String {
+        match resolution {
+            StepUpResolution::Held {
+                challenge: Some(id),
+            } => id,
+            other => panic!("expected a challenge, got {other:?}"),
+        }
+    }
+
+    const HELD: StepUpResolution = StepUpResolution::Held { challenge: None };
 
     #[test]
     fn a_presence_proof_covers_the_ttl_and_leaves_the_score_alone() {
         let env = step_up_envelope();
         let mut scorer = BehavioralScorer::new();
         scorer.record_signal("s", "probe", 40, true, Some(1000.0));
-        scorer.record_user_presence("s", Some(1000.0));
+        assert_eq!(resolve(&mut scorer, 1000.0, None, None), HELD);
+        assert_eq!(
+            resolve(&mut scorer, 1000.0, None, Some(&proof(1000, None))),
+            StepUpResolution::Passed
+        );
         assert_eq!(scorer.get_score("s", Some(1000.0)), 40);
-        assert_eq!(scorer.step_up_due("s", &env, true, Some(1000.0)), None);
-        assert_eq!(scorer.step_up_due("other", &env, true, Some(1000.0)), None);
+        assert_eq!(
+            scorer.step_up_due("s", &env, true, false, Some(1000.0)),
+            None
+        );
+        assert_eq!(
+            scorer.step_up_due("other", &env, true, false, Some(1000.0)),
+            None
+        );
+        // The shadow ledger saw no proof.
+        assert_eq!(
+            scorer.step_up_due("s", &env, false, false, Some(1000.0)),
+            Some(40)
+        );
 
         // Still suspicious just inside the TTL: covered. At the TTL: asked again.
         scorer.record_signal("s", "probe", 40, true, Some(1299.0));
         assert!(scorer.has_user_presence("s", 300, Some(1299.0)));
-        assert_eq!(scorer.step_up_due("s", &env, true, Some(1299.0)), None);
+        assert_eq!(
+            scorer.step_up_due("s", &env, true, false, Some(1299.0)),
+            None
+        );
         assert!(!scorer.has_user_presence("s", 300, Some(1300.0)));
-        assert_eq!(scorer.step_up_due("s", &env, true, Some(1300.0)), Some(40));
+        assert_eq!(
+            scorer.step_up_due("s", &env, true, false, Some(1300.0)),
+            Some(40)
+        );
         // A TTL beyond the cap is read as the cap.
         assert!(!scorer.has_user_presence(
             "s",
@@ -3469,22 +3767,197 @@ mod tests {
     }
 
     #[test]
-    fn presence_proofs_stay_bounded_and_are_pruned() {
+    fn the_grace_window_never_covers_a_high_impact_write() {
+        let env = step_up_envelope();
+        let mut scorer = BehavioralScorer::new();
+        scorer.record_signal("s", "probe", 40, true, Some(1000.0));
+        resolve(&mut scorer, 1000.0, None, Some(&proof(1000, None)));
+        assert_eq!(
+            scorer.step_up_due("s", &env, true, false, Some(1001.0)),
+            None
+        );
+        assert_eq!(
+            scorer.step_up_due("s", &env, true, true, Some(1001.0)),
+            Some(40)
+        );
+    }
+
+    #[test]
+    fn the_grace_window_runs_from_the_proof_iat_so_a_replay_adds_nothing() {
+        let mut scorer = BehavioralScorer::new();
+        let shown = proof(1000, None);
+        resolve(&mut scorer, 1010.0, None, Some(&shown));
+        resolve(&mut scorer, 1050.0, None, Some(&shown));
+        assert!(scorer.has_user_presence("s", 300, Some(1299.0)));
+        assert!(!scorer.has_user_presence("s", 300, Some(1300.0)));
+        // A proof dated ahead of the clock counts from now, not from later.
+        let mut scorer = BehavioralScorer::new();
+        resolve(&mut scorer, 1000.0, None, Some(&proof(1030, None)));
+        assert!(!scorer.has_user_presence("s", 300, Some(1300.0)));
+    }
+
+    #[test]
+    fn a_challenge_is_answered_once_by_a_proof_that_names_it() {
+        let mut scorer = BehavioralScorer::new();
+        let id = challenge_of(resolve(&mut scorer, 1000.0, Some("act-a"), None));
+        assert_eq!(id.len(), 64);
+        // Asking again for the same action returns the same challenge.
+        assert_eq!(
+            challenge_of(resolve(&mut scorer, 1005.0, Some("act-a"), None)),
+            id
+        );
+        // A proof that names nothing, or another challenge, does not answer it.
+        for wrong in [proof(1005, None), proof(1005, Some("someone-else"))] {
+            assert_eq!(
+                challenge_of(resolve(&mut scorer, 1005.0, Some("act-a"), Some(&wrong))),
+                id
+            );
+        }
+        // Nor does this challenge answer for another action.
+        let bound = proof(1005, Some(&id));
+        let other = challenge_of(resolve(&mut scorer, 1006.0, Some("act-b"), Some(&bound)));
+        assert_ne!(other, id);
+
+        assert_eq!(
+            resolve(&mut scorer, 1007.0, Some("act-a"), Some(&bound)),
+            StepUpResolution::Passed
+        );
+        // Shown again it finds nothing to answer: a new challenge.
+        let again = challenge_of(resolve(&mut scorer, 1008.0, Some("act-a"), Some(&bound)));
+        assert_ne!(again, id);
+        // And once spent it does not open the low-impact window either.
+        assert_eq!(resolve(&mut scorer, 1008.0, None, Some(&bound)), HELD);
+        // Its first use did: the person was there.
+        assert!(scorer.has_user_presence("s", 300, Some(1008.0)));
+    }
+
+    #[test]
+    fn a_challenge_expires_and_none_is_issued_to_a_caller_that_cannot_be_prompted() {
+        let mut scorer = BehavioralScorer::new();
+        let id = challenge_of(resolve(&mut scorer, 1000.0, Some("act-a"), None));
+        // 120 seconds of proof lifetime plus 30 of slack.
+        let late = proof(1149, Some(&id));
+        assert_ne!(
+            challenge_of(resolve(&mut scorer, 1150.0, Some("act-a"), Some(&late))),
+            id,
+            "the old challenge is gone, so a new one is issued"
+        );
+
+        let mut scorer = BehavioralScorer::new();
+        let unprompted = scorer.resolve_step_up(StepUpAttempt {
+            session_hash: "s",
+            envelope: &step_up_envelope(),
+            enforce: true,
+            now: 1000.0,
+            action: Some("act-a"),
+            proof: None,
+            issue: false,
+        });
+        assert_eq!(unprompted, HELD);
+        assert!(scorer.step_up.sessions.is_empty(), "and nothing is kept");
+        assert_eq!(resolve(&mut scorer, 1000.0, None, None), HELD);
+        assert!(scorer.step_up.sessions.is_empty());
+    }
+
+    #[test]
+    fn the_shadow_ledger_keeps_its_own_proofs_and_challenges() {
+        let env = step_up_envelope();
+        let mut scorer = BehavioralScorer::new();
+        let observed = |scorer: &mut BehavioralScorer, action, proof| {
+            scorer.resolve_step_up(StepUpAttempt {
+                session_hash: "s",
+                envelope: &env,
+                enforce: false,
+                now: 1000.0,
+                action,
+                proof,
+                issue: true,
+            })
+        };
+        let id = challenge_of(observed(&mut scorer, Some("act-a"), None));
+        let bound = proof(1000, Some(&id));
+        // The real ledger never issued a challenge for it, so there the
+        // proof answers nothing: the write is held.
+        assert!(matches!(
+            resolve(&mut scorer, 1000.0, Some("act-a"), Some(&bound)),
+            StepUpResolution::Held { challenge: Some(_) }
+        ));
+        assert_eq!(
+            observed(&mut scorer, Some("act-a"), Some(&bound)),
+            StepUpResolution::Passed
+        );
+        assert!(!scorer.has_user_presence("s", 300, Some(1000.0)));
+        assert!(scorer.shadow_step_up.has_presence("s", 300, 1000.0));
+    }
+
+    #[test]
+    fn pending_challenges_are_bounded_per_session() {
+        let mut scorer = BehavioralScorer::new();
+        let first = challenge_of(resolve(&mut scorer, 1000.0, Some("act-0"), None));
+        for i in 1..=(MAX_PENDING_STEP_UP_CHALLENGES * 3) {
+            let action = format!("act-{i}");
+            challenge_of(resolve(&mut scorer, 1000.0, Some(&action), None));
+        }
+        let state = &scorer.step_up.sessions["s"];
+        assert_eq!(state.pending.len(), MAX_PENDING_STEP_UP_CHALLENGES);
+        // The oldest went first, so its proof no longer answers.
+        assert_ne!(
+            challenge_of(resolve(
+                &mut scorer,
+                1000.0,
+                Some("act-0"),
+                Some(&proof(1000, Some(&first)))
+            )),
+            first
+        );
+        // Answered challenges are remembered under the same cap.
+        for i in 0..(MAX_PENDING_STEP_UP_CHALLENGES * 3) {
+            let action = format!("again-{i}");
+            let id = challenge_of(resolve(&mut scorer, 1000.0, Some(&action), None));
+            let bound = proof(1000, Some(&id));
+            assert_eq!(
+                resolve(&mut scorer, 1000.0, Some(&action), Some(&bound)),
+                StepUpResolution::Passed
+            );
+        }
+        let state = &scorer.step_up.sessions["s"];
+        assert!(state.consumed.len() <= MAX_PENDING_STEP_UP_CHALLENGES);
+        assert!(state.pending.len() <= MAX_PENDING_STEP_UP_CHALLENGES);
+    }
+
+    #[test]
+    fn step_up_records_stay_bounded_and_are_pruned() {
+        let envelope = step_up_envelope();
+        let ask = |scorer: &mut BehavioralScorer, session: &str, now: f64| {
+            scorer.resolve_step_up(StepUpAttempt {
+                session_hash: session,
+                envelope: &envelope,
+                enforce: true,
+                now,
+                action: Some("act"),
+                proof: None,
+                issue: true,
+            })
+        };
         let mut scorer = BehavioralScorer::new();
         for i in 0..(MAX_TRACKED_SESSIONS + 10) {
-            scorer.record_user_presence(&format!("spray-{i}"), Some(1000.0 + i as f64));
+            let _ = ask(&mut scorer, &format!("spray-{i}"), 1000.0 + i as f64);
         }
-        assert!(scorer.presence_proofs.len() <= MAX_TRACKED_SESSIONS);
-        // The newest proofs are the ones kept.
+        assert!(scorer.step_up.sessions.len() <= MAX_TRACKED_SESSIONS);
+        // The newest records are the ones kept.
         let newest = format!("spray-{}", MAX_TRACKED_SESSIONS + 9);
-        assert!(scorer.presence_proofs.contains_key(&newest));
+        assert!(scorer.step_up.sessions.contains_key(&newest));
 
-        // Proofs older than any TTL go when the map next fills.
+        // Records older than any TTL go when the map next fills.
         let mut scorer = BehavioralScorer::new();
         for i in 0..MAX_TRACKED_SESSIONS {
-            scorer.record_user_presence(&format!("old-{i}"), Some(1000.0));
+            let _ = ask(&mut scorer, &format!("old-{i}"), 1000.0);
         }
-        scorer.record_user_presence("fresh", Some(2000.0 + MAX_STEP_UP_TTL_SECONDS as f64));
-        assert_eq!(scorer.presence_proofs.len(), 1);
+        let _ = ask(
+            &mut scorer,
+            "fresh",
+            2000.0 + MAX_STEP_UP_TTL_SECONDS as f64,
+        );
+        assert_eq!(scorer.step_up.sessions.len(), 1);
     }
 }

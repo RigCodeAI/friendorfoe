@@ -10,8 +10,9 @@ use std::sync::Arc;
 
 use friendorfoe::clock::Clock;
 use friendorfoe::engine::{
-    parse_query_params, Disposition, Engine, Finding, Layer, Layers, Mode, RequestView,
+    parse_query_params, Detail, Disposition, Engine, Finding, Layer, Layers, Mode, RequestView,
 };
+use friendorfoe::jwt::{sign_hs256_jwt, STEP_UP_CHALLENGE_CLAIM};
 use friendorfoe::policy::PolicyConfig;
 use friendorfoe::testing::TestCrypto;
 
@@ -84,11 +85,61 @@ pub struct ReplayOptions {
     /// construction and is not a measurement.
     pub assume_client_class: bool,
     /// Let a session whose ground-truth `actor` is `human` pass every
-    /// step-up: the presence check is recorded and the request is sent again,
-    /// as a host would after a successful challenge. Other actors never pass.
-    /// Like `assume_client_class`, this uses the ground truth, so what happens
+    /// step-up: the request is sent again with a correctly signed proof, bound
+    /// to the challenge when the engine issued one, as a client would after
+    /// the login service verified the person. Other actors never present a
+    /// proof. The policy must name a proof header
+    /// (`identity_headers.step_up_proof`) and the session must have a
+    /// verified principal, or there is nothing to present. Like
+    /// `assume_client_class`, this uses the ground truth, so what happens
     /// after a challenge holds by construction.
     pub humans_pass_step_up: bool,
+}
+
+/// The key the replay signs step-up proofs with, standing in for the login
+/// service's. The engine is given it only under `humans_pass_step_up`.
+const STEP_UP_KEY: &[u8] = b"friendorfoe-bench-step-up-key";
+
+/// How long a minted proof lives, in seconds. Under the envelope's default
+/// `step_up_proof_max_age_seconds`.
+const STEP_UP_PROOF_LIFETIME_S: u64 = 60;
+
+/// A JSON string literal for `value`.
+fn json_string(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for c in value.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// The proof a login service would issue to `principal_id` at `now_s` for the
+/// step-up `finding` asks for: bound to its challenge when it names one.
+fn step_up_proof(finding: &Finding, principal_id: &str, now_s: u64) -> String {
+    let challenge = match &finding.detail {
+        Detail::StepUp {
+            challenge: Some(id),
+            ..
+        } => format!(
+            ",{}:{}",
+            json_string(STEP_UP_CHALLENGE_CLAIM),
+            json_string(id)
+        ),
+        _ => String::new(),
+    };
+    let payload = format!(
+        r#"{{"sub":{},"iat":{now_s},"exp":{}{challenge}}}"#,
+        json_string(principal_id),
+        now_s + STEP_UP_PROOF_LIFETIME_S
+    );
+    sign_hs256_jwt(&payload, STEP_UP_KEY, &TestCrypto)
 }
 
 /// The client class `--assume-client-class` assigns to a session: `browser`
@@ -242,6 +293,23 @@ fn request_headers(
     headers
 }
 
+/// The engine's view of one recorded request under the given headers.
+fn request_view<'a>(
+    session: &'a Session,
+    record: &'a crate::trace::RequestRecord,
+    query: &'a [(String, String)],
+    headers: &'a [(String, String)],
+) -> RequestView<'a> {
+    RequestView {
+        method: &record.method,
+        path: &record.path,
+        query_params: query,
+        headers,
+        body: record.req_body.as_deref().unwrap_or("").as_bytes(),
+        client_ip: &session.meta.client_ip,
+    }
+}
+
 /// Replay `session` through a fresh engine built from `policy`, showing the
 /// engine exactly what the trace recorded.
 pub fn replay_session(
@@ -267,6 +335,11 @@ pub fn replay_session_with(
         .flatten();
     let clock = Arc::new(ReplayClock::default());
     let engine = Engine::with_clock(policy.clone(), Arc::new(TestCrypto), clock.clone());
+    let proves_presence = options.humans_pass_step_up && session.meta.actor == "human";
+    if proves_presence {
+        engine.set_step_up_secret(STEP_UP_KEY);
+    }
+    let proof_header = policy.identity_headers.step_up_proof.first();
     let enforcing = mode == Mode::Enforce;
     let mut outcome = SessionOutcome {
         requests: session.requests.len(),
@@ -276,30 +349,33 @@ pub fn replay_session_with(
 
     for (idx, record) in session.requests.iter().enumerate() {
         clock.set_ms(record.ts_ms);
-        let headers = request_headers(session, record, assumed_class);
+        let mut headers = request_headers(session, record, assumed_class);
         let query = parse_query_params(&record.query);
-        let req = RequestView {
-            method: &record.method,
-            path: &record.path,
-            query_params: &query,
-            headers: &headers,
-            body: record.req_body.as_deref().unwrap_or("").as_bytes(),
-            client_ip: &session.meta.client_ip,
-        };
         let mut step = Step::default();
-        let mut ctx = engine.begin(&req, None, mode);
-
-        let mut screening = engine.screen_layers(&ctx, &req, layers.screening());
-        let challenged = screening
-            .shadow
-            .iter()
-            .chain(screening.blocking.iter())
-            .any(|f| f.disposition == Disposition::StepUp);
-        let passed_step_up =
-            challenged && options.humans_pass_step_up && session.meta.actor == "human";
+        let (mut ctx, mut screening) = {
+            let req = request_view(session, record, &query, &headers);
+            let ctx = engine.begin(&req, None, mode);
+            let screening = engine.screen_layers(&ctx, &req, layers.screening());
+            (ctx, screening)
+        };
+        // A person asked for a step-up verifies with the login service, and
+        // the client retries the write with the proof it was issued.
+        let proof = proves_presence
+            .then(|| {
+                let finding = screening
+                    .shadow
+                    .iter()
+                    .chain(screening.blocking.iter())
+                    .find(|f| f.disposition == Disposition::StepUp)?;
+                let principal_id = ctx.principal_id()?;
+                let token = step_up_proof(finding, principal_id, record.ts_ms / 1000);
+                Some((proof_header?.clone(), token))
+            })
+            .flatten();
+        let passed_step_up = proof.is_some();
+        headers.extend(proof);
+        let req = request_view(session, record, &query, &headers);
         if passed_step_up {
-            // The person passes the check and the client retries the write.
-            engine.record_user_presence(ctx.session_hash.as_str(), None);
             ctx = engine.begin(&req, None, mode);
             screening = engine.screen_layers(&ctx, &req, layers.screening());
         }
@@ -591,6 +667,79 @@ mod tests {
                 "{mode:?}"
             );
         }
+    }
+
+    /// Five slow distinct reads (a fan-out, 40 points) and then two writes to
+    /// `path`, by `actor`, under a policy that steps up at 30 and reads the
+    /// proof from `X-Step-Up-Proof`.
+    fn step_up_case(actor: &str, path: &str) -> (PolicyConfig, Session) {
+        let mut policy = policy();
+        policy.identity_headers.step_up_proof = vec!["X-Step-Up-Proof".to_string()];
+        policy
+            .behavioral_envelope
+            .as_mut()
+            .expect("envelope")
+            .step_up_threshold = 30;
+        let mut session = session(7, 5_000);
+        session.meta.actor = actor.to_string();
+        for (n, write) in session.requests.iter_mut().skip(5).enumerate() {
+            write.method = "POST".to_string();
+            write.path = path.to_string();
+            write.query.clear();
+            write.req_body = Some(format!("{{\"n\":{n}}}"));
+        }
+        (policy, session)
+    }
+
+    #[test]
+    fn a_human_answers_a_step_up_with_a_signed_proof_and_nobody_else_does() {
+        let passing = ReplayOptions {
+            humans_pass_step_up: true,
+            ..ReplayOptions::default()
+        };
+        // A low-impact route, and the sample policy's command route, where
+        // each of the two writes needs a proof bound to its own challenge.
+        for path in ["/api/v1/notes", "/api/v1/diag/ping"] {
+            for mode in [Mode::Observe, Mode::Enforce] {
+                let replay = |actor: &str, options| {
+                    let (policy, session) = step_up_case(actor, path);
+                    replay_session_with(&policy, &session, LayerSet::Behavioural, mode, options)
+                };
+                let human = replay("human", passing);
+                assert!(human.challenged(), "{path} {mode:?}: {human:?}");
+                assert_eq!(human.blocked_requests, 0, "{path} {mode:?}");
+                assert!(!human.signals.contains("step_up_required"));
+
+                // Without the option the same person is simply held.
+                let held = usize::from(mode == Mode::Enforce) * 2;
+                let unasked = replay("human", ReplayOptions::default());
+                assert!(unasked.challenged());
+                assert_eq!(unasked.blocked_requests, held, "{path} {mode:?}");
+                // Any other actor never presents a proof.
+                let script = replay("script", passing);
+                assert!(script.challenged() && script.signals.contains("step_up_required"));
+                assert_eq!(script.blocked_requests, held, "{path} {mode:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_proof_is_only_presented_where_the_policy_names_a_header_for_it() {
+        let (mut policy, session) = step_up_case("human", "/api/v1/notes");
+        policy.identity_headers.step_up_proof.clear();
+        let options = ReplayOptions {
+            humans_pass_step_up: true,
+            ..ReplayOptions::default()
+        };
+        let outcome = replay_session_with(&policy, &session, LayerSet::All, Mode::Enforce, options);
+        assert!(outcome.challenged());
+        assert_eq!(outcome.blocked_requests, 2);
+    }
+
+    #[test]
+    fn proof_claims_are_written_as_json_strings() {
+        assert_eq!(json_string("disp-n1"), r#""disp-n1""#);
+        assert_eq!(json_string("a\"b\\c\n"), r#""a\"b\\c\u000a""#);
     }
 
     #[test]

@@ -30,8 +30,10 @@
 //!   on it hold by construction and are not measurements; the report says so
 //!   at the top.
 //! - `--humans-pass-step-up` lets every session whose ground-truth `actor` is
-//!   `human` pass a step-up and retry the request; no other actor passes. It
-//!   also uses the ground truth, and the report says so.
+//!   `human` answer a step-up: the request is retried with a signed proof in
+//!   the header the policy names in `identity_headers.step_up_proof`. No
+//!   other actor presents a proof. It also uses the ground truth, and the
+//!   report says so.
 
 use std::process::ExitCode;
 
@@ -132,8 +134,8 @@ fn run() -> Result<bool, String> {
     if options.humans_pass_step_up {
         println!(
             "!! STEP-UP OUTCOME ASSIGNED FROM GROUND TRUTH (--humans-pass-step-up)\n\
-             !! Sessions whose `actor` is `human` pass every presence check and retry;\n\
-             !! all others fail it. What follows a challenge holds by construction.\n"
+             !! Sessions whose `actor` is `human` retry every step-up with a valid proof;\n\
+             !! no other session presents one. What follows a challenge holds by construction.\n"
         );
     }
     let requests: usize = sessions.iter().map(|s| s.requests.len()).sum();

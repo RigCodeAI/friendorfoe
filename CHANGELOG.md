@@ -26,11 +26,30 @@ them keep their digest.
 - `workflow_lookback_seconds` on a behavioural envelope gives workflow
   prerequisites their own reach, separate from `window_seconds`, so a person
   who reads, thinks, then acts is not reported as out of order.
-- A graduated response. `Disposition::StepUp` asks the host to get proof that
-  a person is present before a write proceeds, once a session's score reaches
-  `step_up_threshold`. `Engine::record_user_presence` records a pass, valid
-  for `step_up_ttl_seconds`. The facade, the bindings and the Envoy sidecar
-  do not handle it yet and report it as `deny`.
+- A graduated response. Once a session's score reaches `step_up_threshold`,
+  `Disposition::StepUp` holds a write until it is retried with a step-up
+  proof: a short-lived HS256 token the deployment's login service signs after
+  verifying the person, carried in a header named by
+  `identity_headers.step_up_proof` and checked by the library against the key
+  given to `Engine::set_step_up_secret`. A host cannot vouch for the person by
+  a call; only the signed proof counts.
+  - A write to a `command_routes` route is high-impact. The finding carries a
+    challenge id for that one action (method, path, query and body), the
+    proof must name it in `fof_challenge`, and it is good once, so approving
+    one action never lets another through, or the same one twice.
+  - Any other write passes on any valid proof and for `step_up_ttl_seconds`
+    after it. That window never covers a high-impact write.
+  - `step_up_proof_max_age_seconds` (default 120) bounds a proof's lifetime,
+    and `step_up_acr_values` names the `acr` values accepted, which is how a
+    deployment demands user verification instead of a bare touch.
+  - A caller the ingress classed as `non_browser` cannot be prompted, so it
+    is refused with `step_up_unavailable` instead, and so is a WebSocket or
+    gRPC upgrade (`Engine::screen_upgrade`) while a step-up is due.
+  - Observe mode verifies and consumes proofs the same way, in a record of
+    its own.
+
+  The facade, the bindings and the Envoy sidecar do not handle it yet and
+  report it as `deny`.
 - A client-class signal. `identity_headers.client_class` names a header the
   ingress sets to `browser` or `non_browser`; a non-browser client on a role
   listed in `console_only_roles` scores `non_console_client`.

@@ -156,8 +156,10 @@ results file written under it carries a comment saying so, and figures
 obtained with it are never to be reported beside measured ones without that
 label.
 
-**Challenged.** The engine can answer a write with a step-up: a request for a
-presence check, short of diverting the session. The report's *challenged*
+**Challenged.** The engine can answer a write with a step-up, short of
+diverting the session: the write is held until it is retried with a signed,
+short-lived proof that the person was verified, bound to that one action when
+the route is high-impact (a `command_routes` route). The report's *challenged*
 column counts, per label, per condition and per view, the sessions that drew
 at least one step-up finding and were not flagged. A session that was stepped
 up and also flagged counts as flagged only. A challenge is not a detection:
@@ -165,8 +167,28 @@ precision, recall, the false-positive rate, `--strict` and the pinned results
 files are computed from *flagged* alone, exactly as before. What a challenge
 costs depends on who receives it and whether they can answer it, which a
 replay cannot show: the recorded client never met the challenge, so like the
-enforce views the column is counterfactual. Until
-the library returns step-up findings the column is 0 everywhere.
+enforce views the column is counterfactual. The column is 0 everywhere
+unless the policy sets `step_up_threshold`, which the reference policy does
+not.
+
+`eval_behavior --humans-pass-step-up` plays the challenge out by assumption.
+A session whose ground-truth `actor` is `human` answers every step-up the way
+a real client would: the replay mints the proof a login service would issue
+(signed with a key the replay gives the engine, naming the session's
+principal, and carrying the challenge id when the engine issued one) and
+sends the request again with it in the header the policy names in
+`identity_headers.step_up_proof`. Every other actor never presents a proof.
+A policy that names no proof header gives a person nothing to answer with, so
+there the option changes nothing. Like `--assume-client-class` this uses the
+ground truth: **what follows a challenge under this option holds by
+construction and is not a measurement.** It shows that the engine accepts a
+valid proof and nothing else, not how many people would complete the prompt
+or how many agents could not. The report opens with a banner when it is on.
+
+A client the ingress classed as `non_browser` cannot be shown a prompt, so
+the engine refuses its write (`step_up_unavailable`) instead of challenging
+it. A refusal is a flag, so under `--assume-client-class` an agent that would
+otherwise have been challenged counts as flagged from that request on.
 
 ## Limits
 

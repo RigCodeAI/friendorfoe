@@ -83,6 +83,11 @@ const MAX_SCORE_SETTING: u64 = 1_000_000;
 /// Longest `step_up_ttl_seconds` a policy may ask for: one day.
 pub const MAX_STEP_UP_TTL_SECONDS: u64 = 86_400;
 
+/// Longest `step_up_proof_max_age_seconds` a policy may ask for: ten minutes.
+/// A step-up proof stands for a person who is at the device now, so it is
+/// never allowed to live long.
+pub const MAX_STEP_UP_PROOF_MAX_AGE_SECONDS: u64 = 600;
+
 /// Largest distinct-resource budget a policy may set. It sits under the number
 /// of resources remembered per principal, so a full record is always over budget.
 pub const MAX_LONG_HORIZON_RESOURCES: usize = 4000;
@@ -305,9 +310,27 @@ pub struct BehavioralEnvelope {
     /// `0` turns step-up off. Set it below the shunt threshold: a session that
     /// reaches that is diverted, not challenged.
     pub step_up_threshold: i32,
-    /// How long a passed presence check lets writes through, in seconds.
-    /// At most [`MAX_STEP_UP_TTL_SECONDS`].
+    /// How long a verified step-up proof lets the session's low-impact writes
+    /// through, in seconds, counted from the proof's `iat`. At most
+    /// [`MAX_STEP_UP_TTL_SECONDS`].
+    ///
+    /// It never covers a high-impact write (one to a `command_routes` route):
+    /// each of those needs a proof of its own, bound to that one action, so
+    /// a person's approval of one action cannot be spent on another by an
+    /// agent that shares the session.
     pub step_up_ttl_seconds: u64,
+    /// Longest a step-up proof may live, in seconds: its `exp` may be at most
+    /// this far past its `iat`, and at most this far past now. Also how long
+    /// an issued challenge stays answerable. Default 120, at most
+    /// [`MAX_STEP_UP_PROOF_MAX_AGE_SECONDS`]; written to the bundle only when
+    /// it differs from the default.
+    pub step_up_proof_max_age_seconds: u64,
+    /// The `acr` values (authentication context class references) a step-up
+    /// proof may carry, compared exactly. Empty accepts any proof, with or
+    /// without an `acr`. Name here the value the login service issues only
+    /// after user *verification* (a PIN or biometric), to refuse a proof that
+    /// follows a bare touch. Written to the bundle only when non-empty.
+    pub step_up_acr_values: Vec<String>,
     pub breadcrumb_canaries: Vec<String>,
     pub breadcrumb_canaries_upper: Vec<String>,
     pub breadcrumb_inject_routes: Vec<String>,
@@ -340,6 +363,8 @@ impl Default for BehavioralEnvelope {
             non_console_client_score: 35,
             step_up_threshold: 0,
             step_up_ttl_seconds: 300,
+            step_up_proof_max_age_seconds: 120,
+            step_up_acr_values: Vec::new(),
             breadcrumb_canaries: Vec::new(),
             breadcrumb_canaries_upper: Vec::new(),
             breadcrumb_inject_routes: Vec::new(),
@@ -369,6 +394,16 @@ pub struct IdentityHeaders {
     /// client can claim to be a browser. Empty by default, which leaves every
     /// caller unknown; written to the bundle only when non-empty.
     pub client_class: Vec<String>,
+    /// Headers in which a retried request carries its step-up proof: the
+    /// signed, short-lived token the login service issues after a
+    /// user-verification ceremony (see [`crate::jwt::verify_step_up_proof`]).
+    /// The first one present and non-blank is the proof.
+    ///
+    /// Unlike the other identity headers this one may come straight from the
+    /// client: the engine trusts the token's signature, never the header.
+    /// Empty by default, which means no step-up can be satisfied; written to
+    /// the bundle only when non-empty.
+    pub step_up_proof: Vec<String>,
 }
 
 impl Default for IdentityHeaders {
@@ -377,6 +412,7 @@ impl Default for IdentityHeaders {
             cert: vec!["X-Client-Cert".to_string(), "X-Principal-Cert".to_string()],
             session: vec!["Cookie".to_string(), "X-Session-ID".to_string()],
             client_class: Vec::new(),
+            step_up_proof: Vec::new(),
         }
     }
 }
@@ -424,6 +460,16 @@ impl IdentityHeaders {
             .filter_map(|name| header_ci(headers, name))
             .find(|value| !value.trim().is_empty())
             .map_or(ClientClass::Unknown, ClientClass::from_header_value)
+    }
+
+    /// The step-up proof token the request carries: the trimmed value of the
+    /// first `step_up_proof` header present and non-blank.
+    pub fn step_up_proof_of<'a>(&self, headers: &'a [(String, String)]) -> Option<&'a str> {
+        self.step_up_proof
+            .iter()
+            .filter_map(|name| header_ci(headers, name))
+            .map(str::trim)
+            .find(|value| !value.is_empty())
     }
 
     /// The values of the session headers, in declared order, blank when absent.
@@ -727,6 +773,12 @@ impl PolicyConfig {
             non_console_client_score: score("non_console_client_score", 35),
             step_up_threshold: score("step_up_threshold", 0),
             step_up_ttl_seconds: uint("step_up_ttl_seconds", 300).min(MAX_STEP_UP_TTL_SECONDS),
+            step_up_proof_max_age_seconds: uint("step_up_proof_max_age_seconds", 120)
+                .clamp(1, MAX_STEP_UP_PROOF_MAX_AGE_SECONDS),
+            step_up_acr_values: string_list(be_val, "step_up_acr_values", |s| {
+                let acr = s.trim();
+                (!acr.is_empty()).then(|| acr.to_string())
+            }),
             breadcrumb_canaries,
             breadcrumb_canaries_upper,
             breadcrumb_inject_routes: string_list(
@@ -1286,6 +1338,11 @@ impl PolicyConfig {
                 env.step_up_ttl_seconds,
                 defaults.step_up_ttl_seconds,
             ),
+            (
+                "step_up_proof_max_age_seconds",
+                env.step_up_proof_max_age_seconds,
+                defaults.step_up_proof_max_age_seconds,
+            ),
         ];
         for (key, value, default) in optional {
             if value != default {
@@ -1296,6 +1353,12 @@ impl PolicyConfig {
             fields.push((
                 "console_only_roles".to_string(),
                 json_strings(&env.console_only_roles),
+            ));
+        }
+        if !env.step_up_acr_values.is_empty() {
+            fields.push((
+                "step_up_acr_values".to_string(),
+                json_strings(&env.step_up_acr_values),
             ));
         }
         fields.sort_by(|a, b| a.0.cmp(&b.0));
@@ -1446,6 +1509,12 @@ impl PolicyConfig {
                         json_strings(&self.identity_headers.client_class),
                     ),
                 );
+            }
+            if !self.identity_headers.step_up_proof.is_empty() {
+                headers.push(field(
+                    "step_up_proof",
+                    json_strings(&self.identity_headers.step_up_proof),
+                ));
             }
             root_fields.push(field("identity_headers", JsonValue::Object(headers)));
         }
@@ -1765,6 +1834,7 @@ fn parse_identity_headers(root: &JsonValue) -> IdentityHeaders {
         cert: names("cert"),
         session: names("session"),
         client_class: names("client_class"),
+        step_up_proof: names("step_up_proof"),
     }
 }
 
@@ -2538,11 +2608,13 @@ mod tests {
     const SAMPLE_POLICY_DEFAULT_ENVELOPE_DIGEST: &str =
         "fa00cd518b5f0479c3699991e4cdbea0a79687aa5e39134666777363a69888a0";
 
-    const NEW_ENVELOPE_KEYS: [&str; 4] = [
+    const NEW_ENVELOPE_KEYS: [&str; 6] = [
         "console_only_roles",
         "non_console_client_score",
         "step_up_threshold",
         "step_up_ttl_seconds",
+        "step_up_proof_max_age_seconds",
+        "step_up_acr_values",
     ];
 
     #[test]
@@ -2552,7 +2624,10 @@ mod tests {
         assert_eq!(defaults.non_console_client_score, 35);
         assert_eq!(defaults.step_up_threshold, 0);
         assert_eq!(defaults.step_up_ttl_seconds, 300);
+        assert_eq!(defaults.step_up_proof_max_age_seconds, 120);
+        assert!(defaults.step_up_acr_values.is_empty());
         assert!(IdentityHeaders::default().client_class.is_empty());
+        assert!(IdentityHeaders::default().step_up_proof.is_empty());
 
         let mut policy = crate::testing::sample_policy();
         policy.behavioral_envelope = Some(BehavioralEnvelope {
@@ -2563,9 +2638,10 @@ mod tests {
             .role_envelopes
             .insert("operator".to_string(), BehavioralEnvelope::default());
         let before = policy.canonical_unsigned_json();
-        for key in NEW_ENVELOPE_KEYS
-            .iter()
-            .chain(&["client_class", "identity_headers"])
+        for key in
+            NEW_ENVELOPE_KEYS
+                .iter()
+                .chain(&["client_class", "step_up_proof", "identity_headers"])
         {
             assert!(
                 !before.contains(key),
@@ -2585,8 +2661,14 @@ mod tests {
         envelope.non_console_client_score = 50;
         envelope.step_up_threshold = 30;
         envelope.step_up_ttl_seconds = 120;
+        envelope.step_up_proof_max_age_seconds = 60;
+        envelope.step_up_acr_values = vec!["urn:example:uv".to_string()];
         policy.identity_headers.client_class = vec!["X-Client-Class".to_string()];
+        policy.identity_headers.step_up_proof = vec!["X-Step-Up-Proof".to_string()];
         let after = policy.canonical_unsigned_json();
+        assert!(after.contains("\"step_up_proof_max_age_seconds\":60"));
+        assert!(after.contains("\"step_up_acr_values\":[\"urn:example:uv\"]"));
+        assert!(after.contains("\"step_up_proof\":[\"X-Step-Up-Proof\"]"));
         assert!(after.contains("\"console_only_roles\":[\"dispatcher\"]"));
         assert!(after.contains("\"non_console_client_score\":50"));
         assert!(after.contains("\"step_up_threshold\":30"));
@@ -2609,15 +2691,31 @@ mod tests {
         let signed = bundle_with_digest(
             r#"{"policy_name":"console","principals":{},
                 "identity_headers":{"cert":["X-Client-Cert"],"session":[],
-                "client_class":[" X-Client-Class "]},
+                "client_class":[" X-Client-Class "],
+                "step_up_proof":[" X-Step-Up-Proof ",""]},
                 "behavioral_envelope":{"console_only_roles":[" Dispatcher ",""],
                 "non_console_client_score":50,"step_up_threshold":30,
-                "step_up_ttl_seconds":999999999}}"#,
+                "step_up_ttl_seconds":999999999,
+                "step_up_proof_max_age_seconds":999999999,
+                "step_up_acr_values":[" urn:example:UV ",""]}}"#,
         );
         let policy = PolicyConfig::from_json_str_with_keys(&signed, None, None, &TestCrypto)
             .expect("policy loads");
         assert_eq!(policy.identity_headers.client_class, ["X-Client-Class"]);
+        assert_eq!(policy.identity_headers.step_up_proof, ["X-Step-Up-Proof"]);
+        let headers = vec![("x-step-up-proof".to_string(), " tok ".to_string())];
+        assert_eq!(
+            policy.identity_headers.step_up_proof_of(&headers),
+            Some("tok")
+        );
+        assert_eq!(policy.identity_headers.step_up_proof_of(&[]), None);
         let envelope = policy.behavioral_envelope.as_ref().expect("envelope");
+        assert_eq!(
+            envelope.step_up_proof_max_age_seconds,
+            MAX_STEP_UP_PROOF_MAX_AGE_SECONDS
+        );
+        // Compared exactly, so only trimmed: the case is kept.
+        assert_eq!(envelope.step_up_acr_values, ["urn:example:UV"]);
         assert_eq!(envelope.console_only_roles, ["dispatcher"]);
         assert_eq!(envelope.non_console_client_score, 50);
         assert_eq!(envelope.step_up_threshold, 30);
@@ -2644,7 +2742,10 @@ mod tests {
         assert_eq!(envelope.non_console_client_score, 35);
         assert_eq!(envelope.step_up_threshold, 0);
         assert_eq!(envelope.step_up_ttl_seconds, 300);
+        assert_eq!(envelope.step_up_proof_max_age_seconds, 120);
+        assert!(envelope.step_up_acr_values.is_empty());
         assert!(policy.identity_headers.client_class.is_empty());
+        assert!(policy.identity_headers.step_up_proof.is_empty());
     }
 
     #[test]

@@ -47,12 +47,15 @@ use crate::invariants::{
     form_url_decode, get_header_ci, Action, InvariantResult,
 };
 use crate::json::{parse_json, JsonValue};
-use crate::jwt::JwtClaims;
-use crate::policy::{ClientClass, PolicyConfig, PolicyPrincipal};
+use crate::jwt::{verify_step_up_proof, JwtClaims, StepUpProof};
+use crate::policy::{
+    BehavioralEnvelope, ClientClass, PolicyConfig, PolicyPrincipal,
+    MAX_STEP_UP_PROOF_MAX_AGE_SECONDS,
+};
 use crate::sha256::sha256_hex;
 use crate::shunt::{
     compute_bound_session_hash, is_authorized_agent, verified_identity_key, BehavioralScorer,
-    Caller, Charge, SessionHash, SessionReview, TrafficStep,
+    Caller, Charge, SessionHash, SessionReview, StepUpAttempt, StepUpResolution, TrafficStep,
 };
 
 pub const MAX_OWNED_RESOURCES: usize = 10_000;
@@ -77,8 +80,11 @@ pub enum Layer {
     Egress,
     Envelope,
     WebSocket,
-    /// The presence check asked of a session whose score has reached the
-    /// envelope's `step_up_threshold`, before one of its writes goes ahead.
+    /// The graduated response to a session whose score has reached the
+    /// envelope's `step_up_threshold`: one of its writes is held for a
+    /// step-up ([`Disposition::StepUp`]), or refused with
+    /// `step_up_unavailable` ([`Disposition::Deny`]) when the caller is a
+    /// client that cannot show a person a prompt.
     StepUp,
 }
 
@@ -153,10 +159,12 @@ pub enum Mode {
     /// forwarded the request. Later findings on it are still reported.
     ///
     /// A [`Disposition::StepUp`] finding counts as one that would have stopped
-    /// the request, although it charges nothing: enforcing holds the write for
-    /// a presence check, so observing does not score its response either. No
-    /// presence check is ever passed while observing, so what is previewed is
-    /// enforcement against a session that never passes one.
+    /// the request, although it charges nothing: enforcing holds the write
+    /// until it is retried with a proof, so observing does not score its
+    /// response either. Step-up proofs are verified and consumed, and
+    /// challenges issued, exactly as when enforcing, in a record of their own
+    /// beside the shadow ledger: an observed write that carries a valid proof
+    /// is treated as forwarded, and one that does not as held.
     Observe,
     /// Block, divert and score sessions.
     Enforce,
@@ -195,10 +203,17 @@ pub enum Disposition {
     Divert,
     /// Refuse because an identical mutation by the same actor is still in flight.
     Conflict,
-    /// Hold the request and ask the person for a presence check (WebAuthn or
-    /// similar) before it proceeds. Not hostile: it adds no score and does not
-    /// shunt. When the check passes, call [`Engine::record_user_presence`] and
-    /// send the request through the engine again.
+    /// Hold the request and ask the person to verify themselves (a passkey
+    /// or platform-authenticator ceremony run by the login service) before it
+    /// proceeds. Not hostile: it adds no score and does not shunt.
+    ///
+    /// The finding's [`Detail::StepUp`] says what to show the person and what
+    /// the proof must contain. When the ceremony succeeds the login service
+    /// issues a signed step-up proof ([`crate::jwt::verify_step_up_proof`]),
+    /// and the client retries the same request with the proof in one of the
+    /// policy's `identity_headers.step_up_proof` headers. Nothing else
+    /// satisfies a step-up: the host cannot vouch for the person by a call,
+    /// so a compromised or mistaken host path cannot wave a write through.
     StepUp,
 }
 
@@ -231,12 +246,29 @@ pub enum Detail {
     Race {
         actor: String,
     },
-    /// The envelope settings behind a [`Disposition::StepUp`]: the score
-    /// threshold the session reached, and how long a passed presence check
-    /// will let its writes through.
+    /// What a host needs to prompt for a step-up and retry the request.
+    /// Attached to a [`Disposition::StepUp`] finding and, with no challenge,
+    /// to the `step_up_unavailable` refusal.
     StepUp {
+        /// The score threshold the session reached.
         threshold: i32,
+        /// How long a verified proof lets the session's low-impact writes
+        /// through. It never covers a high-impact write.
         ttl_seconds: u64,
+        /// For a high-impact write (one to a `command_routes` route), the id
+        /// the proof must carry in its `fof_challenge` claim. It stands for
+        /// exactly this action (method, path, query and body) and is good
+        /// once: a person's approval of one action cannot be spent on
+        /// another, or twice. `None` for a low-impact write, which any valid
+        /// proof satisfies.
+        challenge: Option<String>,
+        /// The action being approved, as `METHOD /path`, to show the person.
+        action: String,
+        /// The `acr` values the proof may carry; empty accepts any.
+        acr_values: Vec<String>,
+        /// Longest the proof may live, in seconds, and how long the
+        /// challenge stays answerable.
+        max_age_seconds: u64,
     },
 }
 
@@ -249,7 +281,7 @@ pub struct Finding {
     pub reason: String,
     /// CWE as reported by the layer. `None` when a virtual-patch rule or
     /// invariant did not name one (the caller applies its own default) and
-    /// for a [`Disposition::StepUp`], which reports no weakness.
+    /// for a [`Layer::StepUp`] finding, which reports no weakness.
     pub cwe: Option<String>,
     /// Session score after this finding was applied. When the finding was only
     /// observed this is the score enforcing would have reached
@@ -722,6 +754,48 @@ pub struct Engine {
     decoys: Arc<dyn DecoyFactory>,
     ownership: Mutex<OwnershipTracker>,
     inflight_mutations: Mutex<HashSet<String>>,
+    /// HS256 key step-up proofs are verified with. Empty: none verifies.
+    step_up_secret: RwLock<Vec<u8>>,
+}
+
+/// Longest step-up proof token the engine will look at, in bytes.
+const MAX_STEP_UP_PROOF_BYTES: usize = 4096;
+
+/// Who a step-up is being decided for.
+struct StepUpSubject<'a> {
+    session_hash: &'a str,
+    principal_id: Option<&'a str>,
+    role: &'a str,
+    actor_class: &'a str,
+    /// Whether the caller can be shown a prompt. When it cannot, a due
+    /// step-up is a refusal and no challenge is issued.
+    promptable: bool,
+    enforce: bool,
+}
+
+/// The action a step-up is asked for: what to show the person, and the
+/// digest a challenge is bound to. The digest covers the method, the
+/// canonical path, the query and the body, so a proof for one action does
+/// not fit another on the same route.
+fn step_up_action(req: &RequestView<'_>) -> (String, String) {
+    let method = req.method.trim().to_ascii_uppercase();
+    let path = PolicyConfig::canonicalize_route_path(req.path).to_ascii_lowercase();
+    let mut query = Vec::new();
+    for (key, value) in req.query_params {
+        for part in [key, value] {
+            query.extend_from_slice(&(part.len() as u64).to_be_bytes());
+            query.extend_from_slice(part.as_bytes());
+        }
+    }
+    let digest = sha256_hex(
+        format!(
+            "{method}\n{path}\n{}\n{}",
+            sha256_hex(&query),
+            sha256_hex(req.body)
+        )
+        .as_bytes(),
+    );
+    (format!("{method} {path}"), digest)
 }
 
 /// A layer's detection, before the engine decides whether to enforce it.
@@ -773,7 +847,25 @@ impl Engine {
             decoys: Arc::new(MirrorDecoys),
             ownership: Mutex::new(OwnershipTracker::new()),
             inflight_mutations: Mutex::new(HashSet::new()),
+            step_up_secret: RwLock::new(Vec::new()),
         }
+    }
+
+    /// Set the HS256 key step-up proofs are verified with: the key the
+    /// deployment's login service signs them with after a user-verification
+    /// ceremony. Replaces any earlier key; an empty key, the default, means
+    /// no proof ever verifies and so no step-up can be satisfied.
+    ///
+    /// This is deliberately not the bearer-token secret passed to
+    /// [`Engine::begin`]. Use a key of its own: under a shared key any
+    /// short-lived token the login service signs for the same person, such
+    /// as an access token an agent already holds, could be shown as proof
+    /// that the person is present.
+    pub fn set_step_up_secret(&self, secret: &[u8]) {
+        *self
+            .step_up_secret
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = secret.to_vec();
     }
 
     /// The active policy. Hold the guard briefly: replacing the policy waits on it.
@@ -1089,26 +1181,17 @@ impl Engine {
         Screening { shadow, blocking }
     }
 
-    /// Record that the person behind `session_hash` passed the presence check
-    /// a [`Disposition::StepUp`] finding asked for. The session's writes then
-    /// pass without another step-up until the envelope's `step_up_ttl_seconds`
-    /// lapses. The session's score is not lowered. `now` defaults to the
-    /// engine's clock.
-    ///
-    /// Call it only after the host has verified the check itself; the engine
-    /// takes the host's word for it.
-    pub fn record_user_presence(&self, session_hash: &str, now: Option<f64>) {
-        self.scorer
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .record_user_presence(session_hash, now);
-    }
-
     /// Graduated response: a write from a session whose score has reached the
-    /// envelope's `step_up_threshold`, short of a shunt, is held for a
-    /// presence check unless the session passed one recently. Reads never
-    /// step up, and neither does an authorized agent, which has no person to
-    /// ask. When observing, the shadow score and would-be shunt decide.
+    /// envelope's `step_up_threshold`, short of a shunt, is held until it is
+    /// retried with a signed step-up proof. Reads never step up, and neither
+    /// does an authorized agent, which has no person to ask. When observing,
+    /// the shadow score and would-be shunt decide.
+    ///
+    /// A high-impact write (a `command_routes` route) needs a proof bound to
+    /// a challenge issued for exactly that action, good once. Any other write
+    /// passes on any valid proof, and for `step_up_ttl_seconds` after one.
+    /// A caller the ingress classed as not a browser cannot be prompted, so
+    /// for it a due step-up is a refusal.
     fn screen_step_up(
         &self,
         ctx: &RequestContext,
@@ -1127,34 +1210,123 @@ impl Engine {
         {
             return None;
         }
+        self.step_up_finding(
+            &StepUpSubject {
+                session_hash: &ctx.session_hash,
+                principal_id: ctx.principal_id(),
+                role: ctx.principal_role(),
+                actor_class: &ctx.actor_class,
+                promptable: ctx.client_class != ClientClass::NonBrowser,
+                enforce: ctx.enforcing(),
+            },
+            req,
+        )
+    }
+
+    /// The step-up or refusal due for this request, or `None` when nothing is
+    /// due or the proof it carries satisfies what is. Proofs are consumed and
+    /// challenges issued here; no score changes.
+    fn step_up_finding(&self, who: &StepUpSubject<'_>, req: &RequestView<'_>) -> Option<Finding> {
         let policy = self.policy.read().unwrap_or_else(PoisonError::into_inner);
         let env = policy
-            .effective_envelope(ctx.principal_role(), &ctx.actor_class)
+            .effective_envelope(who.role, who.actor_class)
             .filter(|env| env.enabled && env.step_up_threshold > 0)?;
+        let high_impact = policy.is_command_route(req.path);
+        let now = self.clock.now_unix_secs();
         let score = self
             .scorer
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .step_up_due(
-                &ctx.session_hash,
-                env,
-                ctx.enforcing(),
-                Some(self.clock.now_unix_secs()),
-            )?;
-        let mut finding =
-            Finding::new(Layer::StepUp, Disposition::StepUp, "step_up_required", None);
+            .step_up_due(who.session_hash, env, who.enforce, high_impact, Some(now))?;
+
+        // Only a request that is due pays for the signature check and digest.
+        let proof = self.verified_step_up_proof(&policy, env, who.principal_id, req, now);
+        let (action, digest) = step_up_action(req);
+        let resolution = self
+            .scorer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .resolve_step_up(StepUpAttempt {
+                session_hash: who.session_hash,
+                envelope: env,
+                enforce: who.enforce,
+                now,
+                action: high_impact.then_some(digest.as_str()),
+                proof: proof.as_ref(),
+                issue: who.promptable,
+            });
+        let challenge = match resolution {
+            StepUpResolution::Passed => return None,
+            StepUpResolution::Held { challenge } => challenge,
+        };
+        let mut finding = if who.promptable {
+            Finding::new(Layer::StepUp, Disposition::StepUp, "step_up_required", None)
+        } else {
+            Finding::new(
+                Layer::StepUp,
+                Disposition::Deny,
+                "step_up_unavailable",
+                None,
+            )
+        };
         finding.score = score;
         finding.detail = Detail::StepUp {
             threshold: env.step_up_threshold,
             ttl_seconds: env.step_up_ttl_seconds,
+            challenge,
+            action,
+            acr_values: env.step_up_acr_values.clone(),
+            max_age_seconds: env
+                .step_up_proof_max_age_seconds
+                .min(MAX_STEP_UP_PROOF_MAX_AGE_SECONDS),
         };
         Some(finding)
     }
 
-    /// Decide what a step-up becomes. It charges nothing in either mode.
-    /// Enforcing, it is the blocking finding. Observing, it is recorded and
-    /// the request is marked as one enforcing would not have forwarded, so
-    /// the guards after it charge nothing and its response is not scored.
+    /// The step-up proof on the request, if it carries one that holds: signed
+    /// with the step-up key, unexpired, issued with `iat` and living no
+    /// longer than the envelope allows, about this caller, and at an accepted
+    /// `acr`. Whether it answers a challenge is the scorer's to decide.
+    fn verified_step_up_proof(
+        &self,
+        policy: &PolicyConfig,
+        env: &BehavioralEnvelope,
+        principal_id: Option<&str>,
+        req: &RequestView<'_>,
+        now: f64,
+    ) -> Option<StepUpProof> {
+        let token = policy.identity_headers.step_up_proof_of(req.headers)?;
+        // Without a verified principal there is nobody for `sub` to name.
+        let principal_id = principal_id.filter(|id| !id.is_empty())?;
+        if token.len() > MAX_STEP_UP_PROOF_BYTES {
+            return None;
+        }
+        let now = now as u64;
+        let proof = {
+            let secret = self
+                .step_up_secret
+                .read()
+                .unwrap_or_else(PoisonError::into_inner);
+            verify_step_up_proof(token, &secret, now, self.crypto.as_ref()).ok()?
+        };
+        // `exp` is after now and not before `iat`: the verifier checked both.
+        let max_age = env
+            .step_up_proof_max_age_seconds
+            .min(MAX_STEP_UP_PROOF_MAX_AGE_SECONDS);
+        let short_lived = proof.exp - proof.iat <= max_age && proof.exp - now <= max_age;
+        let acr_accepted = env.step_up_acr_values.is_empty()
+            || proof
+                .acr
+                .as_ref()
+                .is_some_and(|acr| env.step_up_acr_values.contains(acr));
+        (short_lived && proof.sub == principal_id && acr_accepted).then_some(proof)
+    }
+
+    /// Decide what a step-up, or the refusal that stands in for one, becomes.
+    /// It charges nothing in either mode. Enforcing, it is the blocking
+    /// finding. Observing, it is recorded and the request is marked as one
+    /// enforcing would not have forwarded, so the guards after it charge
+    /// nothing and its response is not scored.
     fn settle_step_up(
         &self,
         shadow: &mut Vec<Finding>,
@@ -1711,13 +1883,17 @@ impl Engine {
     ///
     /// Unlike [`Engine::screen`] this always enforces, whatever the autonomy mode:
     /// an already-shunted session or an invariant violation refuses the upgrade.
+    /// So does a session a step-up is due for (`step_up_unavailable`): frames
+    /// on an open connection cannot be held for a prompt one by one, so the
+    /// connection is not opened until the session has shown a valid step-up
+    /// proof, on a write or on the upgrade request itself.
     /// It records no score signal.
     pub fn screen_upgrade(
         &self,
         req: &RequestView<'_>,
         jwt_secret: Option<&[u8]>,
     ) -> UpgradeScreening {
-        let (session_hash, principal) = {
+        let (session_hash, principal, actor_class) = {
             let policy = self.policy.read().unwrap_or_else(PoisonError::into_inner);
             let auth = policy.authenticate_with_claims(
                 req.headers,
@@ -1739,7 +1915,21 @@ impl Engine {
                 verified_identity.as_deref(),
                 &policy.identity_headers,
             );
-            (session_hash, auth.map(|(principal, _)| principal))
+            let actor_class = auth
+                .as_ref()
+                .and_then(|(principal, claims)| {
+                    claims
+                        .as_ref()
+                        .and_then(|c| c.actor_class())
+                        .or(Some(principal.actor_class()))
+                })
+                .unwrap_or("human")
+                .to_string();
+            (
+                session_hash,
+                auth.map(|(principal, _)| principal),
+                actor_class,
+            )
         };
 
         let already_shunted = self
@@ -1773,15 +1963,27 @@ impl Engine {
             );
             (res, policy.immutable_fields.clone())
         };
-        let blocking = if inv_result.allowed {
-            None
-        } else {
+        let blocking = if !inv_result.allowed {
             Some(Finding::new(
                 Layer::Invariant,
                 Disposition::Deny,
                 inv_result.reason.as_deref().unwrap_or("ws_invariant"),
                 Some(inv_result.cwe.as_deref().unwrap_or("CWE-20")),
             ))
+        } else if is_authorized_agent(principal.is_some(), &actor_class) {
+            None
+        } else {
+            self.step_up_finding(
+                &StepUpSubject {
+                    session_hash: &session_hash,
+                    principal_id: principal.as_ref().map(|p| p.principal_id.as_str()),
+                    role: principal.as_ref().map_or("", |p| p.role.as_str()),
+                    actor_class: &actor_class,
+                    promptable: false,
+                    enforce: true,
+                },
+                req,
+            )
         };
         UpgradeScreening {
             session_hash,
@@ -2995,9 +3197,19 @@ mod tests {
     const AMBER: [(&str, &str); 1] = [("X-Client-Cert", "CERT-AMBER-1")];
     const AGENT: [(&str, &str); 1] = [("X-Client-Cert", "CERT-AMBER-2")];
 
+    const PROOF_HEADER: &str = "X-Step-Up-Proof";
+    const STEP_UP_KEY: &[u8] = b"step-up-test-key";
+    const PING: &str = "/api/v1/diag/ping";
+    const TRACE: &str = "/api/v1/diag/trace";
+
     /// Step-up at 30 for five minutes; AMBER-2 is an agent. No envelope
-    /// signal can fire, so the score is whatever the test records.
+    /// signal can fire, so the score is whatever the test records. `PING`
+    /// and `TRACE` are the high-impact routes; the proof travels in
+    /// `PROOF_HEADER` and the ingress reports the client in `CLASS_HEADER`.
     fn step_up_policy(p: &mut PolicyConfig) {
+        p.identity_headers.step_up_proof = vec![PROOF_HEADER.to_string()];
+        p.identity_headers.client_class = vec![CLASS_HEADER.to_string()];
+        p.command_routes = vec![PING.to_string(), TRACE.to_string()];
         p.principals
             .get_mut("CERT-AMBER-2")
             .expect("AMBER-2")
@@ -3067,7 +3279,11 @@ mod tests {
                 finding.detail,
                 Detail::StepUp {
                     threshold: 30,
-                    ttl_seconds: 300
+                    ttl_seconds: 300,
+                    challenge: None,
+                    action: format!("{} /api/notes", method.to_ascii_uppercase()),
+                    acr_values: Vec::new(),
+                    max_age_seconds: 120,
                 }
             );
             assert_eq!(finding.shadow_kind(), ShadowVerdictKind::StepUp);
@@ -3158,45 +3374,484 @@ mod tests {
         assert_eq!(screening.shadow[0].layer, Layer::StickyShunt);
     }
 
-    #[test]
-    fn a_passed_presence_check_lets_writes_through_until_the_ttl_lapses() {
-        let (engine, clock) = clocked_engine(step_up_policy);
+    /// A clocked engine on `step_up_policy` that verifies proofs signed with
+    /// `STEP_UP_KEY`, and AMBER-1's session in it, already at a score of 40
+    /// in the ledger `mode` reads.
+    fn step_up_engine(
+        mode: Mode,
+        configure: impl FnOnce(&mut PolicyConfig),
+    ) -> (Engine, Arc<ManualClock>, SessionHash) {
+        let (engine, clock) = clocked_engine(|p| {
+            step_up_policy(p);
+            configure(p);
+        });
+        engine.set_step_up_secret(STEP_UP_KEY);
         let session = session_of(&engine, &AMBER);
-        let held = |engine: &Engine| {
-            screen_as(engine, Mode::Enforce, "POST", &AMBER)
-                .0
-                .blocking
-                .is_some_and(|f| f.disposition == Disposition::StepUp)
-        };
-        engine
-            .scorer()
-            .record_signal(&session, "probe", 40, true, None);
-        assert!(held(&engine));
+        if mode == Mode::Enforce {
+            engine
+                .scorer()
+                .record_signal(&session, "probe", 40, true, None);
+        } else {
+            engine
+                .scorer()
+                .record_shadow_signal(&session, "probe", 40, true, None);
+        }
+        (engine, clock, session)
+    }
 
-        engine.record_user_presence(&session, None);
-        assert!(!held(&engine), "the retried write goes through");
+    /// A step-up proof for AMBER-1 issued now and good for a minute, with
+    /// `extra` claims (each written as `,"name":value`).
+    fn mint(clock: &ManualClock, extra: &str) -> String {
+        let now = clock.now_unix_secs() as u64;
+        sign(&format!(
+            r#"{{"sub":"AMBER-1","iat":{now},"exp":{}{extra}}}"#,
+            now + 60
+        ))
+    }
+
+    fn sign(payload: &str) -> String {
+        crate::jwt::sign_hs256_jwt(payload, STEP_UP_KEY, &crate::testing::TestCrypto)
+    }
+
+    fn bound_to(clock: &ManualClock, challenge: &str) -> String {
+        mint(clock, &format!(r#","fof_challenge":"{challenge}""#))
+    }
+
+    /// Send a write as AMBER-1, with a proof if one is given, and return the
+    /// finding that held it: the blocking one, or the observed step-up.
+    fn write(
+        engine: &Engine,
+        mode: Mode,
+        path: &str,
+        body: &[u8],
+        proof: Option<&str>,
+    ) -> Option<Finding> {
+        let mut pairs = AMBER.to_vec();
+        pairs.extend(proof.map(|token| (PROOF_HEADER, token)));
+        let headers = headers(&pairs);
+        let req = RequestView {
+            body,
+            ..view_with("POST", path, &headers)
+        };
+        let ctx = engine.begin(&req, None, mode);
+        let screening = engine.screen(&ctx, &req);
+        let held = screening.blocking.or(screening.shadow.into_iter().next());
+        assert_eq!(
+            ctx.would_block(),
+            mode == Mode::Observe && held.is_some(),
+            "observing marks exactly the writes enforcing would hold"
+        );
+        held
+    }
+
+    /// The challenge id of a step-up finding on a high-impact write.
+    fn challenge_in(finding: Option<Finding>) -> String {
+        let finding = finding.expect("the write is held");
+        assert_eq!(finding.layer, Layer::StepUp);
+        assert_eq!(finding.disposition, Disposition::StepUp);
+        assert_eq!(finding.reason, "step_up_required");
+        match finding.detail {
+            Detail::StepUp {
+                challenge: Some(id),
+                ..
+            } => id,
+            other => panic!("expected a challenge, got {other:?}"),
+        }
+    }
+
+    fn is_step_up(finding: &Option<Finding>) -> bool {
+        finding
+            .as_ref()
+            .is_some_and(|f| f.disposition == Disposition::StepUp)
+    }
+
+    #[test]
+    fn a_valid_proof_lets_low_impact_writes_through_until_the_ttl_lapses() {
+        let (engine, clock, session) = step_up_engine(Mode::Enforce, |_| {});
+        let notes = |proof: Option<&str>| write(&engine, Mode::Enforce, "/api/notes", b"", proof);
+        assert!(is_step_up(&notes(None)));
+
+        let proof = mint(&clock, "");
+        assert!(notes(Some(&proof)).is_none(), "the retried write passes");
+        assert!(notes(None).is_none(), "and so do later ones");
         assert_eq!(
             engine.scorer().get_score(&session, None),
             40,
             "the score is not lowered"
         );
 
-        // Still scoring just inside the TTL: no new challenge.
+        // Still scoring just inside the TTL: no new step-up.
         *clock.0.lock().unwrap() += 299.0;
         engine
             .scorer()
             .record_signal(&session, "probe", 40, true, None);
-        assert!(!held(&engine));
-        // The TTL has lapsed: asked again.
+        assert!(notes(None).is_none());
+        // The TTL has lapsed: asked again, and the old proof has expired.
         *clock.0.lock().unwrap() += 1.0;
-        assert!(held(&engine));
+        assert!(is_step_up(&notes(None)));
+        assert!(is_step_up(&notes(Some(&proof))));
+        // A proof bound to some challenge is still proof of presence.
+        let bound = bound_to(&clock, "anything");
+        assert!(notes(Some(&bound)).is_none());
+    }
 
-        // An explicit time is taken as given.
-        let now = clock.now_unix_secs();
-        engine.record_user_presence(&session, Some(now - 300.0));
-        assert!(held(&engine));
-        engine.record_user_presence(&session, Some(now - 299.0));
-        assert!(!held(&engine));
+    #[test]
+    fn a_high_impact_write_is_challenged_and_its_proof_is_good_once() {
+        let (engine, clock, session) = step_up_engine(Mode::Enforce, |p| {
+            let envelope = p.behavioral_envelope.as_mut().expect("envelope");
+            envelope.step_up_acr_values = vec!["urn:example:uv".to_string()];
+            envelope.step_up_proof_max_age_seconds = 90;
+        });
+        let ping = |proof: Option<&str>| write(&engine, Mode::Enforce, PING, b"{\"n\":1}", proof);
+
+        let held = ping(None).expect("held");
+        assert_eq!(held.score, 40);
+        assert_eq!(held.cwe, None);
+        let Detail::StepUp {
+            threshold,
+            ttl_seconds,
+            challenge,
+            action,
+            acr_values,
+            max_age_seconds,
+        } = held.detail
+        else {
+            panic!("a step-up detail");
+        };
+        assert_eq!((threshold, ttl_seconds, max_age_seconds), (30, 300, 90));
+        assert_eq!(action, format!("POST {PING}"));
+        assert_eq!(acr_values, ["urn:example:uv"]);
+        let id = challenge.expect("a high-impact write gets a challenge");
+        assert_eq!(id.len(), 64);
+
+        // Sending the paused action again returns the same challenge.
+        assert_eq!(challenge_in(ping(None)), id);
+        // An unbound proof, however valid, does not answer it.
+        let unbound = mint(&clock, r#","acr":"urn:example:uv""#);
+        assert_eq!(challenge_in(ping(Some(&unbound))), id);
+
+        let proof = mint(
+            &clock,
+            &format!(r#","acr":"urn:example:uv","fof_challenge":"{id}""#),
+        );
+        assert!(ping(Some(&proof)).is_none(), "the bound proof passes");
+        // Shown again it runs nothing: the write is held under a new challenge.
+        let second = challenge_in(ping(Some(&proof)));
+        assert_ne!(second, id);
+        assert_eq!(challenge_in(ping(None)), second);
+
+        // Asking costs the session nothing and does not shunt it.
+        let mut scorer = engine.scorer();
+        assert_eq!(scorer.get_score(&session, None), 40);
+        assert!(!scorer.is_shunted(&session, None));
+    }
+
+    #[test]
+    fn a_proof_for_one_action_does_not_satisfy_another() {
+        let (engine, clock, _) = step_up_engine(Mode::Enforce, |_| {});
+        let send = |path: &str, body: &[u8], proof: Option<&str>| {
+            write(&engine, Mode::Enforce, path, body, proof)
+        };
+        let id = challenge_in(send(PING, b"{\"n\":1}", None));
+        let proof = bound_to(&clock, &id);
+
+        // Another route, the same route with another body, and the same
+        // route with another query are all other actions.
+        assert_ne!(challenge_in(send(TRACE, b"{\"n\":1}", Some(&proof))), id);
+        assert_ne!(challenge_in(send(PING, b"{\"n\":2}", Some(&proof))), id);
+        let mut pairs = AMBER.to_vec();
+        pairs.push((PROOF_HEADER, &proof));
+        let headers = headers(&pairs);
+        let query = [("target".to_string(), "other".to_string())];
+        let req = RequestView {
+            body: b"{\"n\":1}",
+            query_params: &query,
+            ..view_with("POST", PING, &headers)
+        };
+        let ctx = engine.begin(&req, None, Mode::Enforce);
+        assert_ne!(challenge_in(engine.screen(&ctx, &req).blocking), id);
+
+        // None of that spent it: the action it was issued for still passes,
+        // spelled the way the route matcher reads it.
+        assert!(send("/api/v1//diag/PING/", b"{\"n\":1}", Some(&proof)).is_none());
+    }
+
+    #[test]
+    fn presence_proved_for_one_action_does_not_cover_the_next_high_impact_write() {
+        // The hole being closed: the person approves action 1; an agent on
+        // the same session then tries a different high-impact write.
+        let (engine, clock, _) = step_up_engine(Mode::Enforce, |_| {});
+        let send = |path: &str, body: &[u8], proof: Option<&str>| {
+            write(&engine, Mode::Enforce, path, body, proof)
+        };
+        let id = challenge_in(send(PING, b"mine", None));
+        let proof = bound_to(&clock, &id);
+        assert!(send(PING, b"mine", Some(&proof)).is_none());
+
+        for (path, body) in [
+            (TRACE, &b"mine"[..]),
+            (PING, b"the agent's"),
+            (PING, b"mine"),
+        ] {
+            assert!(is_step_up(&send(path, body, None)), "{path} is held");
+            assert!(
+                is_step_up(&send(path, body, Some(&proof))),
+                "{path} is held even with the spent proof"
+            );
+        }
+        // The same person's low-impact writes are covered for the TTL.
+        assert!(send("/api/notes", b"", None).is_none());
+
+        // And a window opened by an unbound proof covers no high-impact write.
+        let (engine, clock, _) = step_up_engine(Mode::Enforce, |_| {});
+        let unbound = mint(&clock, "");
+        assert!(write(&engine, Mode::Enforce, "/api/notes", b"", Some(&unbound)).is_none());
+        assert!(write(&engine, Mode::Enforce, "/api/notes", b"", None).is_none());
+        challenge_in(write(&engine, Mode::Enforce, PING, b"", None));
+        challenge_in(write(&engine, Mode::Enforce, PING, b"", Some(&unbound)));
+    }
+
+    #[test]
+    fn a_proof_that_does_not_hold_is_rejected() {
+        let acr_policy = |p: &mut PolicyConfig| {
+            let envelope = p.behavioral_envelope.as_mut().expect("envelope");
+            envelope.step_up_acr_values = vec!["uv".to_string()];
+        };
+        let (engine, clock, _) = step_up_engine(Mode::Enforce, acr_policy);
+        let now = clock.now_unix_secs() as u64;
+        let notes = |proof: &str| write(&engine, Mode::Enforce, "/api/notes", b"", Some(proof));
+        let good = format!(
+            r#"{{"sub":"AMBER-1","acr":"uv","iat":{now},"exp":{}}}"#,
+            now + 60
+        );
+
+        let forged = crate::jwt::sign_hs256_jwt(&good, b"not-the-key", &crate::testing::TestCrypto);
+        let rejected = [
+            ("wrong signature", forged),
+            (
+                "expired",
+                sign(&format!(
+                    r#"{{"sub":"AMBER-1","acr":"uv","iat":{},"exp":{now}}}"#,
+                    now - 60
+                )),
+            ),
+            (
+                "no iat",
+                sign(&format!(
+                    r#"{{"sub":"AMBER-1","acr":"uv","exp":{}}}"#,
+                    now + 60
+                )),
+            ),
+            (
+                "no exp",
+                sign(&format!(r#"{{"sub":"AMBER-1","acr":"uv","iat":{now}}}"#)),
+            ),
+            (
+                "lives too long",
+                sign(&format!(
+                    r#"{{"sub":"AMBER-1","acr":"uv","iat":{now},"exp":{}}}"#,
+                    now + 121
+                )),
+            ),
+            (
+                "valid too far ahead",
+                sign(&format!(
+                    r#"{{"sub":"AMBER-1","acr":"uv","iat":{},"exp":{}}}"#,
+                    now + 100,
+                    now + 200
+                )),
+            ),
+            (
+                "someone else",
+                sign(&format!(
+                    r#"{{"sub":"AMBER-2","acr":"uv","iat":{now},"exp":{}}}"#,
+                    now + 60
+                )),
+            ),
+            (
+                "wrong acr",
+                sign(&format!(
+                    r#"{{"sub":"AMBER-1","acr":"touch","iat":{now},"exp":{}}}"#,
+                    now + 60
+                )),
+            ),
+            (
+                "no acr",
+                sign(&format!(
+                    r#"{{"sub":"AMBER-1","iat":{now},"exp":{}}}"#,
+                    now + 60
+                )),
+            ),
+            ("not a token", "let-me-in".to_string()),
+        ];
+        for (why, token) in &rejected {
+            assert!(is_step_up(&notes(token)), "{why} must not pass");
+        }
+        assert!(notes(&sign(&good)).is_none(), "the good one passes");
+
+        // With no key configured nothing verifies, not even a token signed
+        // with the empty key.
+        let (engine, _) = clocked_engine(|p| {
+            step_up_policy(p);
+        });
+        let session = session_of(&engine, &AMBER);
+        engine
+            .scorer()
+            .record_signal(&session, "probe", 40, true, None);
+        let no_acr = format!(r#"{{"sub":"AMBER-1","iat":{now},"exp":{}}}"#, now + 60);
+        for key in [STEP_UP_KEY, b""] {
+            let token = crate::jwt::sign_hs256_jwt(&no_acr, key, &crate::testing::TestCrypto);
+            let held = write(&engine, Mode::Enforce, "/api/notes", b"", Some(&token));
+            assert!(is_step_up(&held));
+        }
+        // Nor does a proof in a header the policy does not name.
+        engine.set_step_up_secret(STEP_UP_KEY);
+        engine.policy_mut().identity_headers.step_up_proof.clear();
+        let held = write(
+            &engine,
+            Mode::Enforce,
+            "/api/notes",
+            b"",
+            Some(&sign(&no_acr)),
+        );
+        assert!(is_step_up(&held));
+    }
+
+    #[test]
+    fn a_client_that_cannot_prompt_is_refused_instead_of_challenged() {
+        let (engine, clock, session) = step_up_engine(Mode::Enforce, |_| {});
+        let send = |class: &'static str, path: &str, proof: Option<&str>| {
+            let mut pairs = AMBER.to_vec();
+            pairs.push((CLASS_HEADER, class));
+            pairs.extend(proof.map(|token| (PROOF_HEADER, token)));
+            let headers = headers(&pairs);
+            let req = view_with("POST", path, &headers);
+            let ctx = engine.begin(&req, None, Mode::Enforce);
+            engine.screen(&ctx, &req).blocking
+        };
+        for path in ["/api/notes", PING] {
+            let refused = send("non_browser", path, None).expect("refused");
+            assert_eq!(refused.layer, Layer::StepUp);
+            assert_eq!(refused.disposition, Disposition::Deny);
+            assert_eq!(refused.reason, "step_up_unavailable");
+            assert_eq!(refused.score, 40);
+            assert!(
+                matches!(
+                    refused.detail,
+                    Detail::StepUp {
+                        challenge: None,
+                        ..
+                    }
+                ),
+                "no challenge is issued to a client that cannot answer one"
+            );
+        }
+        // A browser, and a client the ingress said nothing about, are asked.
+        assert!(is_step_up(&send("browser", "/api/notes", None)));
+        assert!(is_step_up(&send("", "/api/notes", None)));
+        // A refusal costs nothing either.
+        assert_eq!(engine.scorer().get_score(&session, None), 40);
+        assert!(!engine.scorer().is_shunted(&session, None));
+
+        // A request that already carries a valid proof is not refused.
+        let proof = mint(&clock, "");
+        assert!(send("non_browser", "/api/notes", Some(&proof)).is_none());
+        // That covers its low-impact writes, never a high-impact one.
+        assert!(send("non_browser", "/api/notes", None).is_none());
+        let refused = send("non_browser", PING, Some(&proof)).expect("refused");
+        assert_eq!(refused.reason, "step_up_unavailable");
+    }
+
+    #[test]
+    fn an_upgrade_is_refused_while_a_step_up_is_due() {
+        let (engine, clock, session) = step_up_engine(Mode::Enforce, |_| {});
+        let upgrade = |pairs: &[(&str, &str)]| {
+            let headers = headers(pairs);
+            engine
+                .screen_upgrade(&view_with("GET", "/ws/feed", &headers), None)
+                .blocking
+        };
+        let refused = upgrade(&AMBER).expect("refused");
+        assert_eq!(refused.layer, Layer::StepUp);
+        assert_eq!(refused.disposition, Disposition::Deny);
+        assert_eq!(refused.reason, "step_up_unavailable");
+        assert_eq!(engine.scorer().get_score(&session, None), 40);
+
+        // An agent has nobody to ask, and a quiet session nothing to answer.
+        let agent = session_of(&engine, &AGENT);
+        engine
+            .scorer()
+            .record_signal(&agent, "probe", 40, true, None);
+        assert!(upgrade(&AGENT).is_none());
+        assert!(upgrade(&[("X-Client-Cert", "CERT-BIRCH-1")]).is_none());
+
+        // Once the person has shown a valid proof the upgrade goes through.
+        let proof = mint(&clock, "");
+        assert!(write(&engine, Mode::Enforce, "/api/notes", b"", Some(&proof)).is_none());
+        assert!(upgrade(&AMBER).is_none());
+        *clock.0.lock().unwrap() += 300.0;
+        engine
+            .scorer()
+            .record_signal(&session, "probe", 40, true, None);
+        assert!(upgrade(&AMBER).is_some());
+        // The upgrade request may carry the proof itself.
+        let proof = mint(&clock, "");
+        let mut pairs = AMBER.to_vec();
+        pairs.push((PROOF_HEADER, &proof));
+        assert!(upgrade(&pairs).is_none());
+    }
+
+    #[test]
+    fn observing_verifies_and_consumes_proofs_like_enforcing_and_spares_the_real_ledger() {
+        let (enforcing, clock, session) = step_up_engine(Mode::Enforce, |_| {});
+        let (observing, observed_clock, _) = step_up_engine(Mode::Observe, |_| {});
+        assert_eq!(clock.now_unix_secs(), observed_clock.now_unix_secs());
+
+        // The same steps through both engines hold the same writes.
+        let both = |path: &str, body: &[u8], proof: Option<&str>| {
+            let enforced = write(&enforcing, Mode::Enforce, path, body, proof);
+            let observed = write(&observing, Mode::Observe, path, body, proof);
+            assert_eq!(enforced, observed, "{path}");
+            enforced
+        };
+        // Challenge ids are derived alike, so one proof answers both.
+        let id = challenge_in(both(PING, b"go", None));
+        assert_eq!(challenge_in(both(PING, b"go", None)), id);
+        let proof = bound_to(&clock, &id);
+        assert!(is_step_up(&both(TRACE, b"go", Some(&proof))));
+        assert!(both(PING, b"go", Some(&proof)).is_none());
+        assert_ne!(challenge_in(both(PING, b"go", Some(&proof))), id);
+        assert!(both("/api/notes", b"", None).is_none(), "grace opened");
+        assert!(is_step_up(&both(PING, b"again", None)));
+
+        // A forwarded write is scored as usual; a held one is not.
+        let headers = headers(&[AMBER[0], (PROOF_HEADER, &proof)]);
+        let req = view_with("POST", "/api/notes", &headers);
+        let ctx = observing.begin(&req, None, Mode::Observe);
+        assert!(observing.screen(&ctx, &req).shadow.is_empty());
+        assert!(!ctx.would_block());
+
+        let mut scorer = observing.scorer();
+        assert_eq!(scorer.get_score(&session, None), 0, "real score untouched");
+        assert!(!scorer.is_shunted(&session, None));
+        assert!(
+            !scorer.has_user_presence(&session, 300, None),
+            "the proof was recorded beside the shadow ledger only"
+        );
+        assert_eq!(scorer.shadow_score(&session, None), 40);
+        assert!(!scorer.would_shunt(&session, None));
+        drop(scorer);
+        // So an enforced write on the observing engine is not covered by it.
+        observing
+            .scorer()
+            .record_signal(&session, "probe", 40, true, None);
+        assert!(is_step_up(&write(
+            &observing,
+            Mode::Enforce,
+            "/api/notes",
+            b"",
+            None
+        )));
     }
 
     #[test]
