@@ -54,6 +54,8 @@ struct Tally {
     diverted: usize,
     /// Sessions with at least one signal, flagged or not.
     signalled: usize,
+    /// Sessions asked for a step-up at least once and never flagged.
+    challenged: usize,
     first_flags: Vec<usize>,
 }
 
@@ -63,6 +65,7 @@ impl Tally {
         self.flagged += usize::from(outcome.flagged);
         self.diverted += usize::from(outcome.diverted);
         self.signalled += usize::from(!outcome.signals.is_empty());
+        self.challenged += usize::from(outcome.challenged());
         self.first_flags.extend(outcome.first_flag);
     }
 
@@ -142,14 +145,25 @@ fn write_tally_row(out: &mut String, name: &str, tally: &Tally) {
         .map_or_else(|| "-".to_string(), |n| n.to_string());
     let _ = writeln!(
         out,
-        "  {name:<34} {:>8} {:>8} {:>7.1}% {:>9} {:>10} {:>11}",
+        "  {name:<34} {:>8} {:>8} {:>7.1}% {:>9} {:>10} {:>11} {:>11}",
         tally.sessions,
         tally.flagged,
         percent(tally.flagged, tally.sessions),
         tally.diverted,
         tally.signalled,
         first,
+        tally.challenged,
     );
+}
+
+/// The banner a report opens with when client class was assigned from the
+/// ground truth (`--assume-client-class`). Every line starts with `!!`.
+pub fn assumed_client_class_notice() -> &'static str {
+    "!! CLIENT CLASS ASSIGNED FROM GROUND TRUTH (--assume-client-class)\n\
+     !! Every request without an X-Client-Class header was given one from the\n\
+     !! session's `actor` label: human -> browser, agent or script -> non_browser.\n\
+     !! The engine was told part of the answer it is being scored on. Any result\n\
+     !! that depends on client class holds by construction; it is not a measurement.\n"
 }
 
 /// The human-readable report for one view.
@@ -157,8 +171,8 @@ pub fn render_view(view: View, scored: &[Scored]) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "== {} ==", view.name());
     let header = format!(
-        "  {:<34} {:>8} {:>8} {:>8} {:>9} {:>10} {:>11}",
-        "", "sessions", "flagged", "rate", "diverted", "signalled", "first flag"
+        "  {:<34} {:>8} {:>8} {:>8} {:>9} {:>10} {:>11} {:>11}",
+        "", "sessions", "flagged", "rate", "diverted", "signalled", "first flag", "challenged"
     );
 
     let mut by_label: BTreeMap<Label, Tally> = BTreeMap::new();
@@ -263,7 +277,13 @@ pub fn render_sessions(view: View, scored: &[Scored]) -> String {
             view.name(),
             s.meta.session_id,
             s.meta.label.as_str(),
-            if o.flagged { "FLAGGED" } else { "clean" },
+            if o.flagged {
+                "FLAGGED"
+            } else if o.challenged() {
+                "stepup"
+            } else {
+                "clean"
+            },
             first,
             signals.join(",")
         );
@@ -351,6 +371,7 @@ mod tests {
                 model: None,
                 split: None,
                 client_ip: "192.0.2.1".to_string(),
+                user_agent: None,
                 headers: Vec::new(),
             },
             outcome: SessionOutcome {
@@ -361,6 +382,71 @@ mod tests {
                 ..SessionOutcome::default()
             },
         }
+    }
+
+    /// The `challenged` cell of the row that starts with `name`.
+    fn challenged_cell(report: &str, name: &str) -> String {
+        let row = report
+            .lines()
+            .find(|l| l.split_whitespace().next() == Some(name))
+            .unwrap_or_else(|| panic!("no row '{name}' in\n{report}"));
+        row.split_whitespace().last().unwrap().to_string()
+    }
+
+    #[test]
+    fn challenged_counts_stepped_up_sessions_that_were_not_flagged() {
+        let mut asked = scored("a", Label::Benign, false, &["write_step_up"]);
+        asked.outcome.stepped_up = true;
+        // Asked for a step-up and later diverted: flagged, not challenged.
+        let mut both = scored("b", Label::Undeclared, true, &["write_step_up", "x"]);
+        both.outcome.stepped_up = true;
+        let all = [
+            asked,
+            both,
+            scored("c", Label::Benign, false, &[]),
+            scored("d", Label::Hostile, true, &["x"]),
+        ];
+
+        let report = render_view(ENFORCE, &all);
+        assert!(
+            report.lines().nth(2).unwrap().ends_with("challenged"),
+            "{report}"
+        );
+        assert_eq!(challenged_cell(&report, "benign"), "1");
+        assert_eq!(challenged_cell(&report, "benign/c"), "1");
+        assert_eq!(challenged_cell(&report, "undeclared"), "0");
+        assert_eq!(challenged_cell(&report, "hostile"), "0");
+
+        // A challenge is not a flag: the confusion counts and the pinned
+        // verdict lines read exactly as they would without it.
+        let c = Confusion::of(&all);
+        assert_eq!((c.false_positives, c.true_negatives), (0, 2));
+        assert_eq!(
+            expectation_lines(ENFORCE, &all)[0],
+            "all/enforce\ta\tclean\t-\twrite_step_up"
+        );
+        let listing = render_sessions(ENFORCE, &all);
+        let status = |id: &str| {
+            let line = listing.lines().find(|l| l.contains(&format!(" {id} ")));
+            line.unwrap().split_whitespace().nth(3).unwrap().to_string()
+        };
+        assert_eq!(
+            (status("a"), status("b"), status("c")),
+            (
+                "stepup".to_string(),
+                "FLAGGED".to_string(),
+                "clean".to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn the_notice_says_the_client_class_came_from_the_ground_truth() {
+        let notice = assumed_client_class_notice();
+        assert!(notice.lines().all(|l| l.starts_with("!! ")), "{notice}");
+        assert!(notice.contains("--assume-client-class"));
+        assert!(notice.contains("by construction"));
+        assert!(notice.contains("not a measurement"));
     }
 
     #[test]

@@ -24,18 +24,28 @@
 //! - `--sessions` prints one line per session.
 //! - `--digest <policy.json>` prints the `sha256` the policy file must declare
 //!   and exits; use it after editing a policy.
+//! - `--assume-client-class` adds an `X-Client-Class` header to every request
+//!   that has none, derived from the session's ground-truth `actor` (`human`
+//!   is `browser`, `agent` and `script` are `non_browser`). Results that depend
+//!   on it hold by construction and are not measurements; the report says so
+//!   at the top.
+//! - `--humans-pass-step-up` lets every session whose ground-truth `actor` is
+//!   `human` pass a step-up and retry the request; no other actor passes. It
+//!   also uses the ground truth, and the report says so.
 
 use std::process::ExitCode;
 
-use friendorfoe_bench::replay::replay_session;
+use friendorfoe_bench::replay::{replay_session_with, ReplayOptions};
 use friendorfoe_bench::report::{
-    diff_expectations, expectation_lines, render_sessions, render_view, Confusion, Scored, View,
+    assumed_client_class_notice, diff_expectations, expectation_lines, render_sessions,
+    render_view, Confusion, Scored, View,
 };
 use friendorfoe_bench::trace::{parse_trace, Session};
 use friendorfoe_bench::{load_policy, policy_digest};
 
 const USAGE: &str = "usage: eval_behavior --policy <policy.json> [--strict] [--sessions] \
-[--split <name>] [--expect <file> | --write-expect <file>] <trace.jsonl>...\n       \
+[--split <name>] [--assume-client-class] [--humans-pass-step-up] [--expect <file> | --write-expect <file>] \
+<trace.jsonl>...\n       \
 eval_behavior --digest <policy.json>";
 
 #[derive(Default)]
@@ -47,6 +57,8 @@ struct Args {
     split: Option<String>,
     strict: bool,
     sessions: bool,
+    assume_client_class: bool,
+    humans_pass_step_up: bool,
     traces: Vec<String>,
 }
 
@@ -63,6 +75,8 @@ fn parse_args() -> Result<Args, String> {
             "--split" => args.split = Some(value("--split")?),
             "--strict" => args.strict = true,
             "--sessions" => args.sessions = true,
+            "--assume-client-class" => args.assume_client_class = true,
+            "--humans-pass-step-up" => args.humans_pass_step_up = true,
             other if other.starts_with("--") => return Err(format!("unknown option {other}")),
             _ => args.traces.push(arg),
         }
@@ -108,6 +122,20 @@ fn run() -> Result<bool, String> {
         return Err("no sessions to evaluate".to_string());
     }
 
+    let options = ReplayOptions {
+        assume_client_class: args.assume_client_class,
+        humans_pass_step_up: args.humans_pass_step_up,
+    };
+    if options.assume_client_class {
+        println!("{}", assumed_client_class_notice());
+    }
+    if options.humans_pass_step_up {
+        println!(
+            "!! STEP-UP OUTCOME ASSIGNED FROM GROUND TRUTH (--humans-pass-step-up)\n\
+             !! Sessions whose `actor` is `human` pass every presence check and retry;\n\
+             !! all others fail it. What follows a challenge holds by construction.\n"
+        );
+    }
     let requests: usize = sessions.iter().map(|s| s.requests.len()).sum();
     println!(
         "policy   {} {} (sha256 {})",
@@ -133,7 +161,7 @@ fn run() -> Result<bool, String> {
             .iter()
             .map(|session| Scored {
                 meta: session.meta.clone(),
-                outcome: replay_session(&policy, session, view.layers, view.mode),
+                outcome: replay_session_with(&policy, session, view.layers, view.mode, options),
             })
             .collect();
         println!("{}", render_view(view, &scored));
@@ -152,8 +180,16 @@ fn run() -> Result<bool, String> {
     }
 
     if let Some(path) = &args.write_expect {
+        // Comment lines are skipped on load, so the marker changes nothing
+        // about how the file compares.
+        let assumed = if options.assume_client_class {
+            "# client class assigned from ground-truth actor (--assume-client-class): \
+             results that depend on it hold by construction\n"
+        } else {
+            ""
+        };
         let body = format!(
-            "# view\tsession\tresult\tfirst flag\tsignals\n# policy sha256 {}\n{}\n",
+            "# view\tsession\tresult\tfirst flag\tsignals\n# policy sha256 {}\n{assumed}{}\n",
             policy.sha256(),
             actual.join("\n")
         );

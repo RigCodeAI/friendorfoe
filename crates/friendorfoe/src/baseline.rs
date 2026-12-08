@@ -34,6 +34,8 @@ pub enum ShadowVerdictKind {
     Shunt,
     EgressBlock,
     CustomRule,
+    /// A write enforcing would have held for a presence check. Not an alert.
+    StepUp,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -96,6 +98,10 @@ pub struct BaselineLearner {
     pub shadow_would_egress_block: u64,
     pub shadow_would_block_rule: u64,
     pub shadow_friendly_alerts: u64,
+    /// Writes enforcing would have held for a presence check. A step-up is a
+    /// question, not an accusation, so it is not a friendly alert and is not
+    /// part of the snapshot's `shadow_verdicts`.
+    pub shadow_would_step_up: u64,
     pub routes: BTreeMap<String, RouteBaseline>,
     pub principals: BTreeMap<String, PrincipalBaseline>,
     pub transitions: BTreeMap<(String, String), u64>,
@@ -129,6 +135,10 @@ impl BaselineLearner {
             ShadowVerdictKind::Shunt => self.shadow_would_shunt += 1,
             ShadowVerdictKind::EgressBlock => self.shadow_would_egress_block += 1,
             ShadowVerdictKind::CustomRule => self.shadow_would_block_rule += 1,
+            ShadowVerdictKind::StepUp => {
+                self.shadow_would_step_up += 1;
+                return;
+            }
         }
         if is_verified_friendly {
             self.shadow_friendly_alerts += 1;

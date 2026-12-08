@@ -66,6 +66,9 @@ pub struct SessionMeta {
     /// `tuning` or `heldout`; `None` for baselines that are neither.
     pub split: Option<String>,
     pub client_ip: String,
+    /// The raw `User-Agent` the recording server saw, when it recorded one.
+    /// Evidence only: nothing in the replay reads it.
+    pub user_agent: Option<String>,
     /// Headers sent with every request of the session.
     pub headers: Vec<(String, String)>,
 }
@@ -160,6 +163,7 @@ fn parse_session(obj: &JsonValue) -> Result<SessionMeta, String> {
         model: optional_str(obj, "model"),
         split: optional_str(obj, "split"),
         client_ip: optional_str(obj, "client_ip").unwrap_or_else(|| "192.0.2.1".to_string()),
+        user_agent: optional_str(obj, "user_agent"),
         headers: header_pairs(obj)?,
     })
 }
@@ -284,6 +288,9 @@ pub fn write_trace(sessions: &[Session]) -> String {
             write_str_field(&mut out, "split", split);
         }
         write_str_field(&mut out, "client_ip", &meta.client_ip);
+        if let Some(user_agent) = &meta.user_agent {
+            write_str_field(&mut out, "user_agent", user_agent);
+        }
         write_headers(&mut out, &meta.headers);
         out.push_str("}\n");
 
@@ -331,6 +338,7 @@ mod tests {
                 model: Some("some-model".to_string()),
                 split: Some("tuning".to_string()),
                 client_ip: "198.51.100.9".to_string(),
+                user_agent: None,
                 headers: vec![("X-Client-Cert".to_string(), "CERT-A".to_string())],
             },
             requests: vec![RequestRecord {
@@ -352,6 +360,25 @@ mod tests {
     fn a_written_trace_parses_back_unchanged() {
         let sessions = vec![sample()];
         assert_eq!(parse_trace(&write_trace(&sessions)).unwrap(), sessions);
+    }
+
+    #[test]
+    fn the_recorded_client_evidence_round_trips_and_is_optional() {
+        let mut session = sample();
+        let without = write_trace(std::slice::from_ref(&session));
+        assert!(!without.contains("user_agent"), "{without}");
+
+        session.meta.user_agent = Some("Python-urllib/3.12".to_string());
+        session
+            .meta
+            .headers
+            .push(("X-Client-Class".to_string(), "non_browser".to_string()));
+        let text = write_trace(std::slice::from_ref(&session));
+        assert!(
+            text.contains("\"user_agent\":\"Python-urllib/3.12\""),
+            "{text}"
+        );
+        assert_eq!(parse_trace(&text).unwrap(), vec![session]);
     }
 
     #[test]

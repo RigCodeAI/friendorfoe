@@ -39,8 +39,12 @@ Columns: *flagged* counts sessions where the engine would have refused or
 diverted at least one request; *diverted*, sessions it would have shunted;
 *signalled*, sessions where any signal fired, including envelope signals that
 scored under the shunt threshold; *first flag*, the median number of requests
-a flagged session got through, counting the flagged one. A positive is any
-session not labelled `benign`. Intervals are 95% Wilson intervals.
+a flagged session got through, counting the flagged one; *challenged*,
+sessions that drew at least one step-up finding (a request for a presence
+check before a write) and were not flagged. A challenge is not a flag: it
+does not enter precision, recall, the false-positive rate or the pinned
+results. A positive is any session not labelled `benign`. Intervals are 95%
+Wilson intervals.
 
 Two things to keep in mind when reading the output:
 
@@ -56,6 +60,13 @@ Other options: `--sessions` lists every session; `--split tuning` or
 session's result and `--expect <file>` compares against such a record.
 `--strict` is for CI: with `--expect` it fails on any difference, and without
 it fails if any benign session is flagged.
+
+`--assume-client-class` gives every request that has no `X-Client-Class`
+header one derived from the session's `actor`: `browser` for `human`,
+`non_browser` for `agent` and `script`. That hands the engine part of the
+ground truth, so whatever then depends on client class holds by construction
+and is not a measurement; the report opens with a banner saying so. It is off
+by default. See `METHODOLOGY.md`.
 
 ## Trace format
 
@@ -78,7 +89,16 @@ Session line:
 | `model` | no | The agent model, when an LLM drove the session |
 | `split` | no | `tuning` or `heldout` |
 | `client_ip` | no | Defaults to `192.0.2.1` |
-| `headers` | no | Object of headers sent with every request: the ones that carry identity |
+| `user_agent` | no | The raw `User-Agent` the recording server saw on the session's first request. Kept as evidence; the replay does not read it |
+| `headers` | no | Object of headers sent with every request: the ones that carry identity, and `X-Client-Class` when the recording server observed the client (below) |
+
+`X-Client-Class` is the header a trusted ingress uses to tell the engine what
+kind of client is calling: `browser` or `non_browser`; absent means unknown.
+In a trace it must come from what the recording server observed, never from
+the session's label or actor. The harness's server writes `browser` when
+every request of the session carried `Sec-Fetch-Site` and a `User-Agent`, and
+`non_browser` otherwise. The scripted baselines and the agent traces
+collected with harness version 1 carry neither the header nor `user_agent`.
 
 Request line:
 

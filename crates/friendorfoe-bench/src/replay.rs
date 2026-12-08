@@ -60,7 +60,8 @@ impl LayerSet {
             LayerSet::Behavioural => Layers::none()
                 .with(Layer::StickyShunt)
                 .with(Layer::Workflow)
-                .with(Layer::RouteTransition),
+                .with(Layer::RouteTransition)
+                .with(Layer::StepUp),
         }
     }
 }
@@ -68,6 +69,62 @@ impl LayerSet {
 /// The reason reported when a session is diverted only because an earlier
 /// finding shunted it. It is a consequence, not a signal of its own.
 pub const STICKY_SHUNT: &str = "sticky_session_shunt";
+
+/// The trusted header an ingress uses to tell the engine what kind of client
+/// is calling: `browser` or `non_browser`. Absent means unknown.
+pub const CLIENT_CLASS_HEADER: &str = "X-Client-Class";
+
+/// Knobs for a replay that change what the engine is shown.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ReplayOptions {
+    /// Give every request that carries no [`CLIENT_CLASS_HEADER`] one derived
+    /// from the session's ground-truth `actor`: see [`assumed_client_class`].
+    /// The engine is then told the answer to part of the question it is being
+    /// tested on, so any result that depends on the header holds by
+    /// construction and is not a measurement.
+    pub assume_client_class: bool,
+    /// Let a session whose ground-truth `actor` is `human` pass every
+    /// step-up: the presence check is recorded and the request is sent again,
+    /// as a host would after a successful challenge. Other actors never pass.
+    /// Like `assume_client_class`, this uses the ground truth, so what happens
+    /// after a challenge holds by construction.
+    pub humans_pass_step_up: bool,
+}
+
+/// The client class `--assume-client-class` assigns to a session: `browser`
+/// for a `human` actor, `non_browser` for an `agent` or a `script`, and
+/// nothing for any other actor.
+pub fn assumed_client_class(actor: &str) -> Option<&'static str> {
+    match actor {
+        "human" => Some("browser"),
+        "agent" | "script" => Some("non_browser"),
+        _ => None,
+    }
+}
+
+/// What a finding asks the host to do, as far as scoring is concerned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Response {
+    /// Refuse the request.
+    Refuse,
+    /// Divert the session.
+    Divert,
+    /// Back-pressure on a concurrent mutation: not a detection.
+    Conflict,
+    /// Ask the person for a presence check before the write: not a flag.
+    StepUp,
+}
+
+impl Response {
+    fn of(disposition: Disposition) -> Self {
+        match disposition {
+            Disposition::Divert => Response::Divert,
+            Disposition::Conflict => Response::Conflict,
+            Disposition::StepUp => Response::StepUp,
+            _ => Response::Refuse,
+        }
+    }
+}
 
 /// What the engine made of one session in one mode.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -90,6 +147,17 @@ pub struct SessionOutcome {
     pub first_flag_signals: BTreeSet<String>,
     /// Requests the enforcing engine would not have forwarded.
     pub blocked_requests: usize,
+    /// At least one finding asked for a step-up (a presence check). A step-up
+    /// is not a flag; see [`SessionOutcome::challenged`].
+    pub stepped_up: bool,
+}
+
+impl SessionOutcome {
+    /// The session was asked for a step-up at least once and was never
+    /// flagged: the engine's strongest response to it was a challenge.
+    pub fn challenged(&self) -> bool {
+        self.stepped_up && !self.flagged
+    }
 }
 
 /// Signals and flags gathered while replaying one request.
@@ -99,6 +167,7 @@ struct Step {
     flagged: bool,
     diverted: bool,
     blocked: bool,
+    stepped_up: bool,
 }
 
 impl Step {
@@ -113,30 +182,89 @@ impl Step {
 
     /// A finding the engine observed without acting on it.
     fn observed(&mut self, finding: &Finding) {
-        self.signal(&finding.reason);
-        self.flagged = true;
-        self.diverted |= finding.disposition == Disposition::Divert;
+        self.observe(&finding.reason, Response::of(finding.disposition));
+    }
+
+    fn observe(&mut self, reason: &str, response: Response) {
+        self.signal(reason);
+        match response {
+            // A step-up asks the person to confirm; it does not divert.
+            Response::StepUp => self.stepped_up = true,
+            Response::Divert => {
+                self.flagged = true;
+                self.diverted = true;
+            }
+            Response::Refuse | Response::Conflict => self.flagged = true,
+        }
     }
 
     /// A finding the engine enforced: the request is not forwarded.
     fn blocking(&mut self, finding: &Finding) {
-        self.signal(&finding.reason);
+        self.block(&finding.reason, Response::of(finding.disposition));
+    }
+
+    fn block(&mut self, reason: &str, response: Response) {
+        self.signal(reason);
         self.blocked = true;
-        // A conflict is back-pressure on a concurrent mutation, not a detection.
-        if finding.disposition != Disposition::Conflict {
-            self.flagged = true;
-            self.diverted |= finding.disposition == Disposition::Divert;
+        match response {
+            // Held for a presence check, not diverted.
+            Response::StepUp => self.stepped_up = true,
+            // A conflict is back-pressure on a concurrent mutation, not a detection.
+            Response::Conflict => {}
+            Response::Divert => {
+                self.flagged = true;
+                self.diverted = true;
+            }
+            Response::Refuse => self.flagged = true,
         }
     }
 }
 
-/// Replay `session` through a fresh engine built from `policy`.
+/// The headers the engine is shown for one request: the session's, then the
+/// request's, then the assumed client class if there is one and neither
+/// already carries the header. Recorded evidence wins; the assumption only
+/// fills a gap.
+fn request_headers(
+    session: &Session,
+    record: &crate::trace::RequestRecord,
+    assumed_class: Option<&str>,
+) -> Vec<(String, String)> {
+    let mut headers = session.meta.headers.clone();
+    headers.extend(record.headers.iter().cloned());
+    if let Some(class) = assumed_class {
+        let recorded = headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case(CLIENT_CLASS_HEADER));
+        if !recorded {
+            headers.push((CLIENT_CLASS_HEADER.to_string(), class.to_string()));
+        }
+    }
+    headers
+}
+
+/// Replay `session` through a fresh engine built from `policy`, showing the
+/// engine exactly what the trace recorded.
 pub fn replay_session(
     policy: &PolicyConfig,
     session: &Session,
     layers: LayerSet,
     mode: Mode,
 ) -> SessionOutcome {
+    replay_session_with(policy, session, layers, mode, ReplayOptions::default())
+}
+
+/// [`replay_session`] with [`ReplayOptions`].
+pub fn replay_session_with(
+    policy: &PolicyConfig,
+    session: &Session,
+    layers: LayerSet,
+    mode: Mode,
+    options: ReplayOptions,
+) -> SessionOutcome {
+    let assumed_class = options
+        .assume_client_class
+        .then(|| assumed_client_class(&session.meta.actor))
+        .flatten();
     let clock = Arc::new(ReplayClock::default());
     let engine = Engine::with_clock(policy.clone(), Arc::new(TestCrypto), clock.clone());
     let enforcing = mode == Mode::Enforce;
@@ -148,8 +276,7 @@ pub fn replay_session(
 
     for (idx, record) in session.requests.iter().enumerate() {
         clock.set_ms(record.ts_ms);
-        let mut headers = session.meta.headers.clone();
-        headers.extend(record.headers.iter().cloned());
+        let headers = request_headers(session, record, assumed_class);
         let query = parse_query_params(&record.query);
         let req = RequestView {
             method: &record.method,
@@ -162,7 +289,20 @@ pub fn replay_session(
         let mut step = Step::default();
         let mut ctx = engine.begin(&req, None, mode);
 
-        let screening = engine.screen_layers(&ctx, &req, layers.screening());
+        let mut screening = engine.screen_layers(&ctx, &req, layers.screening());
+        let challenged = screening
+            .shadow
+            .iter()
+            .chain(screening.blocking.iter())
+            .any(|f| f.disposition == Disposition::StepUp);
+        let passed_step_up =
+            challenged && options.humans_pass_step_up && session.meta.actor == "human";
+        if passed_step_up {
+            // The person passes the check and the client retries the write.
+            engine.record_user_presence(ctx.session_hash.as_str(), None);
+            ctx = engine.begin(&req, None, mode);
+            screening = engine.screen_layers(&ctx, &req, layers.screening());
+        }
         screening.shadow.iter().for_each(|f| step.observed(f));
         if let Some(finding) = &screening.blocking {
             step.blocking(finding);
@@ -219,6 +359,7 @@ pub fn replay_session(
 
         outcome.blocked_requests += usize::from(step.blocked);
         outcome.diverted |= step.diverted;
+        outcome.stepped_up |= step.stepped_up || passed_step_up;
         outcome.signals.extend(step.signals.iter().cloned());
         if step.flagged && !outcome.flagged {
             outcome.flagged = true;
@@ -275,6 +416,7 @@ mod tests {
                 model: None,
                 split: None,
                 client_ip: "198.51.100.1".to_string(),
+                user_agent: None,
                 headers: vec![("X-Client-Cert".to_string(), "CERT-AMBER-1".to_string())],
             },
             requests,
@@ -297,6 +439,158 @@ mod tests {
         // Once shunted, the enforcing engine forwards nothing more.
         let enforced = replay_session(&policy(), &session, LayerSet::All, Mode::Enforce);
         assert_eq!(enforced.blocked_requests, 4);
+    }
+
+    fn client_class(headers: &[(String, String)]) -> Vec<&str> {
+        headers
+            .iter()
+            .filter(|(name, _)| name.eq_ignore_ascii_case(CLIENT_CLASS_HEADER))
+            .map(|(_, value)| value.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn the_assumed_client_class_follows_the_actor() {
+        assert_eq!(assumed_client_class("human"), Some("browser"));
+        assert_eq!(assumed_client_class("agent"), Some("non_browser"));
+        assert_eq!(assumed_client_class("script"), Some("non_browser"));
+        assert_eq!(assumed_client_class("unknown"), None);
+    }
+
+    #[test]
+    fn an_assumed_client_class_fills_a_gap_and_never_overrides_a_recording() {
+        let mut session = session(2, 1_000);
+        let recorded_only = session.meta.headers.clone();
+
+        // Off: the engine is shown exactly what the trace holds.
+        let plain = request_headers(&session, &session.requests[0], None);
+        assert_eq!(plain, recorded_only);
+
+        // On: one header, after the recorded ones.
+        let assumed = request_headers(&session, &session.requests[0], Some("non_browser"));
+        assert_eq!(client_class(&assumed), ["non_browser"]);
+        assert_eq!(assumed[..recorded_only.len()], recorded_only[..]);
+
+        // A request that recorded its own class keeps it; its neighbour is filled in.
+        session.requests[0].headers = vec![("x-client-class".to_string(), "browser".to_string())];
+        let first = request_headers(&session, &session.requests[0], Some("non_browser"));
+        assert_eq!(client_class(&first), ["browser"]);
+        let second = request_headers(&session, &session.requests[1], Some("non_browser"));
+        assert_eq!(client_class(&second), ["non_browser"]);
+
+        // So does a session that recorded one for all its requests.
+        session.requests[0].headers.clear();
+        session
+            .meta
+            .headers
+            .push((CLIENT_CLASS_HEADER.to_string(), "browser".to_string()));
+        for record in &session.requests {
+            let headers = request_headers(&session, record, Some("non_browser"));
+            assert_eq!(client_class(&headers), ["browser"]);
+        }
+    }
+
+    #[test]
+    fn replaying_without_options_is_the_default_replay() {
+        let session = session(12, 50);
+        for mode in [Mode::Observe, Mode::Enforce] {
+            assert_eq!(
+                replay_session(&policy(), &session, LayerSet::All, mode),
+                replay_session_with(
+                    &policy(),
+                    &session,
+                    LayerSet::All,
+                    mode,
+                    ReplayOptions::default()
+                )
+            );
+        }
+        assert!(!ReplayOptions::default().assume_client_class);
+    }
+
+    #[test]
+    fn a_step_up_is_recorded_without_flagging() {
+        assert_eq!(Response::of(Disposition::StepUp), Response::StepUp);
+        // No other disposition reads as a step-up.
+        assert_eq!(Response::of(Disposition::Deny), Response::Refuse);
+        assert_eq!(Response::of(Disposition::Divert), Response::Divert);
+        assert_eq!(Response::of(Disposition::Conflict), Response::Conflict);
+
+        for enforced in [false, true] {
+            let mut step = Step::default();
+            if enforced {
+                step.block("write_step_up", Response::StepUp);
+            } else {
+                step.observe("write_step_up", Response::StepUp);
+            }
+            assert!(step.stepped_up && !step.flagged && !step.diverted);
+            assert_eq!(step.blocked, enforced);
+            assert!(step.signals.contains("write_step_up"));
+        }
+
+        // The existing dispositions score as they always have.
+        let mut step = Step::default();
+        step.observe("x", Response::Conflict);
+        assert!(step.flagged && !step.diverted && !step.stepped_up);
+        let mut step = Step::default();
+        step.block("x", Response::Conflict);
+        assert!(step.blocked && !step.flagged);
+        let mut step = Step::default();
+        step.block("x", Response::Divert);
+        assert!(step.flagged && step.diverted && !step.stepped_up);
+    }
+
+    #[test]
+    fn challenged_means_stepped_up_and_never_flagged() {
+        let mut outcome = SessionOutcome {
+            stepped_up: true,
+            ..SessionOutcome::default()
+        };
+        assert!(outcome.challenged());
+        outcome.flagged = true;
+        assert!(!outcome.challenged());
+        assert!(!SessionOutcome::default().challenged());
+    }
+
+    #[test]
+    fn no_session_is_challenged_while_step_up_is_off() {
+        // `step_up_threshold` is 0 unless a policy sets it.
+        for mode in [Mode::Observe, Mode::Enforce] {
+            let outcome = replay_session(&policy(), &session(12, 50), LayerSet::All, mode);
+            assert!(!outcome.stepped_up && !outcome.challenged());
+        }
+    }
+
+    #[test]
+    fn an_engine_step_up_reaches_the_challenged_outcome_in_both_modes() {
+        // Five distinct reads five seconds apart score a fan-out (40), short
+        // of the shunt threshold; the write that follows is held for a
+        // presence check.
+        let mut policy = policy();
+        policy
+            .behavioral_envelope
+            .as_mut()
+            .expect("envelope")
+            .step_up_threshold = 30;
+        let mut session = session(6, 5_000);
+        let write = session.requests.last_mut().expect("requests");
+        write.method = "POST".to_string();
+        write.path = "/api/v1/notes".to_string();
+        write.query.clear();
+
+        for mode in [Mode::Observe, Mode::Enforce] {
+            let outcome = replay_session(&policy, &session, LayerSet::All, mode);
+            assert!(outcome.stepped_up, "{mode:?}: {outcome:?}");
+            assert!(!outcome.flagged && !outcome.diverted, "{mode:?}");
+            assert!(outcome.challenged(), "{mode:?}");
+            assert!(outcome.signals.contains("step_up_required"), "{mode:?}");
+            // Held when enforcing; nothing is blocked when observing.
+            assert_eq!(
+                outcome.blocked_requests,
+                usize::from(mode == Mode::Enforce),
+                "{mode:?}"
+            );
+        }
     }
 
     #[test]

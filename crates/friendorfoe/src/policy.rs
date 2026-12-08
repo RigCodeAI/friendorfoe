@@ -74,6 +74,15 @@ pub struct TwinRouteSpec {
     pub response_template: JsonValue,
 }
 
+/// Longest `workflow_lookback_seconds` a policy may ask for: one day.
+pub const MAX_WORKFLOW_LOOKBACK_SECONDS: u64 = 86_400;
+
+/// Largest value a score or score threshold in a policy may take.
+const MAX_SCORE_SETTING: u64 = 1_000_000;
+
+/// Longest `step_up_ttl_seconds` a policy may ask for: one day.
+pub const MAX_STEP_UP_TTL_SECONDS: u64 = 86_400;
+
 /// Valid-credential behavioral envelope for detecting
 /// "every step looks legitimate" agent attacks on 200 OK traffic.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -88,9 +97,45 @@ pub struct BehavioralEnvelope {
     pub min_requests_for_write_ratio: usize,
     pub workflow_prerequisites: HashMap<String, Vec<String>>,
     pub role_workflow_prerequisites: HashMap<String, HashMap<String, Vec<String>>>,
+    /// How long ago, in seconds, a workflow prerequisite may have been visited
+    /// and still count. `0` means `window_seconds`. Set it longer than the
+    /// window so a person who reads, thinks, then acts is not flagged.
+    ///
+    /// Prerequisites are checked against the policy-wide `behavioral_envelope`,
+    /// so the engine reads this from there; a value on a role envelope is ignored.
+    pub workflow_lookback_seconds: u64,
     pub llm_chain_min_ms: u64,
     pub llm_chain_max_ms: u64,
     pub llm_chain_min_routes: usize,
+    /// The most requests the human client sends in one burst, such as a page
+    /// load. A longer run scores `oversized_request_burst`. `0` turns it off.
+    pub max_burst_requests: usize,
+    /// Largest gap between two requests of the same burst.
+    pub burst_gap_ms: u64,
+    /// A write sent sooner than this after the request before it counts as
+    /// fast. `0` turns `write_without_dwell` off.
+    pub min_write_dwell_ms: u64,
+    /// How many fast writes in the window it takes to score.
+    pub fast_write_count: usize,
+    /// Principal roles whose credentials are only ever used from the browser
+    /// console (trimmed, lowercase). A request from one of them that the
+    /// ingress classed as `non_browser` (see [`IdentityHeaders::client_class`])
+    /// scores `non_console_client`. Empty turns the signal off.
+    ///
+    /// When the envelope that scores a request is a role envelope with an
+    /// empty list, the engine uses the policy-wide `behavioral_envelope`'s
+    /// list, so the roles need naming only once.
+    pub console_only_roles: Vec<String>,
+    /// Score of the `non_console_client` signal.
+    pub non_console_client_score: i32,
+    /// Session score at or above which a write is held for a presence check
+    /// ([`crate::engine::Disposition::StepUp`]) instead of being forwarded.
+    /// `0` turns step-up off. Set it below the shunt threshold: a session that
+    /// reaches that is diverted, not challenged.
+    pub step_up_threshold: i32,
+    /// How long a passed presence check lets writes through, in seconds.
+    /// At most [`MAX_STEP_UP_TTL_SECONDS`].
+    pub step_up_ttl_seconds: u64,
     pub breadcrumb_canaries: Vec<String>,
     pub breadcrumb_canaries_upper: Vec<String>,
     pub breadcrumb_inject_routes: Vec<String>,
@@ -109,9 +154,18 @@ impl Default for BehavioralEnvelope {
             min_requests_for_write_ratio: 6,
             workflow_prerequisites: HashMap::new(),
             role_workflow_prerequisites: HashMap::new(),
+            workflow_lookback_seconds: 0,
             llm_chain_min_ms: 400,
             llm_chain_max_ms: 3500,
             llm_chain_min_routes: 4,
+            max_burst_requests: 0,
+            burst_gap_ms: 100,
+            min_write_dwell_ms: 0,
+            fast_write_count: 1,
+            console_only_roles: Vec::new(),
+            non_console_client_score: 35,
+            step_up_threshold: 0,
+            step_up_ttl_seconds: 300,
             breadcrumb_canaries: Vec::new(),
             breadcrumb_canaries_upper: Vec::new(),
             breadcrumb_inject_routes: Vec::new(),
@@ -130,6 +184,16 @@ pub type BehavioralEnvelopeConfig = BehavioralEnvelope;
 pub struct IdentityHeaders {
     pub cert: Vec<String>,
     pub session: Vec<String>,
+    /// Headers in which the ingress reports what kind of client is calling,
+    /// as it judged from the TLS and HTTP fingerprints: `browser` or
+    /// `non_browser`, in any case. The first one present and non-blank
+    /// decides; any other value, or none, is [`ClientClass::Unknown`].
+    ///
+    /// Trusted exactly like the `cert` headers: the ingress must set the
+    /// header on every request and strip any copy the client sent, or a
+    /// client can claim to be a browser. Empty by default, which leaves every
+    /// caller unknown; written to the bundle only when non-empty.
+    pub client_class: Vec<String>,
 }
 
 impl Default for IdentityHeaders {
@@ -137,6 +201,32 @@ impl Default for IdentityHeaders {
         Self {
             cert: vec!["X-Client-Cert".to_string(), "X-Principal-Cert".to_string()],
             session: vec!["Cookie".to_string(), "X-Session-ID".to_string()],
+            client_class: Vec::new(),
+        }
+    }
+}
+
+/// What kind of client sent a request, as the ingress classified it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ClientClass {
+    /// The ingress did not say, or said something unrecognised.
+    #[default]
+    Unknown,
+    Browser,
+    NonBrowser,
+}
+
+impl ClientClass {
+    /// Read a header value: `browser` or `non_browser`, in any case, ignoring
+    /// surrounding whitespace. Anything else is [`ClientClass::Unknown`].
+    pub fn from_header_value(value: &str) -> Self {
+        let value = value.trim();
+        if value.eq_ignore_ascii_case("browser") {
+            ClientClass::Browser
+        } else if value.eq_ignore_ascii_case("non_browser") {
+            ClientClass::NonBrowser
+        } else {
+            ClientClass::Unknown
         }
     }
 }
@@ -149,6 +239,16 @@ impl IdentityHeaders {
             .filter_map(|name| header_ci(headers, name))
             .map(str::trim)
             .find(|value| !value.is_empty())
+    }
+
+    /// The client class the ingress reported: the value of the first
+    /// `client_class` header present and non-blank.
+    pub fn client_class_of(&self, headers: &[(String, String)]) -> ClientClass {
+        self.client_class
+            .iter()
+            .filter_map(|name| header_ci(headers, name))
+            .find(|value| !value.trim().is_empty())
+            .map_or(ClientClass::Unknown, ClientClass::from_header_value)
     }
 
     /// The values of the session headers, in declared order, blank when absent.
@@ -377,6 +477,7 @@ impl PolicyConfig {
         be_val.as_object()?;
         let uint =
             |key: &str, default: u64| be_val.get(key).and_then(|v| v.as_u64()).unwrap_or(default);
+        let score = |key: &str, default: u64| uint(key, default).min(MAX_SCORE_SETTING) as i32;
         let canonical_route = |s: &str| {
             let canon = Self::canonicalize_route_path(s).to_ascii_lowercase();
             (canon != "/").then_some(canon)
@@ -430,9 +531,22 @@ impl PolicyConfig {
             min_requests_for_write_ratio: uint("min_requests_for_write_ratio", 6) as usize,
             workflow_prerequisites,
             role_workflow_prerequisites,
+            workflow_lookback_seconds: uint("workflow_lookback_seconds", 0)
+                .min(MAX_WORKFLOW_LOOKBACK_SECONDS),
             llm_chain_min_ms: uint("llm_chain_min_ms", 400),
             llm_chain_max_ms: uint("llm_chain_max_ms", 3500),
             llm_chain_min_routes: uint("llm_chain_min_routes", 4) as usize,
+            max_burst_requests: uint("max_burst_requests", 0) as usize,
+            burst_gap_ms: uint("burst_gap_ms", 100),
+            min_write_dwell_ms: uint("min_write_dwell_ms", 0),
+            fast_write_count: uint("fast_write_count", 1).max(1) as usize,
+            console_only_roles: string_list(be_val, "console_only_roles", |s| {
+                let role = s.trim().to_ascii_lowercase();
+                (!role.is_empty()).then_some(role)
+            }),
+            non_console_client_score: score("non_console_client_score", 35),
+            step_up_threshold: score("step_up_threshold", 0),
+            step_up_ttl_seconds: uint("step_up_ttl_seconds", 300).min(MAX_STEP_UP_TTL_SECONDS),
             breadcrumb_canaries,
             breadcrumb_canaries_upper,
             breadcrumb_inject_routes: string_list(
@@ -863,7 +977,7 @@ impl PolicyConfig {
             .collect();
         rwf_entries.sort_by(|a, b| a.0.cmp(&b.0));
 
-        JsonValue::Object(vec![
+        let mut fields = vec![
             (
                 "breadcrumb_canaries".to_string(),
                 JsonValue::Array(
@@ -931,7 +1045,62 @@ impl PolicyConfig {
                 "workflow_prerequisites".to_string(),
                 JsonValue::Object(wf_entries),
             ),
-        ])
+        ];
+        // The burst, dwell, workflow-lookback, client-class and step-up settings
+        // are written only when they differ from their defaults, so policies
+        // signed before they existed keep their digest.
+        let defaults = BehavioralEnvelope::default();
+        let optional = [
+            ("burst_gap_ms", env.burst_gap_ms, defaults.burst_gap_ms),
+            (
+                "fast_write_count",
+                env.fast_write_count as u64,
+                defaults.fast_write_count as u64,
+            ),
+            (
+                "max_burst_requests",
+                env.max_burst_requests as u64,
+                defaults.max_burst_requests as u64,
+            ),
+            (
+                "min_write_dwell_ms",
+                env.min_write_dwell_ms,
+                defaults.min_write_dwell_ms,
+            ),
+            (
+                "workflow_lookback_seconds",
+                env.workflow_lookback_seconds,
+                defaults.workflow_lookback_seconds,
+            ),
+            (
+                "non_console_client_score",
+                env.non_console_client_score.max(0) as u64,
+                defaults.non_console_client_score as u64,
+            ),
+            (
+                "step_up_threshold",
+                env.step_up_threshold.max(0) as u64,
+                defaults.step_up_threshold as u64,
+            ),
+            (
+                "step_up_ttl_seconds",
+                env.step_up_ttl_seconds,
+                defaults.step_up_ttl_seconds,
+            ),
+        ];
+        for (key, value, default) in optional {
+            if value != default {
+                fields.push((key.to_string(), JsonValue::Number(value as f64)));
+            }
+        }
+        if !env.console_only_roles.is_empty() {
+            fields.push((
+                "console_only_roles".to_string(),
+                json_strings(&env.console_only_roles),
+            ));
+        }
+        fields.sort_by(|a, b| a.0.cmp(&b.0));
+        JsonValue::Object(fields)
     }
 
     /// Reconstruct canonical unsigned JSON string (sorted keys, compact separators), the form the digest and signatures cover.
@@ -1055,13 +1224,22 @@ impl PolicyConfig {
             root_fields.push(field("per_session_canaries", JsonValue::Bool(true)));
         }
         if self.identity_headers != IdentityHeaders::default() {
-            root_fields.push(field(
-                "identity_headers",
-                JsonValue::Object(vec![
-                    field("cert", json_strings(&self.identity_headers.cert)),
-                    field("session", json_strings(&self.identity_headers.session)),
-                ]),
-            ));
+            let mut headers = vec![
+                field("cert", json_strings(&self.identity_headers.cert)),
+                field("session", json_strings(&self.identity_headers.session)),
+            ];
+            // Omitted when empty, so a policy signed before it existed keeps
+            // its digest.
+            if !self.identity_headers.client_class.is_empty() {
+                headers.insert(
+                    1,
+                    field(
+                        "client_class",
+                        json_strings(&self.identity_headers.client_class),
+                    ),
+                );
+            }
+            root_fields.push(field("identity_headers", JsonValue::Object(headers)));
         }
 
         canonical_json_string(&JsonValue::Object(root_fields))
@@ -1375,6 +1553,7 @@ fn parse_identity_headers(root: &JsonValue) -> IdentityHeaders {
     IdentityHeaders {
         cert: names("cert"),
         session: names("session"),
+        client_class: names("client_class"),
     }
 }
 
@@ -2043,5 +2222,269 @@ mod tests {
         assert!(policy
             .canonical_unsigned_json()
             .contains("identity_headers"));
+    }
+
+    #[test]
+    fn burst_and_dwell_settings_are_off_and_unsigned_by_default() {
+        let mut policy = crate::testing::sample_policy();
+        policy.behavioral_envelope = Some(BehavioralEnvelope {
+            enabled: true,
+            ..BehavioralEnvelope::default()
+        });
+        let before = policy.canonical_unsigned_json();
+        for key in [
+            "max_burst_requests",
+            "burst_gap_ms",
+            "min_write_dwell_ms",
+            "fast_write_count",
+        ] {
+            assert!(
+                !before.contains(key),
+                "{key} must be omitted at its default"
+            );
+        }
+
+        let envelope = policy.behavioral_envelope.as_mut().expect("envelope");
+        envelope.max_burst_requests = 3;
+        envelope.min_write_dwell_ms = 1500;
+        let after = policy.canonical_unsigned_json();
+        assert!(after.contains("\"max_burst_requests\":3"));
+        assert!(after.contains("\"min_write_dwell_ms\":1500"));
+        assert_ne!(before, after, "a set value must be covered by the digest");
+    }
+
+    #[test]
+    fn burst_and_dwell_settings_load_from_a_policy() {
+        let signed = bundle_with_digest(
+            r#"{"policy_name":"burst","principals":{},
+                "behavioral_envelope":{"max_burst_requests":3,"burst_gap_ms":150,
+                "min_write_dwell_ms":1500,"fast_write_count":2}}"#,
+        );
+        let policy = PolicyConfig::from_json_str_with_keys(&signed, None, None, &TestCrypto)
+            .expect("policy loads");
+        let envelope = policy.behavioral_envelope.expect("envelope");
+        assert_eq!(envelope.max_burst_requests, 3);
+        assert_eq!(envelope.burst_gap_ms, 150);
+        assert_eq!(envelope.min_write_dwell_ms, 1500);
+        assert_eq!(envelope.fast_write_count, 2);
+    }
+
+    #[test]
+    fn workflow_lookback_is_off_and_unsigned_by_default() {
+        let mut policy = crate::testing::sample_policy();
+        policy.behavioral_envelope = Some(BehavioralEnvelope {
+            enabled: true,
+            ..BehavioralEnvelope::default()
+        });
+        let before = policy.canonical_unsigned_json();
+        assert!(
+            !before.contains("workflow_lookback_seconds"),
+            "the lookback must be omitted when unset"
+        );
+        let digest_before = sha256_hex(before.as_bytes());
+
+        let envelope = policy.behavioral_envelope.as_mut().expect("envelope");
+        assert_eq!(envelope.workflow_lookback_seconds, 0);
+        envelope.workflow_lookback_seconds = 0;
+        assert_eq!(
+            sha256_hex(policy.canonical_unsigned_json().as_bytes()),
+            digest_before,
+            "an unset lookback must leave the digest alone"
+        );
+
+        let envelope = policy.behavioral_envelope.as_mut().expect("envelope");
+        envelope.workflow_lookback_seconds = 600;
+        let after = policy.canonical_unsigned_json();
+        assert!(after.contains("\"workflow_lookback_seconds\":600"));
+        assert_ne!(before, after, "a set value must be covered by the digest");
+    }
+
+    #[test]
+    fn workflow_lookback_loads_from_a_policy_and_is_capped() {
+        let load = |envelope: &str| {
+            let signed = bundle_with_digest(&format!(
+                r#"{{"policy_name":"lookback","principals":{{}},"behavioral_envelope":{envelope}}}"#
+            ));
+            PolicyConfig::from_json_str_with_keys(&signed, None, None, &TestCrypto)
+                .expect("policy loads")
+                .behavioral_envelope
+                .expect("envelope")
+        };
+        assert_eq!(load("{}").workflow_lookback_seconds, 0);
+        assert_eq!(
+            load(r#"{"workflow_lookback_seconds":600}"#).workflow_lookback_seconds,
+            600
+        );
+        assert_eq!(
+            load(r#"{"workflow_lookback_seconds":999999999}"#).workflow_lookback_seconds,
+            MAX_WORKFLOW_LOOKBACK_SECONDS
+        );
+    }
+
+    /// SHA-256 of the canonical JSON of [`crate::testing::sample_policy`] with
+    /// an enabled, otherwise default envelope, as computed by the code
+    /// before the client-class and step-up settings existed.
+    const SAMPLE_POLICY_DEFAULT_ENVELOPE_DIGEST: &str =
+        "fa00cd518b5f0479c3699991e4cdbea0a79687aa5e39134666777363a69888a0";
+
+    const NEW_ENVELOPE_KEYS: [&str; 4] = [
+        "console_only_roles",
+        "non_console_client_score",
+        "step_up_threshold",
+        "step_up_ttl_seconds",
+    ];
+
+    #[test]
+    fn client_class_and_step_up_settings_are_off_and_unsigned_by_default() {
+        let defaults = BehavioralEnvelope::default();
+        assert!(defaults.console_only_roles.is_empty());
+        assert_eq!(defaults.non_console_client_score, 35);
+        assert_eq!(defaults.step_up_threshold, 0);
+        assert_eq!(defaults.step_up_ttl_seconds, 300);
+        assert!(IdentityHeaders::default().client_class.is_empty());
+
+        let mut policy = crate::testing::sample_policy();
+        policy.behavioral_envelope = Some(BehavioralEnvelope {
+            enabled: true,
+            ..BehavioralEnvelope::default()
+        });
+        policy
+            .role_envelopes
+            .insert("operator".to_string(), BehavioralEnvelope::default());
+        let before = policy.canonical_unsigned_json();
+        for key in NEW_ENVELOPE_KEYS
+            .iter()
+            .chain(&["client_class", "identity_headers"])
+        {
+            assert!(
+                !before.contains(key),
+                "{key} must be omitted at its default"
+            );
+        }
+        // The digest of the sample policy with a default envelope and no role
+        // envelope, as it was before these settings existed.
+        policy.role_envelopes.clear();
+        assert_eq!(
+            sha256_hex(policy.canonical_unsigned_json().as_bytes()),
+            SAMPLE_POLICY_DEFAULT_ENVELOPE_DIGEST
+        );
+
+        let envelope = policy.behavioral_envelope.as_mut().expect("envelope");
+        envelope.console_only_roles = vec!["dispatcher".to_string()];
+        envelope.non_console_client_score = 50;
+        envelope.step_up_threshold = 30;
+        envelope.step_up_ttl_seconds = 120;
+        policy.identity_headers.client_class = vec!["X-Client-Class".to_string()];
+        let after = policy.canonical_unsigned_json();
+        assert!(after.contains("\"console_only_roles\":[\"dispatcher\"]"));
+        assert!(after.contains("\"non_console_client_score\":50"));
+        assert!(after.contains("\"step_up_threshold\":30"));
+        assert!(after.contains("\"step_up_ttl_seconds\":120"));
+        assert!(after.contains("\"client_class\":[\"X-Client-Class\"]"));
+    }
+
+    #[test]
+    fn identity_headers_without_a_client_class_serialise_as_before() {
+        let mut policy = PolicyConfig::empty();
+        policy.identity_headers.cert = vec!["X-Edge-Cert".to_string()];
+        policy.identity_headers.session = vec!["X-Device".to_string()];
+        assert!(policy.canonical_unsigned_json().contains(
+            "\"identity_headers\":{\"cert\":[\"X-Edge-Cert\"],\"session\":[\"X-Device\"]}"
+        ));
+    }
+
+    #[test]
+    fn client_class_and_step_up_settings_load_from_a_policy() {
+        let signed = bundle_with_digest(
+            r#"{"policy_name":"console","principals":{},
+                "identity_headers":{"cert":["X-Client-Cert"],"session":[],
+                "client_class":[" X-Client-Class "]},
+                "behavioral_envelope":{"console_only_roles":[" Dispatcher ",""],
+                "non_console_client_score":50,"step_up_threshold":30,
+                "step_up_ttl_seconds":999999999}}"#,
+        );
+        let policy = PolicyConfig::from_json_str_with_keys(&signed, None, None, &TestCrypto)
+            .expect("policy loads");
+        assert_eq!(policy.identity_headers.client_class, ["X-Client-Class"]);
+        let envelope = policy.behavioral_envelope.as_ref().expect("envelope");
+        assert_eq!(envelope.console_only_roles, ["dispatcher"]);
+        assert_eq!(envelope.non_console_client_score, 50);
+        assert_eq!(envelope.step_up_threshold, 30);
+        assert_eq!(envelope.step_up_ttl_seconds, MAX_STEP_UP_TTL_SECONDS);
+
+        // What was loaded is what gets signed again.
+        let reloaded = PolicyConfig::from_json_str_with_keys(
+            &bundle_with_digest(&policy.canonical_unsigned_json()),
+            None,
+            None,
+            &TestCrypto,
+        )
+        .expect("canonical form loads");
+        assert_eq!(reloaded.identity_headers, policy.identity_headers);
+        assert_eq!(reloaded.behavioral_envelope, policy.behavioral_envelope);
+
+        let plain = bundle_with_digest(
+            r#"{"policy_name":"plain","principals":{},"behavioral_envelope":{}}"#,
+        );
+        let policy = PolicyConfig::from_json_str_with_keys(&plain, None, None, &TestCrypto)
+            .expect("policy loads");
+        let envelope = policy.behavioral_envelope.expect("envelope");
+        assert!(envelope.console_only_roles.is_empty());
+        assert_eq!(envelope.non_console_client_score, 35);
+        assert_eq!(envelope.step_up_threshold, 0);
+        assert_eq!(envelope.step_up_ttl_seconds, 300);
+        assert!(policy.identity_headers.client_class.is_empty());
+    }
+
+    #[test]
+    fn the_client_class_is_read_from_the_declared_header_only() {
+        let identity = IdentityHeaders {
+            client_class: vec!["X-Client-Class".to_string(), "X-Edge-Class".to_string()],
+            ..IdentityHeaders::default()
+        };
+        let class_of = |headers: &[(&str, &str)]| {
+            let headers: Vec<(String, String)> = headers
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect();
+            identity.client_class_of(&headers)
+        };
+        assert_eq!(
+            class_of(&[("x-client-class", "browser")]),
+            ClientClass::Browser
+        );
+        assert_eq!(
+            class_of(&[("X-Client-Class", " Browser ")]),
+            ClientClass::Browser
+        );
+        assert_eq!(
+            class_of(&[("X-Client-Class", "NON_BROWSER")]),
+            ClientClass::NonBrowser
+        );
+        assert_eq!(
+            class_of(&[("X-Client-Class", "curl/8")]),
+            ClientClass::Unknown
+        );
+        assert_eq!(
+            class_of(&[("X-Client-Class", "non-browser")]),
+            ClientClass::Unknown
+        );
+        assert_eq!(class_of(&[]), ClientClass::Unknown);
+        assert_eq!(class_of(&[("X-Other", "browser")]), ClientClass::Unknown);
+        // The first header present and non-blank decides.
+        assert_eq!(
+            class_of(&[("X-Client-Class", " "), ("X-Edge-Class", "non_browser")]),
+            ClientClass::NonBrowser
+        );
+        assert_eq!(
+            class_of(&[("X-Edge-Class", "non_browser"), ("X-Client-Class", "junk")]),
+            ClientClass::Unknown
+        );
+        // With no header declared, a client-sent one means nothing.
+        let headers = vec![("X-Client-Class".to_string(), "browser".to_string())];
+        assert_eq!(
+            IdentityHeaders::default().client_class_of(&headers),
+            ClientClass::Unknown
+        );
     }
 }

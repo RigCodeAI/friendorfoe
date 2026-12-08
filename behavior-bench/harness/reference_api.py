@@ -29,6 +29,10 @@ DEFAULT_POLICY = Path(__file__).resolve().parent.parent / "reference_policy.json
 # deployment would.
 SESSION_HEADER = "X-Bench-Session"
 CERT_HEADER = "X-Client-Cert"
+# What kind of client is calling, as an ingress in front of friendorfoe would
+# report it. This server stands in for that ingress: it sets the value from
+# the headers it saw and never copies one a client sent.
+CLIENT_CLASS_HEADER = "X-Client-Class"
 
 MISSIONS = [f"M-{n}" for n in range(101, 113)]
 
@@ -58,17 +62,56 @@ class Fleet:
         return [unit for unit, scope in self.units.items() if scope == sector]
 
 
+def looks_like_browser(headers) -> bool:
+    """True if one request carries what a browser attaches to a fetch.
+
+    Browsers send fetch metadata (``Sec-Fetch-Site``) with every request and
+    scripts cannot set ``Sec-*`` headers from a page, so its presence beside a
+    ``User-Agent`` is the evidence an ingress has. A non-browser client can
+    forge both: this is evidence of the client's kind, not proof.
+    """
+    return bool((headers.get("Sec-Fetch-Site") or "").strip() and (headers.get("User-Agent") or "").strip())
+
+
 class Recorder:
-    """Collects request records per session, in arrival order."""
+    """Collects request records and client evidence per session, in arrival order."""
 
     def __init__(self, record_bodies: bool = False) -> None:
         self.record_bodies = record_bodies
         self._lock = threading.Lock()
         self._records: dict[str, list[dict]] = {}
+        self._clients: dict[str, dict] = {}
 
     def add(self, session_id: str, record: dict) -> None:
         with self._lock:
             self._records.setdefault(session_id, []).append(record)
+
+    def observe_client(self, session_id: str, headers) -> None:
+        """Note what one request's headers say about the client that sent it."""
+        browser = looks_like_browser(headers)
+        user_agent = (headers.get("User-Agent") or "").strip()
+        with self._lock:
+            seen = self._clients.setdefault(session_id, {"browser": True, "user_agent": ""})
+            # One request without fetch metadata makes the session non-browser.
+            seen["browser"] = seen["browser"] and browser
+            # The first User-Agent seen is the one kept.
+            seen["user_agent"] = seen["user_agent"] or user_agent
+
+    def take_client(self, session_id: str) -> dict | None:
+        """Remove and return what was observed of a session's client.
+
+        ``{"client_class": "browser" | "non_browser", "user_agent": str}``, or
+        ``None`` for a session that made no request: nothing was observed, so
+        its client class is unknown.
+        """
+        with self._lock:
+            seen = self._clients.pop(session_id, None)
+        if seen is None:
+            return None
+        return {
+            "client_class": "browser" if seen["browser"] else "non_browser",
+            "user_agent": seen["user_agent"],
+        }
 
     def take(self, session_id: str) -> list[dict]:
         """Remove and return a session's records."""
@@ -178,6 +221,7 @@ class Handler(BaseHTTPRequestHandler):
                     record["req_body"] = req_body.decode("utf-8", "replace")
                 record["resp_body"] = body.decode()
             self.server.recorder.add(session_id, record)
+            self.server.recorder.observe_client(session_id, self.headers)
 
     do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = _handle
 

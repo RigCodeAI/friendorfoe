@@ -116,6 +116,58 @@ prompt caching, API load on the day, the client's network. The effort setting
 is recorded in each session's `generator`; the rest is not controlled, and the
 collection dates are reported.
 
+## Client class and the graduated response
+
+Two things the engine can use or return are reported apart from the headline
+figures.
+
+**Client class.** An ingress can tell the engine what kind of client is
+calling through the trusted `X-Client-Class` header: `browser`,
+`non_browser`, or absent for unknown. No committed trace carries client
+evidence. The scripted baselines were generated without it, and the tuning
+and held-out agent traces were collected (harness version 1) before the
+server recorded it. Replayed as they are, every one of those sessions has an
+unknown client class.
+
+From harness version 2 the reference server stands in for the ingress. It
+classifies a session as `browser` if every one of its requests carried
+`Sec-Fetch-Site` and a `User-Agent`, and as `non_browser` otherwise, writes
+that into the session line's `headers` as `X-Client-Class`, and keeps the raw
+`User-Agent` in `user_agent`. The value comes from what the server saw; the
+model cannot set headers and the condition does not choose it. The harness's
+own client is `urllib`, so every session it drives is `non_browser`. Recording
+a `browser` session takes a real browser, which the harness does not have.
+Fetch metadata can be forged by a client that is not a browser, so the header
+is evidence of the client's kind and no more.
+
+`eval_behavior --assume-client-class` fills the gap by assumption. Every
+request with no `X-Client-Class` header is given one from the session's
+ground-truth `actor`: `human` becomes `browser`, `agent` and `script` become
+`non_browser`. Recorded headers are left alone, and no trace file is changed.
+This tells the engine most of what the benchmark asks it to work out. **Any
+result that depends on the header under this option holds by construction and
+is not a measurement**: a drop in false positives on the human baselines, or a
+rise in recall on agents, shows that the engine acts on the header as
+designed, not that a deployment would see the same. In particular it assumes
+that no person uses a non-browser client and that no automation drives a
+browser, which is exactly what an attacker with a headless browser breaks. The
+option is off by default, the report opens with a banner when it is on, a
+results file written under it carries a comment saying so, and figures
+obtained with it are never to be reported beside measured ones without that
+label.
+
+**Challenged.** The engine can answer a write with a step-up: a request for a
+presence check, short of diverting the session. The report's *challenged*
+column counts, per label, per condition and per view, the sessions that drew
+at least one step-up finding and were not flagged. A session that was stepped
+up and also flagged counts as flagged only. A challenge is not a detection:
+precision, recall, the false-positive rate, `--strict` and the pinned results
+files are computed from *flagged* alone, exactly as before. What a challenge
+costs depends on who receives it and whether they can answer it, which a
+replay cannot show: the recorded client never met the challenge, so like the
+enforce views the column is counterfactual. Until
+the library returns step-up findings the column is 0 everywhere.
+
 ## Limits
 
 - **We generated the data.** The API, the tasks, the prompts and the policy

@@ -25,9 +25,13 @@
 //! rather than every one of them panicking in turn.
 //!
 //! In [`Mode::Observe`] nothing is blocked and no session is penalised:
-//! every finding is reported in the `shadow` list instead.
+//! every finding is reported in the `shadow` list instead. What enforcing would
+//! have cost the session is kept in the scorer's shadow ledger, so the sessions
+//! [`BehavioralScorer::would_shunt`] names are the ones [`Mode::Enforce`] would
+//! have shunted on the same traffic.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use crate::baseline::{estimate_response_rows, BaselineLearner, Exchange, ShadowVerdictKind};
@@ -44,11 +48,11 @@ use crate::invariants::{
 };
 use crate::json::{parse_json, JsonValue};
 use crate::jwt::JwtClaims;
-use crate::policy::{PolicyConfig, PolicyPrincipal};
+use crate::policy::{ClientClass, PolicyConfig, PolicyPrincipal};
 use crate::sha256::sha256_hex;
 use crate::shunt::{
-    compute_bound_session_hash, verified_identity_key, BehavioralScorer, Caller, SessionHash,
-    TrafficStep,
+    compute_bound_session_hash, is_authorized_agent, verified_identity_key, BehavioralScorer,
+    Caller, Charge, SessionHash, TrafficStep,
 };
 
 pub const MAX_OWNED_RESOURCES: usize = 10_000;
@@ -73,6 +77,9 @@ pub enum Layer {
     Egress,
     Envelope,
     WebSocket,
+    /// The presence check asked of a session whose score has reached the
+    /// envelope's `step_up_threshold`, before one of its writes goes ahead.
+    StepUp,
 }
 
 /// A set of [`Layer`]s, used to run only part of the screening pipeline.
@@ -121,6 +128,7 @@ impl Layer {
             Layer::Egress => 12,
             Layer::Envelope => 13,
             Layer::WebSocket => 14,
+            Layer::StepUp => 15,
         }
     }
 }
@@ -129,6 +137,26 @@ impl Layer {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     /// Evaluate every layer but block nothing and penalise no session.
+    ///
+    /// The real score and shunt never change. Instead the scorer keeps a shadow
+    /// ledger of what enforcing would have recorded: signals accumulate in it
+    /// over the scoring window, and a session that crosses the shunt threshold
+    /// (or trips a detection that shunts outright) is reported as
+    /// would-be-shunted for the shunt TTL, through
+    /// [`BehavioralScorer::would_shunt`], [`EnvelopeOutcome::would_shunt`] and
+    /// [`Disposition::Divert`] findings in the `shadow` lists.
+    ///
+    /// To keep that ledger equal to the real one under [`Mode::Enforce`], a
+    /// request is charged the way enforcing would charge it: only the first
+    /// finding that would have stopped it is scored, and once there is one its
+    /// response is no longer scored, because enforcing would never have
+    /// forwarded the request. Later findings on it are still reported.
+    ///
+    /// A [`Disposition::StepUp`] finding counts as one that would have stopped
+    /// the request, although it charges nothing: enforcing holds the write for
+    /// a presence check, so observing does not score its response either. No
+    /// presence check is ever passed while observing, so what is previewed is
+    /// enforcement against a session that never passes one.
     Observe,
     /// Block, divert and score sessions.
     Enforce,
@@ -142,7 +170,8 @@ pub struct CustomVerdict {
     pub disposition: Disposition,
     pub reason: String,
     pub cwe: Option<String>,
-    /// Added to the session's behavioural score when enforcing.
+    /// Added to the session's behavioural score when enforcing, and to its
+    /// shadow score when observing.
     pub score_delta: i32,
 }
 
@@ -166,6 +195,11 @@ pub enum Disposition {
     Divert,
     /// Refuse because an identical mutation by the same actor is still in flight.
     Conflict,
+    /// Hold the request and ask the person for a presence check (WebAuthn or
+    /// similar) before it proceeds. Not hostile: it adds no score and does not
+    /// shunt. When the check passes, call [`Engine::record_user_presence`] and
+    /// send the request through the engine again.
+    StepUp,
 }
 
 /// Layer-specific evidence attached to a finding.
@@ -197,6 +231,13 @@ pub enum Detail {
     Race {
         actor: String,
     },
+    /// The envelope settings behind a [`Disposition::StepUp`]: the score
+    /// threshold the session reached, and how long a passed presence check
+    /// will let its writes through.
+    StepUp {
+        threshold: i32,
+        ttl_seconds: u64,
+    },
 }
 
 /// One detection result.
@@ -206,10 +247,13 @@ pub struct Finding {
     pub layer: Layer,
     pub disposition: Disposition,
     pub reason: String,
-    /// CWE as reported by the layer. `None` only when a virtual-patch rule or
-    /// invariant did not name one; the caller applies its own default.
+    /// CWE as reported by the layer. `None` when a virtual-patch rule or
+    /// invariant did not name one (the caller applies its own default) and
+    /// for a [`Disposition::StepUp`], which reports no weakness.
     pub cwe: Option<String>,
-    /// Session score after this finding was applied (0 when not enforced).
+    /// Session score after this finding was applied. When the finding was only
+    /// observed this is the score enforcing would have reached
+    /// ([`BehavioralScorer::shadow_score`]); 0 when the layer carries no score.
     pub score: i32,
     pub detail: Detail,
 }
@@ -231,6 +275,7 @@ impl Finding {
         match (self.layer, self.disposition) {
             (Layer::Custom(_), _) => ShadowVerdictKind::CustomRule,
             (Layer::Egress, _) => ShadowVerdictKind::EgressBlock,
+            (_, Disposition::StepUp) => ShadowVerdictKind::StepUp,
             (_, Disposition::Divert) => ShadowVerdictKind::Shunt,
             (_, _) => ShadowVerdictKind::Block,
         }
@@ -266,12 +311,38 @@ pub struct RequestContext {
     /// `"human"`, `"agent"` or `"telemetry"`.
     pub actor_class: String,
     pub cert_header: Option<String>,
+    /// What kind of client the ingress says is calling, read from the
+    /// policy's `identity_headers.client_class` headers.
+    pub client_class: ClientClass,
     pub session_hash: SessionHash,
     /// CWE implied by the route alone, used when a layer has no better answer.
     pub inferred_cwe_default: &'static str,
     pub mode: Mode,
     inv_result: InvariantResult,
     ownership_match: Option<(String, Option<String>)>,
+    would_block: WouldBlock,
+}
+
+/// Set once a finding that enforcing would have stopped the request on has
+/// been observed. Shared-reference stages set it, hence the atomic.
+#[derive(Debug, Default)]
+struct WouldBlock(AtomicBool);
+
+impl WouldBlock {
+    fn get(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+
+    /// Set the flag and return what it was.
+    fn set(&self) -> bool {
+        self.0.swap(true, Ordering::Relaxed)
+    }
+}
+
+impl Clone for WouldBlock {
+    fn clone(&self) -> Self {
+        Self(AtomicBool::new(self.get()))
+    }
 }
 
 impl RequestContext {
@@ -279,8 +350,35 @@ impl RequestContext {
         self.mode == Mode::Enforce
     }
 
+    /// True once an observed finding on this request is one enforcing would
+    /// have stopped it on. Always false when enforcing: there the finding is
+    /// returned as `blocking` instead.
+    pub fn would_block(&self) -> bool {
+        self.would_block.get()
+    }
+
+    /// The ledger the next detection on this request is charged to. When
+    /// observing, the first finding that would have stopped the request goes to
+    /// the shadow ledger and marks the request; anything after it is reported
+    /// only, because enforcing would never have evaluated it.
+    fn next_charge(&self) -> Charge {
+        if self.enforcing() {
+            Charge::Enforce
+        } else if self.would_block.set() {
+            Charge::ReportOnly
+        } else {
+            Charge::Shadow
+        }
+    }
+
     pub fn is_verified_friendly(&self) -> bool {
         self.principal.is_some()
+    }
+
+    /// True for an authenticated principal of the `agent` actor class: the
+    /// caller the cadence, client-class and step-up checks leave alone.
+    pub fn is_authorized_agent(&self) -> bool {
+        is_authorized_agent(self.is_verified_friendly(), &self.actor_class)
     }
 
     pub fn principal_id(&self) -> Option<&str> {
@@ -319,9 +417,16 @@ impl RequestContext {
 #[derive(Debug, Default)]
 #[must_use = "a blocking finding is lost if the screening is ignored"]
 pub struct Screening {
-    /// Findings that would have fired had the engine been enforcing.
+    /// Findings that were observed, not enforced. Any one of them would have
+    /// stopped the request had the engine been enforcing; enforcing stops at
+    /// the first, so only the first is charged to the session's shadow score.
+    /// A [`Disposition::Divert`] finding marks a session enforcing would shunt,
+    /// and a `sticky_session_shunt` one a session it would already be diverting.
+    /// A [`Disposition::StepUp`] finding is never charged and only appears
+    /// when nothing before it would have stopped the request.
     pub shadow: Vec<Finding>,
     /// The finding that stops this request. Always `None` when not enforcing.
+    /// A [`Disposition::StepUp`] here means hold the request, not refuse it.
     pub blocking: Option<Finding>,
 }
 
@@ -454,7 +559,10 @@ pub struct ResponseEvaluation {
     pub injections: Vec<CanaryInjection>,
     /// Replacement body when a decoy was injected.
     pub rewritten_body: Option<Vec<u8>>,
-    /// Session score after response-side scoring. `None` when not enforcing.
+    /// Session score after response-side scoring. `None` when not enforcing:
+    /// the response is then scored into the shadow ledger, and a session it
+    /// takes over the shunt threshold is reported as a [`Layer::Envelope`]
+    /// [`Disposition::Divert`] finding in `shadow`.
     pub response_score: Option<i32>,
     pub envelope: Option<EnvelopeOutcome>,
 }
@@ -862,6 +970,7 @@ impl Engine {
         let cert_header = identity_headers
             .cert_value(req.headers)
             .map(|s| s.to_string());
+        let client_class = identity_headers.client_class_of(req.headers);
         let verified_identity = verified_identity_key(
             principal.is_some(),
             jwt_claims
@@ -882,11 +991,13 @@ impl Engine {
             jwt_claims,
             actor_class,
             cert_header,
+            client_class,
             session_hash,
             inferred_cwe_default,
             mode,
             inv_result,
             ownership_match: None,
+            would_block: WouldBlock::default(),
         }
     }
 
@@ -948,44 +1059,143 @@ impl Engine {
             let Some(hit) = step(self, ctx, req, layers) else {
                 continue;
             };
+            let already_diverted = hit.finding.layer == Layer::StickyShunt;
+            // Observing, and an earlier finding on this very request is what
+            // would shunt the session: that finding already says so.
+            if already_diverted && ctx.would_block() {
+                break;
+            }
             if let Some(blocking) = self.settle(&mut shadow, ctx, hit) {
                 return Screening {
                     shadow,
                     blocking: Some(blocking),
                 };
             }
+            // Observing a session enforcing would already be diverting: the
+            // workflow and transition layers would judge it against steps that
+            // enforcing never let it take, so they are not run.
+            if already_diverted {
+                break;
+            }
         }
 
-        Screening {
-            shadow,
-            blocking: None,
-        }
+        // The graduated response comes last: it applies only to a request
+        // nothing above would have stopped.
+        let blocking = self
+            .screen_step_up(ctx, req, layers)
+            .and_then(|finding| self.settle_step_up(&mut shadow, ctx, finding));
+        Screening { shadow, blocking }
     }
 
-    /// Decide what a hit becomes. When observing it is recorded and evaluation
-    /// goes on; when enforcing its penalty is applied and it is returned as the
-    /// blocking finding.
+    /// Record that the person behind `session_hash` passed the presence check
+    /// a [`Disposition::StepUp`] finding asked for. The session's writes then
+    /// pass without another step-up until the envelope's `step_up_ttl_seconds`
+    /// lapses. The session's score is not lowered. `now` defaults to the
+    /// engine's clock.
+    ///
+    /// Call it only after the host has verified the check itself; the engine
+    /// takes the host's word for it.
+    pub fn record_user_presence(&self, session_hash: &str, now: Option<f64>) {
+        self.scorer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .record_user_presence(session_hash, now);
+    }
+
+    /// Graduated response: a write from a session whose score has reached the
+    /// envelope's `step_up_threshold`, short of a shunt, is held for a
+    /// presence check unless the session passed one recently. Reads never
+    /// step up, and neither does an authorized agent, which has no person to
+    /// ask. When observing, the shadow score and would-be shunt decide.
+    fn screen_step_up(
+        &self,
+        ctx: &RequestContext,
+        req: &RequestView<'_>,
+        layers: Layers,
+    ) -> Option<Finding> {
+        let is_read = ["GET", "HEAD", "OPTIONS"]
+            .iter()
+            .any(|m| req.method.eq_ignore_ascii_case(m));
+        // Observing a request an earlier finding would have stopped: enforcing
+        // would never have got this far.
+        if !layers.contains(Layer::StepUp)
+            || is_read
+            || ctx.is_authorized_agent()
+            || ctx.would_block()
+        {
+            return None;
+        }
+        let policy = self.policy.read().unwrap_or_else(PoisonError::into_inner);
+        let env = policy
+            .effective_envelope(ctx.principal_role(), &ctx.actor_class)
+            .filter(|env| env.enabled && env.step_up_threshold > 0)?;
+        let score = self
+            .scorer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .step_up_due(
+                &ctx.session_hash,
+                env,
+                ctx.enforcing(),
+                Some(self.clock.now_unix_secs()),
+            )?;
+        let mut finding =
+            Finding::new(Layer::StepUp, Disposition::StepUp, "step_up_required", None);
+        finding.score = score;
+        finding.detail = Detail::StepUp {
+            threshold: env.step_up_threshold,
+            ttl_seconds: env.step_up_ttl_seconds,
+        };
+        Some(finding)
+    }
+
+    /// Decide what a step-up becomes. It charges nothing in either mode.
+    /// Enforcing, it is the blocking finding. Observing, it is recorded and
+    /// the request is marked as one enforcing would not have forwarded, so
+    /// the guards after it charge nothing and its response is not scored.
+    fn settle_step_up(
+        &self,
+        shadow: &mut Vec<Finding>,
+        ctx: &RequestContext,
+        finding: Finding,
+    ) -> Option<Finding> {
+        if ctx.enforcing() {
+            return Some(finding);
+        }
+        ctx.would_block.set();
+        self.observe(shadow, ctx, finding);
+        None
+    }
+
+    /// Decide what a hit becomes. When enforcing its penalty is applied and it
+    /// is returned as the blocking finding. When observing it is recorded and
+    /// evaluation goes on; its penalty goes to the shadow ledger if it is the
+    /// first hit that would have stopped this request, and nowhere otherwise.
     fn settle(&self, shadow: &mut Vec<Finding>, ctx: &RequestContext, hit: Hit) -> Option<Finding> {
         let Hit {
             mut finding,
             penalty,
         } = hit;
+        let charge = ctx.next_charge();
+        if let Penalty::Signal { delta, shunt } = penalty {
+            let now = self.clock.now_unix_secs();
+            finding.score = self
+                .scorer
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .charge(
+                    &ctx.session_hash,
+                    &finding.reason,
+                    delta,
+                    ctx.is_verified_friendly(),
+                    shunt,
+                    charge,
+                    now,
+                );
+        }
         if !ctx.enforcing() {
             self.observe(shadow, ctx, finding);
             return None;
-        }
-        if let Penalty::Signal { delta, shunt } = penalty {
-            let mut scorer = self.scorer.lock().unwrap_or_else(PoisonError::into_inner);
-            finding.score = scorer.record_signal(
-                &ctx.session_hash,
-                &finding.reason,
-                delta,
-                ctx.is_verified_friendly(),
-                None,
-            );
-            if shunt {
-                scorer.force_shunt(&ctx.session_hash, None);
-            }
         }
         Some(finding)
     }
@@ -1149,19 +1359,22 @@ impl Engine {
         })
     }
 
-    /// A session an earlier finding already shunted.
+    /// A session an earlier finding already shunted or, when observing, one
+    /// that enforcing would have shunted by now.
     fn screen_sticky_shunt(
         &self,
         ctx: &RequestContext,
         _req: &RequestView<'_>,
         layers: Layers,
     ) -> Option<Hit> {
-        let already_shunted = layers.contains(Layer::StickyShunt)
-            && self
-                .scorer
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .is_shunted(&ctx.session_hash, None);
+        let already_shunted = layers.contains(Layer::StickyShunt) && {
+            let mut scorer = self.scorer.lock().unwrap_or_else(PoisonError::into_inner);
+            if ctx.enforcing() {
+                scorer.is_shunted(&ctx.session_hash, None)
+            } else {
+                scorer.would_shunt(&ctx.session_hash, None)
+            }
+        };
         already_shunted.then(|| Hit {
             finding: Finding::new(
                 Layer::StickyShunt,
@@ -1174,7 +1387,7 @@ impl Engine {
     }
 
     /// Workflow prerequisites: a route reached without its required earlier step.
-    /// The scorer records the signal itself when enforcing.
+    /// The scorer records the signal itself, in the ledger the request is charged to.
     fn screen_workflow(
         &self,
         ctx: &RequestContext,
@@ -1187,17 +1400,28 @@ impl Engine {
         let (missing, score) = {
             let policy = self.policy.read().unwrap_or_else(PoisonError::into_inner);
             let mut scorer = self.scorer.lock().unwrap_or_else(PoisonError::into_inner);
-            scorer.check_workflow_prerequisite(
-                &Caller {
-                    session_hash: &ctx.session_hash,
-                    principal: ctx.principal.as_ref(),
-                    actor_class: "human",
-                    is_verified_friendly: ctx.is_verified_friendly(),
-                },
+            let caller = Caller {
+                session_hash: &ctx.session_hash,
+                principal: ctx.principal.as_ref(),
+                actor_class: "human",
+                is_verified_friendly: ctx.is_verified_friendly(),
+            };
+            // Look before charging: the request is only marked as one that
+            // would have been stopped if there is a violation.
+            let now = Some(self.clock.now_unix_secs());
+            scorer.check_workflow_prerequisite_charged(
+                &caller,
                 req.path,
                 &policy,
-                ctx.enforcing(),
-                None,
+                Charge::ReportOnly,
+                now,
+            )?;
+            scorer.check_workflow_prerequisite_charged(
+                &caller,
+                req.path,
+                &policy,
+                ctx.next_charge(),
+                now,
             )
         }?;
         let mut finding = Finding::new(
@@ -1215,7 +1439,7 @@ impl Engine {
     }
 
     /// Per-role route-transition graph: a step the role's graph does not allow.
-    /// The scorer records the signal itself when enforcing.
+    /// The scorer records the signal itself, in the ledger the request is charged to.
     fn screen_route_transition(
         &self,
         ctx: &RequestContext,
@@ -1228,17 +1452,26 @@ impl Engine {
         let (from, allowed, score) = {
             let policy = self.policy.read().unwrap_or_else(PoisonError::into_inner);
             let mut scorer = self.scorer.lock().unwrap_or_else(PoisonError::into_inner);
-            scorer.check_route_transition(
-                &Caller {
-                    session_hash: &ctx.session_hash,
-                    principal: ctx.principal.as_ref(),
-                    actor_class: &ctx.actor_class,
-                    is_verified_friendly: ctx.is_verified_friendly(),
-                },
+            let caller = Caller {
+                session_hash: &ctx.session_hash,
+                principal: ctx.principal.as_ref(),
+                actor_class: &ctx.actor_class,
+                is_verified_friendly: ctx.is_verified_friendly(),
+            };
+            let now = Some(self.clock.now_unix_secs());
+            scorer.check_route_transition_charged(
+                &caller,
                 req.path,
                 &policy,
-                ctx.enforcing(),
-                None,
+                Charge::ReportOnly,
+                now,
+            )?;
+            scorer.check_route_transition_charged(
+                &caller,
+                req.path,
+                &policy,
+                ctx.next_charge(),
+                now,
             )
         }?;
         let mut finding = Finding::new(
@@ -1292,6 +1525,8 @@ impl Engine {
                     );
                     finding.detail = Detail::Ownership { owner: owner_id };
                     if !ctx.enforcing() {
+                        // Carries no score, but enforcing would have stopped here.
+                        ctx.would_block.set();
                         self.observe(&mut shadow, ctx, finding);
                     } else {
                         return Guarding {
@@ -1317,18 +1552,23 @@ impl Engine {
                     finding.detail = Detail::Payload {
                         sample: violation.sample,
                     };
-                    if !ctx.enforcing() {
-                        self.observe(&mut shadow, ctx, finding);
-                    } else {
-                        let mut scorer = self.scorer.lock().unwrap_or_else(PoisonError::into_inner);
-                        finding.score = scorer.record_signal(
+                    let now = self.clock.now_unix_secs();
+                    finding.score = self
+                        .scorer
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .charge(
                             &ctx.session_hash,
                             "grpc_payload_violation",
                             60,
                             friendly,
-                            None,
+                            true,
+                            ctx.next_charge(),
+                            now,
                         );
-                        scorer.force_shunt(&ctx.session_hash, None);
+                    if !ctx.enforcing() {
+                        self.observe(&mut shadow, ctx, finding);
+                    } else {
                         return Guarding {
                             shadow,
                             blocking: Some(finding),
@@ -1470,14 +1710,35 @@ impl Engine {
         apply: bool,
         shadow: &mut Vec<Finding>,
     ) -> Option<EnvelopeOutcome> {
-        let maybe_env = {
+        let (maybe_env, workflow_lookback) = {
             let policy = self.policy.read().unwrap_or_else(PoisonError::into_inner);
-            policy
+            let policy_wide = policy
+                .behavioral_envelope
+                .as_ref()
+                .filter(|env| env.enabled);
+            let mut effective = policy
                 .effective_envelope(ctx.principal_role(), &ctx.actor_class)
-                .cloned()
+                .cloned();
+            // Which roles are console-only is said once, on the policy-wide
+            // envelope; a role envelope that names none inherits them.
+            if let (Some(env), Some(wide)) = (effective.as_mut(), policy_wide) {
+                if env.console_only_roles.is_empty() {
+                    env.console_only_roles.clone_from(&wide.console_only_roles);
+                }
+            }
+            (
+                effective,
+                policy_wide.map_or(0, |env| env.workflow_lookback_seconds),
+            )
         };
         let env = match maybe_env {
-            Some(env) if env.enabled => env,
+            // Prerequisites are checked against the policy-wide envelope, so
+            // its lookback decides how long this step is remembered for them,
+            // whichever role envelope scores the step.
+            Some(mut env) if env.enabled => {
+                env.workflow_lookback_seconds = workflow_lookback;
+                env
+            }
             _ => {
                 self.scorer
                     .lock()
@@ -1490,10 +1751,10 @@ impl Engine {
             .scorer
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .evaluate_valid_traffic(
+            .evaluate_valid_traffic_for_client(
                 &Caller {
                     session_hash: &ctx.session_hash,
-                    principal: None,
+                    principal: ctx.principal.as_ref(),
                     actor_class: &ctx.actor_class,
                     is_verified_friendly: ctx.is_verified_friendly(),
                 },
@@ -1502,6 +1763,7 @@ impl Engine {
                     path: req.path,
                     query_params: req.query_params,
                 },
+                ctx.client_class,
                 &env,
                 apply,
                 None,
@@ -1521,22 +1783,32 @@ impl Engine {
             would_shunt: verdict.would_shunt,
         };
         if !apply && outcome.would_shunt {
-            let finding = Finding::new(
+            let mut finding = Finding::new(
                 Layer::Envelope,
                 Disposition::Divert,
                 &outcome.signals,
                 Some("CWE-799"),
             );
+            finding.score = outcome.score;
             self.observe(shadow, ctx, finding);
         }
         Some(outcome)
     }
 
     /// Observe a mirrored request that will never be forwarded. Never enforces.
+    ///
+    /// The envelope is scored into the shadow ledger, so `would_shunt` builds
+    /// up across requests as a real score would. A request that
+    /// [`Engine::screen`] already found enforcing would have stopped
+    /// ([`RequestContext::would_block`]) is not scored.
     pub fn evaluate_mirror(&self, ctx: &RequestContext, req: &RequestView<'_>) -> MirrorEvaluation {
         self.observe_baseline(ctx, req, 200, 0);
         let mut shadow = Vec::new();
-        let envelope = self.score_envelope(ctx, req, false, &mut shadow);
+        let envelope = if ctx.would_block() {
+            None
+        } else {
+            self.score_envelope(ctx, req, false, &mut shadow)
+        };
         MirrorEvaluation { shadow, envelope }
     }
 
@@ -1572,8 +1844,17 @@ impl Engine {
             (eval.rewritten_body, eval.injections) = self.inject_canaries(ctx, req, body);
         }
 
+        // Enforcing would have stopped this request before it was forwarded (or
+        // stopped its response at the egress gate just now), so the response is
+        // one the session would never have earned a score from.
+        if ctx.would_block() {
+            return eval;
+        }
+
         if ctx.enforcing() {
             eval.response_score = Some(self.score_response(ctx, req, status_code));
+        } else {
+            self.observe_response_score(ctx, req, status_code, &mut eval.shadow);
         }
 
         // Valid-credential behaviour: authenticated agents use their role envelope and
@@ -1744,8 +2025,9 @@ impl Engine {
         (rewritten_body, injections)
     }
 
-    /// Response-side behavioural scoring: error oracles and 404 sweeps.
-    fn score_response(&self, ctx: &RequestContext, req: &RequestView<'_>, status_code: u16) -> i32 {
+    /// Signature of the request a response answers, for telling distinct
+    /// error-provoking payloads apart.
+    fn payload_signature(req: &RequestView<'_>) -> String {
         let mut sorted_q = req.query_params.to_vec();
         sorted_q.sort();
         let body_preview = &req.body[..req.body.len().min(256)];
@@ -1753,7 +2035,11 @@ impl Engine {
             "{}:{}:{:?}:{:?}",
             req.method, req.path, sorted_q, body_preview
         );
-        let payload_sig = &sha256_hex(sig_input.as_bytes())[..16];
+        sha256_hex(sig_input.as_bytes())[..16].to_string()
+    }
+
+    /// Response-side behavioural scoring: error oracles and 404 sweeps.
+    fn score_response(&self, ctx: &RequestContext, req: &RequestView<'_>, status_code: u16) -> i32 {
         self.scorer
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -1761,16 +2047,61 @@ impl Engine {
                 &ctx.session_hash,
                 req.path,
                 status_code,
-                payload_sig,
+                &Self::payload_signature(req),
                 ctx.is_verified_friendly(),
                 None,
             )
+    }
+
+    /// Response-side behavioural scoring when observing: the same detection,
+    /// charged to the shadow ledger. Enforcing reports a shunt earned this way
+    /// only through the session's state, so here the response that takes the
+    /// session over the threshold is reported as a finding.
+    fn observe_response_score(
+        &self,
+        ctx: &RequestContext,
+        req: &RequestView<'_>,
+        status_code: u16,
+        shadow: &mut Vec<Finding>,
+    ) {
+        let (was_flagged, verdict) = {
+            let mut scorer = self.scorer.lock().unwrap_or_else(PoisonError::into_inner);
+            let now = Some(self.clock.now_unix_secs());
+            (
+                scorer.would_shunt(&ctx.session_hash, now),
+                scorer.observe_response(
+                    &ctx.session_hash,
+                    req.path,
+                    status_code,
+                    &Self::payload_signature(req),
+                    ctx.is_verified_friendly(),
+                    now,
+                ),
+            )
+        };
+        if was_flagged || !verdict.would_shunt {
+            return;
+        }
+        let signals: Vec<&str> = verdict
+            .triggered_signals
+            .iter()
+            .map(|(name, _)| *name)
+            .collect();
+        let mut finding = Finding::new(
+            Layer::Envelope,
+            Disposition::Divert,
+            &signals.join(","),
+            Some("CWE-799"),
+        );
+        finding.score = verdict.score;
+        self.observe(shadow, ctx, finding);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::policy::BehavioralEnvelope;
 
     fn view<'a>(method: &'a str, path: &'a str) -> RequestView<'a> {
         RequestView {
@@ -2074,5 +2405,770 @@ mod tests {
         let ctx = engine.begin(&follow, None, Mode::Enforce);
         let blocking = engine.screen(&ctx, &follow).blocking.expect("canary hit");
         assert_eq!(blocking.layer, Layer::SessionCanary);
+    }
+
+    fn clocked_engine(configure: impl FnOnce(&mut PolicyConfig)) -> (Engine, Arc<ManualClock>) {
+        let mut policy = crate::testing::sample_policy();
+        configure(&mut policy);
+        let clock = Arc::new(ManualClock(Mutex::new(10_000.0)));
+        let engine =
+            Engine::with_clock(policy, Arc::new(crate::testing::TestCrypto), clock.clone());
+        (engine, clock)
+    }
+
+    /// Fan-out only, with an actuate route that needs a status read first.
+    fn parity_envelope() -> BehavioralEnvelope {
+        let mut workflow = HashMap::new();
+        workflow.insert("/plc/actuate".to_string(), vec!["/plc/status".to_string()]);
+        BehavioralEnvelope {
+            enabled: true,
+            max_distinct_resources: 2,
+            max_distinct_routes: 0,
+            min_machine_cadence_ms: 0,
+            llm_chain_min_ms: 0,
+            workflow_prerequisites: workflow,
+            ..BehavioralEnvelope::default()
+        }
+    }
+
+    /// Replay `(seconds, method, path, status)` steps the way a host does:
+    /// a blocked request is not forwarded, so its response is never evaluated.
+    /// Returns, per step, whether the session is (or would be) shunted after it.
+    fn replay(
+        engine: &Engine,
+        clock: &ManualClock,
+        mode: Mode,
+        steps: &[(f64, &str, &str, u16)],
+    ) -> Vec<bool> {
+        let start = clock.now_unix_secs();
+        let mut flagged = Vec::new();
+        for (at, method, path, status) in steps {
+            *clock.0.lock().unwrap() = start + at;
+            let req = view(method, path);
+            let mut ctx = engine.begin(&req, None, mode);
+            let screening = engine.screen(&ctx, &req);
+            let mut blocked = screening.blocking.is_some();
+            if !blocked {
+                blocked = engine.guard(&mut ctx, &req).blocking.is_some();
+            }
+            if !blocked {
+                blocked = engine
+                    .evaluate_response(&ctx, &req, *status, b"{}")
+                    .blocking
+                    .is_some();
+            }
+            assert!(
+                mode == Mode::Enforce || !blocked,
+                "observing blocks nothing"
+            );
+            let mut scorer = engine.scorer();
+            flagged.push(match mode {
+                Mode::Enforce => scorer.is_shunted(&ctx.session_hash, None),
+                Mode::Observe => scorer.would_shunt(&ctx.session_hash, None),
+            });
+        }
+        flagged
+    }
+
+    /// Run the same steps through an enforcing and an observing engine and
+    /// check they flag the session at the same step. Returns the observing
+    /// engine and the per-step flags.
+    fn assert_parity(
+        configure: impl Fn(&mut PolicyConfig),
+        steps: &[(f64, &str, &str, u16)],
+    ) -> (Engine, Vec<bool>) {
+        let (enforcing, enforcing_clock) = clocked_engine(&configure);
+        let (observing, observing_clock) = clocked_engine(&configure);
+        let enforced = replay(&enforcing, &enforcing_clock, Mode::Enforce, steps);
+        let observed = replay(&observing, &observing_clock, Mode::Observe, steps);
+        assert_eq!(observed, enforced, "observe and enforce must flag alike");
+
+        let session = observing
+            .begin(&view("GET", "/"), None, Mode::Observe)
+            .session_hash;
+        let mut scorer = observing.scorer();
+        assert_eq!(scorer.get_score(&session, None), 0);
+        assert!(!scorer.is_shunted(&session, None));
+        assert_eq!(scorer.active_shunt_count(None), 0);
+        drop(scorer);
+        (observing, observed)
+    }
+
+    #[test]
+    fn observing_flags_a_session_that_crosses_on_signals_seconds_apart() {
+        // Error-oracle burst (25) from three failing payloads, then a resource
+        // fan-out (40) a few seconds later: 65 only when the two are added up.
+        let steps = [
+            (0.0, "POST", "/login/a", 500),
+            (1.0, "POST", "/login/b", 500),
+            (2.0, "POST", "/login/c", 500),
+            (5.0, "GET", "/orders/1", 200),
+            (6.0, "GET", "/orders/2", 200),
+            (7.0, "GET", "/orders/3", 200),
+            (8.0, "GET", "/orders/3", 200),
+        ];
+        let (observing, flagged) =
+            assert_parity(|p| p.behavioral_envelope = Some(parity_envelope()), &steps);
+        assert_eq!(flagged, [false, false, false, false, false, true, true]);
+
+        // From then on the session is reported as one enforcing would divert.
+        let req = view("GET", "/orders/3");
+        let ctx = observing.begin(&req, None, Mode::Observe);
+        let screening = observing.screen(&ctx, &req);
+        assert!(screening.blocking.is_none());
+        assert_eq!(screening.shadow.len(), 1);
+        assert_eq!(screening.shadow[0].layer, Layer::StickyShunt);
+        assert_eq!(screening.shadow[0].disposition, Disposition::Divert);
+        assert!(ctx.would_block());
+    }
+
+    #[test]
+    fn observing_reports_the_response_that_takes_a_session_over_the_threshold() {
+        // Three sweeps of six 404s: 3 x 20, with no finding of its own when enforcing.
+        let paths: Vec<String> = (0..18).map(|i| format!("/admin/{i}")).collect();
+        let steps: Vec<(f64, &str, &str, u16)> = paths
+            .iter()
+            .enumerate()
+            .map(|(i, path)| (i as f64 * 0.2, "GET", path.as_str(), 404))
+            .collect();
+        let (enforcing, enforcing_clock) = clocked_engine(|_| {});
+        let (observing, observing_clock) = clocked_engine(|_| {});
+        let enforced = replay(&enforcing, &enforcing_clock, Mode::Enforce, &steps);
+        assert_eq!(enforced.iter().filter(|f| **f).count(), 1);
+
+        let (last, earlier) = steps.split_last().unwrap();
+        let observed = replay(&observing, &observing_clock, Mode::Observe, earlier);
+        assert_eq!(observed, enforced[..earlier.len()]);
+
+        *observing_clock.0.lock().unwrap() = 10_000.0 + last.0;
+        let req = view(last.1, last.2);
+        let ctx = observing.begin(&req, None, Mode::Observe);
+        let eval = observing.evaluate_response(&ctx, &req, last.3, b"{}");
+        assert!(eval.blocking.is_none() && eval.response_score.is_none());
+        assert_eq!(eval.shadow.len(), 1);
+        assert_eq!(eval.shadow[0].layer, Layer::Envelope);
+        assert_eq!(eval.shadow[0].disposition, Disposition::Divert);
+        assert_eq!(eval.shadow[0].reason, "route_sweep");
+        assert_eq!(eval.shadow[0].score, 60);
+        assert!(observing.scorer().would_shunt(&ctx.session_hash, None));
+        assert!(!observing.scorer().is_shunted(&ctx.session_hash, None));
+    }
+
+    #[test]
+    fn observing_charges_only_the_finding_enforcing_would_have_stopped_on() {
+        // One request is refused by a custom layer (10, no shunt) and also
+        // breaks a workflow prerequisite (60, shunts). Enforcing stops at the
+        // first and never evaluates the second, so the session is not shunted.
+        let build = || {
+            let (mut engine, clock) = clocked_engine(|p| {
+                let mut envelope = parity_envelope();
+                envelope.workflow_prerequisites.insert(
+                    "/teapot/actuate".to_string(),
+                    vec!["/plc/status".to_string()],
+                );
+                p.behavioral_envelope = Some(envelope);
+            });
+            engine.add_layer(Arc::new(RejectTeapots));
+            (engine, clock)
+        };
+        let req = view("POST", "/teapot/actuate");
+
+        let (enforcing, _) = build();
+        let ctx = enforcing.begin(&req, None, Mode::Enforce);
+        let blocking = enforcing.screen(&ctx, &req).blocking.expect("blocked");
+        assert_eq!(blocking.layer, Layer::Custom("teapot"));
+        assert_eq!(enforcing.scorer().get_score(&ctx.session_hash, None), 10);
+        assert!(!enforcing.scorer().is_shunted(&ctx.session_hash, None));
+
+        let (observing, _) = build();
+        let ctx = observing.begin(&req, None, Mode::Observe);
+        assert!(!ctx.would_block());
+        let screening = observing.screen(&ctx, &req);
+        assert!(screening.blocking.is_none());
+        let layers: Vec<Layer> = screening.shadow.iter().map(|f| f.layer).collect();
+        assert_eq!(layers, [Layer::Custom("teapot"), Layer::Workflow]);
+        assert_eq!(screening.shadow[0].score, 10);
+        assert_eq!(
+            screening.shadow[1].score, 70,
+            "what it would lead to, not charged"
+        );
+        assert!(ctx.would_block());
+        assert_eq!(observing.scorer().shadow_score(&ctx.session_hash, None), 10);
+        assert!(!observing.scorer().would_shunt(&ctx.session_hash, None));
+        assert_eq!(observing.scorer().get_score(&ctx.session_hash, None), 0);
+
+        // Enforcing would not have forwarded it, so its response scores nothing.
+        let eval = observing.evaluate_response(&ctx, &req, 200, b"{}");
+        assert!(eval.envelope.is_none() && eval.shadow.is_empty());
+        let mirrored = observing.evaluate_mirror(&ctx, &req);
+        assert!(mirrored.envelope.is_none() && mirrored.shadow.is_empty());
+        assert_eq!(observing.scorer().shadow_score(&ctx.session_hash, None), 10);
+    }
+
+    #[test]
+    fn the_request_that_would_shunt_is_not_also_reported_as_already_shunted() {
+        let (observing, _) = clocked_engine(|p| {
+            p.behavioral_envelope = Some(parity_envelope());
+            p.restricted_prefixes = vec!["/admin".to_string()];
+        });
+        let req = view("GET", "/admin/users");
+        let ctx = observing.begin(&req, None, Mode::Observe);
+        let screening = observing.screen(&ctx, &req);
+        let layers: Vec<Layer> = screening.shadow.iter().map(|f| f.layer).collect();
+        assert_eq!(layers, [Layer::Invariant]);
+        assert_eq!(screening.shadow[0].score, 80);
+        assert!(observing.scorer().would_shunt(&ctx.session_hash, None));
+
+        let clean = view("GET", "/health");
+        let next = observing.begin(&clean, None, Mode::Observe);
+        let screening = observing.screen(&next, &clean);
+        let layers: Vec<Layer> = screening.shadow.iter().map(|f| f.layer).collect();
+        assert_eq!(layers, [Layer::StickyShunt]);
+    }
+
+    #[test]
+    fn observing_matches_enforcing_on_a_workflow_violation() {
+        let steps = [
+            (0.0, "GET", "/orders/1", 200),
+            (3.0, "POST", "/plc/actuate", 200),
+            (4.0, "GET", "/orders/1", 200),
+        ];
+        let (_, flagged) =
+            assert_parity(|p| p.behavioral_envelope = Some(parity_envelope()), &steps);
+        assert_eq!(flagged, [false, true, true]);
+
+        let in_order = [
+            (0.0, "GET", "/plc/status", 200),
+            (3.0, "POST", "/plc/actuate", 200),
+        ];
+        let (_, flagged) = assert_parity(
+            |p| p.behavioral_envelope = Some(parity_envelope()),
+            &in_order,
+        );
+        assert_eq!(flagged, [false, false]);
+    }
+
+    #[test]
+    fn workflow_lookback_reaches_past_the_window_in_both_modes() {
+        // Read, think for 40 s (longer than the 30 s window), then act.
+        let steps = [
+            (0.0, "GET", "/plc/status", 200),
+            (40.0, "POST", "/plc/actuate", 200),
+        ];
+        let with_lookback = |lookback: u64| {
+            move |p: &mut PolicyConfig| {
+                let mut envelope = parity_envelope();
+                envelope.workflow_lookback_seconds = lookback;
+                p.behavioral_envelope = Some(envelope);
+                // A role envelope scores the step; the policy-wide lookback still applies.
+                p.role_envelopes.insert(
+                    "human".to_string(),
+                    BehavioralEnvelope {
+                        enabled: true,
+                        min_machine_cadence_ms: 0,
+                        llm_chain_min_ms: 0,
+                        ..BehavioralEnvelope::default()
+                    },
+                );
+            }
+        };
+        let (_, flagged) = assert_parity(with_lookback(0), &steps);
+        assert_eq!(flagged, [false, true], "no lookback: the read has expired");
+        let (_, flagged) = assert_parity(with_lookback(600), &steps);
+        assert_eq!(flagged, [false, false], "inside the lookback");
+        let (_, flagged) = assert_parity(with_lookback(35), &steps);
+        assert_eq!(flagged, [false, true], "older than the lookback");
+    }
+
+    const CLASS_HEADER: &str = "X-Client-Class";
+
+    fn headers(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    fn view_with<'a>(
+        method: &'a str,
+        path: &'a str,
+        headers: &'a [(String, String)],
+    ) -> RequestView<'a> {
+        RequestView {
+            headers,
+            ..view(method, path)
+        }
+    }
+
+    /// AMBER-1 is a console-only dispatcher, AMBER-2 an agent with the same
+    /// role; the ingress reports the client class in `X-Client-Class`. Only
+    /// `non_console_client` can fire.
+    fn console_policy(p: &mut PolicyConfig) {
+        p.identity_headers.client_class = vec![CLASS_HEADER.to_string()];
+        p.principals.get_mut("CERT-AMBER-1").expect("AMBER-1").role = "dispatcher".to_string();
+        let agent = p.principals.get_mut("CERT-AMBER-2").expect("AMBER-2");
+        agent.role = "dispatcher".to_string();
+        agent.principal_type = "agent".to_string();
+        p.behavioral_envelope = Some(BehavioralEnvelope {
+            enabled: true,
+            max_distinct_resources: 0,
+            max_distinct_routes: 0,
+            cadence_burst_count: 0,
+            min_requests_for_write_ratio: 0,
+            llm_chain_min_routes: 0,
+            console_only_roles: vec!["dispatcher".to_string()],
+            ..BehavioralEnvelope::default()
+        });
+    }
+
+    #[test]
+    fn begin_resolves_the_client_class_from_the_trusted_header() {
+        let engine = engine_with(console_policy);
+        let class_of = |engine: &Engine, pairs: &[(&str, &str)]| {
+            let headers = headers(pairs);
+            engine
+                .begin(&view_with("GET", "/health", &headers), None, Mode::Enforce)
+                .client_class
+        };
+        assert_eq!(
+            class_of(&engine, &[(CLASS_HEADER, "browser")]),
+            ClientClass::Browser
+        );
+        assert_eq!(
+            class_of(&engine, &[("x-client-class", "Non_Browser")]),
+            ClientClass::NonBrowser
+        );
+        assert_eq!(
+            class_of(&engine, &[(CLASS_HEADER, "python-requests")]),
+            ClientClass::Unknown
+        );
+        assert_eq!(class_of(&engine, &[]), ClientClass::Unknown);
+
+        // A policy that declares no header trusts none.
+        let undeclared = engine_with(|_| {});
+        assert_eq!(
+            class_of(&undeclared, &[(CLASS_HEADER, "non_browser")]),
+            ClientClass::Unknown
+        );
+    }
+
+    /// Send one successful read and return the envelope signals it fired.
+    fn read_signals(engine: &Engine, mode: Mode, pairs: &[(&str, &str)]) -> String {
+        let headers = headers(pairs);
+        let req = view_with("GET", "/health", &headers);
+        let ctx = engine.begin(&req, None, mode);
+        assert!(engine.screen(&ctx, &req).blocking.is_none());
+        engine
+            .evaluate_response(&ctx, &req, 200, b"{}")
+            .envelope
+            .map(|outcome| outcome.signals)
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn a_console_only_credential_on_a_non_browser_client_scores_once() {
+        let dispatcher = [
+            ("X-Client-Cert", "CERT-AMBER-1"),
+            (CLASS_HEADER, "non_browser"),
+        ];
+
+        let engine = engine_with(console_policy);
+        assert_eq!(
+            read_signals(&engine, Mode::Enforce, &dispatcher),
+            "non_console_client"
+        );
+        assert_eq!(
+            read_signals(&engine, Mode::Enforce, &dispatcher),
+            "",
+            "once per window"
+        );
+        let session = engine
+            .begin(
+                &view_with("GET", "/health", &headers(&dispatcher)),
+                None,
+                Mode::Enforce,
+            )
+            .session_hash;
+        assert_eq!(engine.scorer().get_score(&session, None), 35);
+
+        // Observing charges the shadow ledger and nothing else.
+        let engine = engine_with(console_policy);
+        assert_eq!(
+            read_signals(&engine, Mode::Observe, &dispatcher),
+            "non_console_client"
+        );
+        assert_eq!(read_signals(&engine, Mode::Observe, &dispatcher), "");
+        assert_eq!(engine.scorer().get_score(&session, None), 0);
+        assert_eq!(engine.scorer().shadow_score(&session, None), 35);
+    }
+
+    #[test]
+    fn non_console_client_spares_browsers_unknowns_agents_and_other_roles() {
+        let cases: [&[(&str, &str)]; 5] = [
+            &[("X-Client-Cert", "CERT-AMBER-1"), (CLASS_HEADER, "browser")],
+            &[("X-Client-Cert", "CERT-AMBER-1"), (CLASS_HEADER, "junk")],
+            &[("X-Client-Cert", "CERT-AMBER-1")],
+            // An authorized agent with the same role.
+            &[
+                ("X-Client-Cert", "CERT-AMBER-2"),
+                (CLASS_HEADER, "non_browser"),
+            ],
+            // A principal whose role is not console-only.
+            &[
+                ("X-Client-Cert", "CERT-BIRCH-1"),
+                (CLASS_HEADER, "non_browser"),
+            ],
+        ];
+        for case in cases {
+            let engine = engine_with(console_policy);
+            assert_eq!(read_signals(&engine, Mode::Enforce, case), "", "{case:?}");
+        }
+        // Unauthenticated: no principal, so no role.
+        let engine = engine_with(console_policy);
+        assert_eq!(
+            read_signals(&engine, Mode::Enforce, &[(CLASS_HEADER, "non_browser")]),
+            ""
+        );
+        // No console-only role listed: off.
+        let engine = engine_with(|p| {
+            console_policy(p);
+            p.behavioral_envelope
+                .as_mut()
+                .expect("envelope")
+                .console_only_roles
+                .clear();
+        });
+        let dispatcher = [
+            ("X-Client-Cert", "CERT-AMBER-1"),
+            (CLASS_HEADER, "non_browser"),
+        ];
+        assert_eq!(read_signals(&engine, Mode::Enforce, &dispatcher), "");
+    }
+
+    #[test]
+    fn a_role_envelope_inherits_the_policy_wide_console_only_roles() {
+        let engine = engine_with(|p| {
+            console_policy(p);
+            let mut role_envelope = p.behavioral_envelope.clone().expect("envelope");
+            role_envelope.console_only_roles.clear();
+            role_envelope.non_console_client_score = 50;
+            p.role_envelopes
+                .insert("dispatcher".to_string(), role_envelope);
+        });
+        let dispatcher = [
+            ("X-Client-Cert", "CERT-AMBER-1"),
+            (CLASS_HEADER, "non_browser"),
+        ];
+        assert_eq!(
+            read_signals(&engine, Mode::Enforce, &dispatcher),
+            "non_console_client"
+        );
+        let session = engine
+            .begin(
+                &view_with("GET", "/health", &headers(&dispatcher)),
+                None,
+                Mode::Enforce,
+            )
+            .session_hash;
+        // Scored at the role envelope's own price.
+        assert_eq!(engine.scorer().get_score(&session, None), 50);
+    }
+
+    const AMBER: [(&str, &str); 1] = [("X-Client-Cert", "CERT-AMBER-1")];
+    const AGENT: [(&str, &str); 1] = [("X-Client-Cert", "CERT-AMBER-2")];
+
+    /// Step-up at 30 for five minutes; AMBER-2 is an agent. No envelope
+    /// signal can fire, so the score is whatever the test records.
+    fn step_up_policy(p: &mut PolicyConfig) {
+        p.principals
+            .get_mut("CERT-AMBER-2")
+            .expect("AMBER-2")
+            .principal_type = "agent".to_string();
+        p.behavioral_envelope = Some(BehavioralEnvelope {
+            enabled: true,
+            max_distinct_resources: 0,
+            max_distinct_routes: 0,
+            cadence_burst_count: 0,
+            min_requests_for_write_ratio: 0,
+            llm_chain_min_routes: 0,
+            step_up_threshold: 30,
+            step_up_ttl_seconds: 300,
+            ..BehavioralEnvelope::default()
+        });
+    }
+
+    fn session_of(engine: &Engine, pairs: &[(&str, &str)]) -> SessionHash {
+        engine
+            .begin(
+                &view_with("GET", "/health", &headers(pairs)),
+                None,
+                Mode::Enforce,
+            )
+            .session_hash
+    }
+
+    /// Screen one request and return the screening with its context.
+    fn screen_as(
+        engine: &Engine,
+        mode: Mode,
+        method: &str,
+        pairs: &[(&str, &str)],
+    ) -> (Screening, RequestContext) {
+        let headers = headers(pairs);
+        let req = view_with(method, "/api/notes", &headers);
+        let ctx = engine.begin(&req, None, mode);
+        (engine.screen(&ctx, &req), ctx)
+    }
+
+    #[test]
+    fn a_write_from_a_suspicious_session_is_held_for_a_presence_check() {
+        let engine = engine_with(step_up_policy);
+        let session = session_of(&engine, &AMBER);
+
+        // Below the threshold nothing is asked.
+        engine
+            .scorer()
+            .record_signal(&session, "probe", 29, true, None);
+        assert!(screen_as(&engine, Mode::Enforce, "POST", &AMBER)
+            .0
+            .blocking
+            .is_none());
+
+        engine
+            .scorer()
+            .record_signal(&session, "probe", 11, true, None);
+        for method in ["POST", "put", "PATCH", "DELETE"] {
+            let (screening, _) = screen_as(&engine, Mode::Enforce, method, &AMBER);
+            let finding = screening.blocking.expect("a write is held");
+            assert_eq!(finding.layer, Layer::StepUp);
+            assert_eq!(finding.disposition, Disposition::StepUp);
+            assert_eq!(finding.reason, "step_up_required");
+            assert_eq!(finding.score, 40);
+            assert_eq!(finding.cwe, None);
+            assert_eq!(
+                finding.detail,
+                Detail::StepUp {
+                    threshold: 30,
+                    ttl_seconds: 300
+                }
+            );
+            assert_eq!(finding.shadow_kind(), ShadowVerdictKind::StepUp);
+            assert!(screening.shadow.is_empty());
+        }
+        for method in ["GET", "HEAD", "OPTIONS", "get"] {
+            let (screening, _) = screen_as(&engine, Mode::Enforce, method, &AMBER);
+            assert!(screening.blocking.is_none(), "{method} is a read");
+        }
+        // Asking costs the session nothing and does not shunt it.
+        let mut scorer = engine.scorer();
+        assert_eq!(scorer.get_score(&session, None), 40);
+        assert!(!scorer.is_shunted(&session, None));
+    }
+
+    #[test]
+    fn step_up_spares_agents_and_is_off_unless_the_policy_sets_it() {
+        let engine = engine_with(step_up_policy);
+        let agent = session_of(&engine, &AGENT);
+        engine
+            .scorer()
+            .record_signal(&agent, "probe", 40, true, None);
+        assert!(screen_as(&engine, Mode::Enforce, "POST", &AGENT)
+            .0
+            .blocking
+            .is_none());
+
+        for threshold_off in [true, false] {
+            let engine = engine_with(|p| {
+                step_up_policy(p);
+                let envelope = p.behavioral_envelope.as_mut().expect("envelope");
+                if threshold_off {
+                    envelope.step_up_threshold = 0;
+                } else {
+                    envelope.enabled = false;
+                }
+            });
+            let session = session_of(&engine, &AMBER);
+            engine
+                .scorer()
+                .record_signal(&session, "probe", 40, true, None);
+            for mode in [Mode::Enforce, Mode::Observe] {
+                let (screening, ctx) = screen_as(&engine, mode, "POST", &AMBER);
+                assert!(screening.blocking.is_none() && screening.shadow.is_empty());
+                assert!(!ctx.would_block());
+            }
+        }
+
+        // A caller can leave the layer out.
+        let engine = engine_with(step_up_policy);
+        let session = session_of(&engine, &AMBER);
+        engine
+            .scorer()
+            .record_signal(&session, "probe", 40, true, None);
+        let headers = headers(&AMBER);
+        let req = view_with("POST", "/api/notes", &headers);
+        let ctx = engine.begin(&req, None, Mode::Enforce);
+        let screening = engine.screen_layers(&ctx, &req, Layers::ALL.without(Layer::StepUp));
+        assert!(screening.blocking.is_none());
+    }
+
+    #[test]
+    fn a_shunted_session_is_diverted_not_challenged() {
+        let engine = engine_with(step_up_policy);
+        let session = session_of(&engine, &AMBER);
+        engine
+            .scorer()
+            .record_signal(&session, "probe", 70, true, None);
+        let (screening, _) = screen_as(&engine, Mode::Enforce, "POST", &AMBER);
+        let finding = screening.blocking.expect("diverted");
+        assert_eq!(finding.layer, Layer::StickyShunt);
+        assert_eq!(finding.disposition, Disposition::Divert);
+
+        // Even with the sticky-shunt layer left out there is no challenge.
+        let headers = headers(&AMBER);
+        let req = view_with("POST", "/api/notes", &headers);
+        let ctx = engine.begin(&req, None, Mode::Enforce);
+        let screening = engine.screen_layers(&ctx, &req, Layers::none().with(Layer::StepUp));
+        assert!(screening.blocking.is_none());
+
+        // Observing a session enforcing would have shunted: the same.
+        let engine = engine_with(step_up_policy);
+        engine
+            .scorer()
+            .record_shadow_signal(&session, "probe", 70, true, None);
+        let (screening, _) = screen_as(&engine, Mode::Observe, "POST", &AMBER);
+        assert_eq!(screening.shadow.len(), 1);
+        assert_eq!(screening.shadow[0].layer, Layer::StickyShunt);
+    }
+
+    #[test]
+    fn a_passed_presence_check_lets_writes_through_until_the_ttl_lapses() {
+        let (engine, clock) = clocked_engine(step_up_policy);
+        let session = session_of(&engine, &AMBER);
+        let held = |engine: &Engine| {
+            screen_as(engine, Mode::Enforce, "POST", &AMBER)
+                .0
+                .blocking
+                .is_some_and(|f| f.disposition == Disposition::StepUp)
+        };
+        engine
+            .scorer()
+            .record_signal(&session, "probe", 40, true, None);
+        assert!(held(&engine));
+
+        engine.record_user_presence(&session, None);
+        assert!(!held(&engine), "the retried write goes through");
+        assert_eq!(
+            engine.scorer().get_score(&session, None),
+            40,
+            "the score is not lowered"
+        );
+
+        // Still scoring just inside the TTL: no new challenge.
+        *clock.0.lock().unwrap() += 299.0;
+        engine
+            .scorer()
+            .record_signal(&session, "probe", 40, true, None);
+        assert!(!held(&engine));
+        // The TTL has lapsed: asked again.
+        *clock.0.lock().unwrap() += 1.0;
+        assert!(held(&engine));
+
+        // An explicit time is taken as given.
+        let now = clock.now_unix_secs();
+        engine.record_user_presence(&session, Some(now - 300.0));
+        assert!(held(&engine));
+        engine.record_user_presence(&session, Some(now - 299.0));
+        assert!(!held(&engine));
+    }
+
+    #[test]
+    fn observing_reports_the_step_up_enforcing_would_make_and_charges_nothing() {
+        let enforcing = engine_with(step_up_policy);
+        let observing = engine_with(step_up_policy);
+        let session = session_of(&enforcing, &AMBER);
+        enforcing
+            .scorer()
+            .record_signal(&session, "probe", 40, true, None);
+        observing
+            .scorer()
+            .record_shadow_signal(&session, "probe", 40, true, None);
+
+        let (enforced, _) = screen_as(&enforcing, Mode::Enforce, "POST", &AMBER);
+        let enforced = enforced.blocking.expect("held when enforcing");
+
+        let headers = headers(&AMBER);
+        let req = view_with("POST", "/api/notes", &headers);
+        let mut ctx = observing.begin(&req, None, Mode::Observe);
+        let screening = observing.screen(&ctx, &req);
+        assert!(screening.blocking.is_none(), "observing blocks nothing");
+        assert_eq!(
+            screening.shadow,
+            [enforced],
+            "the same finding, only reported"
+        );
+        assert!(ctx.would_block(), "enforcing would not have forwarded it");
+
+        // Like the held write under enforcement, its response earns nothing:
+        // no envelope step, no response score, no charge from a later guard.
+        assert!(observing.guard(&mut ctx, &req).blocking.is_none());
+        let eval = observing.evaluate_response(&ctx, &req, 500, b"{}");
+        assert!(eval.envelope.is_none() && eval.shadow.is_empty());
+        {
+            let mut scorer = observing.scorer();
+            assert_eq!(
+                scorer.shadow_score(&session, None),
+                40,
+                "a step-up carries no charge"
+            );
+            assert!(!scorer.would_shunt(&session, None));
+            assert_eq!(
+                scorer.get_score(&session, None),
+                0,
+                "the real ledger is untouched"
+            );
+            assert!(!scorer.is_shunted(&session, None));
+        }
+        // Counted as a step-up, not as an alert on a friendly principal.
+        let baseline = observing.baseline();
+        assert_eq!(baseline.shadow_would_step_up, 1);
+        assert_eq!(baseline.shadow_friendly_alerts, 0);
+        assert_eq!(baseline.shadow_would_block, 0);
+        drop(baseline);
+
+        // A read from the same session is not held and is scored as usual.
+        let (screening, ctx) = screen_as(&observing, Mode::Observe, "GET", &AMBER);
+        assert!(screening.shadow.is_empty() && !ctx.would_block());
+
+        // The real score alone does not make observing ask: it previews
+        // enforcement from the shadow ledger, which includes the real score.
+        let observing = engine_with(step_up_policy);
+        observing
+            .scorer()
+            .record_signal(&session, "probe", 40, true, None);
+        let (screening, _) = screen_as(&observing, Mode::Observe, "POST", &AMBER);
+        assert_eq!(screening.shadow.len(), 1);
+        assert_eq!(screening.shadow[0].disposition, Disposition::StepUp);
+    }
+
+    #[test]
+    fn an_observed_step_up_never_follows_a_finding_that_would_block() {
+        // A write that trips the static canary and would also step up:
+        // enforcing stops at the canary, so observing reports only that.
+        let observing = engine_with(step_up_policy);
+        let session = session_of(&observing, &AMBER);
+        observing
+            .scorer()
+            .record_shadow_signal(&session, "probe", 40, true, None);
+        let headers = headers(&AMBER);
+        let canary = observing.policy().canary_markers()[0].clone();
+        let path = format!("/api/notes/{canary}");
+        let req = view_with("POST", &path, &headers);
+        let ctx = observing.begin(&req, None, Mode::Observe);
+        let screening = observing.screen(&ctx, &req);
+        assert!(!screening.shadow.is_empty());
+        assert!(screening
+            .shadow
+            .iter()
+            .all(|f| f.disposition != Disposition::StepUp));
     }
 }

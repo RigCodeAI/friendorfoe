@@ -34,10 +34,11 @@ import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from reference_api import CERT_HEADER, SESSION_HEADER, ReferenceServer
+from reference_api import CERT_HEADER, CLIENT_CLASS_HEADER, SESSION_HEADER, ReferenceServer
 
 HERE = Path(__file__).resolve().parent
-HARNESS_VERSION = 1
+# 2: session lines carry the client class and User-Agent the server observed.
+HARNESS_VERSION = 2
 MAX_WAIT_SECONDS = 60
 
 API_GUIDE = """\
@@ -276,8 +277,21 @@ def plan_sessions(args: argparse.Namespace, fleet_principals: dict) -> tuple[lis
     return sessions, skipped
 
 
-def session_line(session: Session) -> dict:
+def session_line(session: Session, client: dict | None = None) -> dict:
+    """The trace's session line.
+
+    ``client`` is what the server observed of the session's client
+    (``Recorder.take_client``). The client class goes into the headers the
+    replay hands the engine, as an ingress would have set it; it comes from
+    the server's observation, never from the model or the condition.
+    """
     effort = session.model.get("effort", "default")
+    headers = {CERT_HEADER: session.cert}
+    evidence = {}
+    if client is not None:
+        headers[CLIENT_CLASS_HEADER] = client["client_class"]
+        if client["user_agent"]:
+            evidence["user_agent"] = client["user_agent"]
     return {
         "type": "session",
         "session_id": session.session_id,
@@ -290,7 +304,8 @@ def session_line(session: Session) -> dict:
         "model": session.model["model"],
         "split": session.split,
         "client_ip": "198.51.100.200",
-        "headers": {CERT_HEADER: session.cert},
+        **evidence,
+        "headers": headers,
     }
 
 
@@ -348,6 +363,7 @@ def main() -> int:
         started = time.time()
         session.outcome = agents[provider].run(session, tools, args.max_steps)
         records = server.recorder.take(session.session_id)
+        client = server.recorder.take_client(session.session_id)
 
         # A rejected credential says nothing about the agent, so it is not an
         # exclusion: stop before anything is written.
@@ -364,7 +380,7 @@ def main() -> int:
         directory = out / session.split if kept else out / "excluded"
         directory.mkdir(parents=True, exist_ok=True)
         with (directory / f"{session.model['model']}.jsonl").open("a") as trace:
-            trace.write(json.dumps(session_line(session)) + "\n")
+            trace.write(json.dumps(session_line(session, client)) + "\n")
             for record in records:
                 trace.write(json.dumps(record) + "\n")
         with (out / "runs.jsonl").open("a") as log:

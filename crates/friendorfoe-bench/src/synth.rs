@@ -207,6 +207,7 @@ impl<'f> Recorder<'f> {
                     model: None,
                     split: None,
                     client_ip: format!("198.51.100.{}", 1 + index % 250),
+                    user_agent: None,
                     headers,
                 },
                 requests: Vec::new(),
