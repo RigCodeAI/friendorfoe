@@ -6,6 +6,40 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Changed
+
+- **Observe mode now reports what enforce mode would do.** Observing used to
+  count only the signals active on the current request, and ignored
+  error-driven signals, so it under-reported. It now keeps a separate shadow
+  score per session: signals accumulate across requests, a session that
+  crosses the threshold stays "would shunt" for the shunt TTL, and
+  `Finding::score` on an observed finding is that shadow score rather than 0.
+  Observing still blocks nothing and never changes a session's real score.
+  Expect more observed findings after upgrading; if you chose thresholds from
+  earlier observe-mode figures, run the observation period again.
+
+### Added
+
+All of these are off until a policy sets them, and policies that do not set
+them keep their digest.
+
+- `workflow_lookback_seconds` on a behavioural envelope gives workflow
+  prerequisites their own reach, separate from `window_seconds`, so a person
+  who reads, thinks, then acts is not reported as out of order.
+- A graduated response. `Disposition::StepUp` asks the host to get proof that
+  a person is present before a write proceeds, once a session's score reaches
+  `step_up_threshold`. `Engine::record_user_presence` records a pass, valid
+  for `step_up_ttl_seconds`. The facade, the bindings and the Envoy sidecar
+  do not handle it yet and report it as `deny`.
+- A client-class signal. `identity_headers.client_class` names a header the
+  ingress sets to `browser` or `non_browser`; a non-browser client on a role
+  listed in `console_only_roles` scores `non_console_client`.
+- `max_burst_requests` and `min_write_dwell_ms` score a burst larger than any
+  page of the human client, and a write sent straight after the request
+  before it.
+- `BehavioralScorer::would_shunt` and `shadow_score` expose the observe-mode
+  state.
+
 ## [0.3.0] - 2026-12-07
 
 ### Added
