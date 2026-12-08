@@ -157,3 +157,69 @@ pub fn response_header_set(reply: &ProcessingResponse, name: &str) -> Option<Str
         .find(|header| header.key == name)
         .map(|header| String::from_utf8_lossy(&header.raw_value).into_owned())
 }
+
+pub const STEP_UP_KEY: &[u8] = b"envoy-test-step-up-key-32-bytes!";
+pub const PROOF_HEADER: &str = "x-step-up-proof";
+pub const CLASS_HEADER: &str = "x-client-class";
+
+/// Identifies the caller as DISP-1, a dispatcher, in `STEP_UP_POLICY`.
+pub const DISPATCHER: (&str, &str) = ("x-client-cert", "CERT-DISP-1");
+
+/// A policy that steps up at a score of 30 and scores a console-only role 40
+/// the first time it turns up on a non-browser client. `/api/pay` is the
+/// high-impact route. `ACR_VALUES` stands for the envelope's
+/// `step_up_acr_values` list.
+pub const STEP_UP_POLICY: &str = r#"{"policy_name":"step-up",
+    "principals":{"CERT-DISP-1":{"principal_id":"DISP-1","scope":"N","role":"dispatcher"}},
+    "identity_headers":{"cert":["X-Client-Cert"],"client_class":["X-Client-Class"],
+        "step_up_proof":["X-Step-Up-Proof"]},
+    "command_routes":["/api/pay"],
+    "behavioral_envelope":{"enabled":true,"console_only_roles":["dispatcher"],
+        "non_console_client_score":40,"step_up_threshold":30,
+        "step_up_acr_values":ACR_VALUES,"step_up_proof_max_age_seconds":90}}"#;
+
+/// A detector on `STEP_UP_POLICY`, with `acr_values` as its JSON list of
+/// accepted `acr` values, in which DISP-1's session already scores 40.
+pub fn suspicious_session(mode: Mode, acr_values: &str, step_up_secret: Option<&[u8]>) -> Detector {
+    let detector = detector_for(
+        &STEP_UP_POLICY.replace("ACR_VALUES", acr_values),
+        Options {
+            mode,
+            step_up_secret: step_up_secret.map(<[u8]>::to_vec),
+            ..Options::default()
+        },
+    );
+    let mut request = friendorfoe_facade::Request::new("GET", "/api/notes");
+    request.headers = vec![
+        (DISPATCHER.0.to_string(), DISPATCHER.1.to_string()),
+        (CLASS_HEADER.to_string(), "non_browser".to_string()),
+    ];
+    let read = detector.check_request(request);
+    assert!(read.allowed(), "{read:?}");
+    let _ = read.check_response(200, b"{}");
+    detector
+}
+
+/// A token for DISP-1 signed with `key`, issued now and good for a minute,
+/// with `extra` claims (each written as `,"name":value`). It is a step-up
+/// proof only if `extra` carries the purpose claim: see [`step_up_proof`].
+pub fn signed_token(key: &[u8], extra: &str) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("after 1970")
+        .as_secs();
+    let payload = format!(
+        r#"{{"sub":"DISP-1","acr":"urn:example:uv","iat":{now},"exp":{}{extra}}}"#,
+        now + 60
+    );
+    friendorfoe::jwt::sign_hs256_jwt(&payload, key, &friendorfoe_facade::StandardCrypto)
+}
+
+/// The proof a login service would sign for DISP-1 with `STEP_UP_KEY`,
+/// naming `challenge` when there is one.
+pub fn step_up_proof(challenge: Option<&str>) -> String {
+    let challenge = challenge
+        .map(|id| format!(r#","fof_challenge":"{id}""#))
+        .unwrap_or_default();
+    signed_token(STEP_UP_KEY, &format!(r#","fof_step_up":true{challenge}"#))
+}

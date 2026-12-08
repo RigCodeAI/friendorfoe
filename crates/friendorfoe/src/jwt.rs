@@ -456,6 +456,12 @@ pub fn verify_hs256_jwt(
 /// The claim that binds a step-up proof to one challenged action.
 pub const STEP_UP_CHALLENGE_CLAIM: &str = "fof_challenge";
 
+/// The claim that marks a token as a step-up proof. It must be the JSON
+/// boolean `true`. Without it a deployment that signs its access tokens and
+/// its step-up proofs with one key would let an access token for the same
+/// `sub` pass as proof that the person is present.
+pub const STEP_UP_PURPOSE_CLAIM: &str = "fof_step_up";
+
 /// The verified claims of a step-up proof: the signed, short-lived token a
 /// login service issues after a real user-verification ceremony (a passkey
 /// assertion, a platform authenticator prompt), and the only thing that
@@ -482,12 +488,15 @@ pub struct StepUpProof {
     pub challenge: Option<String>,
 }
 
-/// Verify a step-up proof: a compact HS256 JWT whose payload carries `sub`
-/// (non-empty string), `iat` and `exp` (numbers, Unix seconds), and
-/// optionally `acr` and `fof_challenge` (strings).
+/// Verify a step-up proof: a compact HS256 JWT whose payload carries
+/// `fof_step_up` (the boolean `true`), `sub` (non-empty string), `iat` and
+/// `exp` (numbers, Unix seconds), and optionally `acr` and `fof_challenge`
+/// (strings).
 ///
 /// Checked here: the header and signature exactly as [`verify_hs256_jwt`]
-/// checks them, that `sub`, `iat` and `exp` are all present, that `exp` is
+/// checks them, that `fof_step_up` is `true` (so a token issued for another
+/// purpose under the same key is not a proof), that `sub`, `iat` and `exp`
+/// are all present, that `exp` is
 /// not past, that `iat` is not after `exp`, and `nbf` when present. The
 /// engine then checks what depends on the request and the policy: the
 /// lifetime limit, that `sub` is the caller, the accepted `acr` values, and
@@ -500,6 +509,12 @@ pub fn verify_step_up_proof(
     crypto: &dyn CryptoProvider,
 ) -> Result<StepUpProof, JwtError> {
     let (payload, _) = verified_payload(token, secret, crypto)?;
+    if !matches!(
+        payload.get(STEP_UP_PURPOSE_CLAIM),
+        Some(JsonValue::Bool(true))
+    ) {
+        return Err(JwtError::NotStepUpProof);
+    }
     let seconds = |key: &str, missing: JwtError, invalid: JwtError| match payload.get(key) {
         None | Some(JsonValue::Null) => Err(missing),
         Some(v) => match v.as_f64() {
@@ -788,7 +803,7 @@ mod tests {
             )
         };
         let proof = verify(
-            r#"{"sub":" disp-n1 ","iat":1000,"exp":1060,"acr":"uv","fof_challenge":"abc"}"#,
+            r#"{"fof_step_up":true,"sub":" disp-n1 ","iat":1000,"exp":1060,"acr":"uv","fof_challenge":"abc"}"#,
             1010,
         )
         .expect("a full proof verifies");
@@ -802,40 +817,56 @@ mod tests {
                 challenge: Some("abc".to_string()),
             }
         );
-        let bare = verify(r#"{"sub":"disp-n1","iat":1000,"exp":1060}"#, 1010).expect("verifies");
+        let bare = verify(
+            r#"{"fof_step_up":true,"sub":"disp-n1","iat":1000,"exp":1060}"#,
+            1010,
+        )
+        .expect("verifies");
         assert_eq!((bare.acr, bare.challenge), (None, None));
 
         for (payload, now, expected) in [
-            (r#"{"sub":"a","iat":1000}"#, 1010, JwtError::MissingExp),
-            (r#"{"sub":"a","exp":1060}"#, 1010, JwtError::MissingIat),
-            (r#"{"iat":1000,"exp":1060}"#, 1010, JwtError::MissingSub),
             (
-                r#"{"sub":"","iat":1000,"exp":1060}"#,
+                r#"{"fof_step_up":true,"sub":"a","iat":1000}"#,
+                1010,
+                JwtError::MissingExp,
+            ),
+            (
+                r#"{"fof_step_up":true,"sub":"a","exp":1060}"#,
+                1010,
+                JwtError::MissingIat,
+            ),
+            (
+                r#"{"fof_step_up":true,"iat":1000,"exp":1060}"#,
                 1010,
                 JwtError::MissingSub,
             ),
             (
-                r#"{"sub":"a","iat":1000,"exp":1060}"#,
+                r#"{"fof_step_up":true,"sub":"","iat":1000,"exp":1060}"#,
+                1010,
+                JwtError::MissingSub,
+            ),
+            (
+                r#"{"fof_step_up":true,"sub":"a","iat":1000,"exp":1060}"#,
                 1060,
                 JwtError::Expired,
             ),
             (
-                r#"{"sub":"a","iat":"x","exp":1060}"#,
+                r#"{"fof_step_up":true,"sub":"a","iat":"x","exp":1060}"#,
                 1010,
                 JwtError::InvalidIat,
             ),
             (
-                r#"{"sub":"a","iat":1061,"exp":1060}"#,
+                r#"{"fof_step_up":true,"sub":"a","iat":1061,"exp":1060}"#,
                 1010,
                 JwtError::InvalidIat,
             ),
             (
-                r#"{"sub":"a","iat":1000,"exp":"x"}"#,
+                r#"{"fof_step_up":true,"sub":"a","iat":1000,"exp":"x"}"#,
                 1010,
                 JwtError::InvalidExp,
             ),
             (
-                r#"{"sub":"a","iat":1000,"exp":1060,"nbf":1020}"#,
+                r#"{"fof_step_up":true,"sub":"a","iat":1000,"exp":1060,"nbf":1020}"#,
                 1010,
                 JwtError::NotYetValid,
             ),
@@ -843,7 +874,11 @@ mod tests {
             assert_eq!(verify(payload, now), Err(expected), "{payload}");
         }
 
-        let token = sign_hs256_jwt(r#"{"sub":"a","iat":1000,"exp":1060}"#, key, &TestCrypto);
+        let token = sign_hs256_jwt(
+            r#"{"fof_step_up":true,"sub":"a","iat":1000,"exp":1060}"#,
+            key,
+            &TestCrypto,
+        );
         assert_eq!(
             verify_step_up_proof(&token, b"other", 1010, &TestCrypto),
             Err(JwtError::InvalidSignature)
@@ -856,5 +891,34 @@ mod tests {
             verify_step_up_proof("a.b", key, 1010, &TestCrypto),
             Err(JwtError::Malformed)
         );
+    }
+
+    #[test]
+    fn a_token_without_the_purpose_claim_is_not_a_step_up_proof() {
+        let key = b"shared-key";
+        let verify = |payload: &str| {
+            verify_step_up_proof(
+                &sign_hs256_jwt(payload, key, &TestCrypto),
+                key,
+                1010,
+                &TestCrypto,
+            )
+        };
+        assert_eq!(STEP_UP_PURPOSE_CLAIM, "fof_step_up");
+        // An access token signed with the same key: valid as a bearer token,
+        // and everything a proof needs except the purpose.
+        let access = r#"{"sub":"disp-n1","iat":1000,"exp":1060,"acr":"uv","role":"dispatcher"}"#;
+        let bearer = sign_hs256_jwt(access, key, &TestCrypto);
+        assert!(verify_hs256_jwt(&bearer, key, 1010, &TestCrypto).is_ok());
+        assert_eq!(verify(access), Err(JwtError::NotStepUpProof));
+
+        // Only the boolean `true` counts.
+        for value in ["false", "null", "1", r#""true""#, "[true]"] {
+            let payload =
+                format!(r#"{{"fof_step_up":{value},"sub":"disp-n1","iat":1000,"exp":1060}}"#);
+            assert_eq!(verify(&payload), Err(JwtError::NotStepUpProof), "{value}");
+        }
+        assert!(verify(r#"{"fof_step_up":true,"sub":"disp-n1","iat":1000,"exp":1060}"#).is_ok());
+        assert_eq!(JwtError::NotStepUpProof.code(), "jwt_not_step_up_proof");
     }
 }

@@ -256,7 +256,8 @@ pub enum Detail {
         /// through. It never covers a high-impact write.
         ttl_seconds: u64,
         /// For a high-impact write (one to a `command_routes` route), the id
-        /// the proof must carry in its `fof_challenge` claim. It stands for
+        /// the proof must carry in its `fof_challenge` claim (beside
+        /// `fof_step_up: true`, which every proof carries). It stands for
         /// exactly this action (method, path, query and body) and is good
         /// once: a person's approval of one action cannot be spent on
         /// another, or twice. `None` for a low-impact write, which any valid
@@ -3404,7 +3405,7 @@ mod tests {
     fn mint(clock: &ManualClock, extra: &str) -> String {
         let now = clock.now_unix_secs() as u64;
         sign(&format!(
-            r#"{{"sub":"AMBER-1","iat":{now},"exp":{}{extra}}}"#,
+            r#"{{"fof_step_up":true,"sub":"AMBER-1","iat":{now},"exp":{}{extra}}}"#,
             now + 60
         ))
     }
@@ -3621,7 +3622,7 @@ mod tests {
         let now = clock.now_unix_secs() as u64;
         let notes = |proof: &str| write(&engine, Mode::Enforce, "/api/notes", b"", Some(proof));
         let good = format!(
-            r#"{{"sub":"AMBER-1","acr":"uv","iat":{now},"exp":{}}}"#,
+            r#"{{"fof_step_up":true,"sub":"AMBER-1","acr":"uv","iat":{now},"exp":{}}}"#,
             now + 60
         );
 
@@ -3631,32 +3632,34 @@ mod tests {
             (
                 "expired",
                 sign(&format!(
-                    r#"{{"sub":"AMBER-1","acr":"uv","iat":{},"exp":{now}}}"#,
+                    r#"{{"fof_step_up":true,"sub":"AMBER-1","acr":"uv","iat":{},"exp":{now}}}"#,
                     now - 60
                 )),
             ),
             (
                 "no iat",
                 sign(&format!(
-                    r#"{{"sub":"AMBER-1","acr":"uv","exp":{}}}"#,
+                    r#"{{"fof_step_up":true,"sub":"AMBER-1","acr":"uv","exp":{}}}"#,
                     now + 60
                 )),
             ),
             (
                 "no exp",
-                sign(&format!(r#"{{"sub":"AMBER-1","acr":"uv","iat":{now}}}"#)),
+                sign(&format!(
+                    r#"{{"fof_step_up":true,"sub":"AMBER-1","acr":"uv","iat":{now}}}"#
+                )),
             ),
             (
                 "lives too long",
                 sign(&format!(
-                    r#"{{"sub":"AMBER-1","acr":"uv","iat":{now},"exp":{}}}"#,
+                    r#"{{"fof_step_up":true,"sub":"AMBER-1","acr":"uv","iat":{now},"exp":{}}}"#,
                     now + 121
                 )),
             ),
             (
                 "valid too far ahead",
                 sign(&format!(
-                    r#"{{"sub":"AMBER-1","acr":"uv","iat":{},"exp":{}}}"#,
+                    r#"{{"fof_step_up":true,"sub":"AMBER-1","acr":"uv","iat":{},"exp":{}}}"#,
                     now + 100,
                     now + 200
                 )),
@@ -3664,21 +3667,35 @@ mod tests {
             (
                 "someone else",
                 sign(&format!(
-                    r#"{{"sub":"AMBER-2","acr":"uv","iat":{now},"exp":{}}}"#,
+                    r#"{{"fof_step_up":true,"sub":"AMBER-2","acr":"uv","iat":{now},"exp":{}}}"#,
                     now + 60
                 )),
             ),
             (
                 "wrong acr",
                 sign(&format!(
-                    r#"{{"sub":"AMBER-1","acr":"touch","iat":{now},"exp":{}}}"#,
+                    r#"{{"fof_step_up":true,"sub":"AMBER-1","acr":"touch","iat":{now},"exp":{}}}"#,
                     now + 60
                 )),
             ),
             (
                 "no acr",
                 sign(&format!(
-                    r#"{{"sub":"AMBER-1","iat":{now},"exp":{}}}"#,
+                    r#"{{"fof_step_up":true,"sub":"AMBER-1","iat":{now},"exp":{}}}"#,
+                    now + 60
+                )),
+            ),
+            (
+                "an access token under the same key, with no purpose claim",
+                sign(&format!(
+                    r#"{{"sub":"AMBER-1","acr":"uv","iat":{now},"exp":{}}}"#,
+                    now + 60
+                )),
+            ),
+            (
+                "a purpose claim that is not true",
+                sign(&format!(
+                    r#"{{"fof_step_up":"true","sub":"AMBER-1","acr":"uv","iat":{now},"exp":{}}}"#,
                     now + 60
                 )),
             ),
@@ -3698,7 +3715,10 @@ mod tests {
         engine
             .scorer()
             .record_signal(&session, "probe", 40, true, None);
-        let no_acr = format!(r#"{{"sub":"AMBER-1","iat":{now},"exp":{}}}"#, now + 60);
+        let no_acr = format!(
+            r#"{{"fof_step_up":true,"sub":"AMBER-1","iat":{now},"exp":{}}}"#,
+            now + 60
+        );
         for key in [STEP_UP_KEY, b""] {
             let token = crate::jwt::sign_hs256_jwt(&no_acr, key, &crate::testing::TestCrypto);
             let held = write(&engine, Mode::Enforce, "/api/notes", b"", Some(&token));

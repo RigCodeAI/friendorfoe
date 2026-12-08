@@ -2,6 +2,7 @@
 'use strict'
 
 const assert = require('node:assert/strict')
+const crypto = require('node:crypto')
 const fs = require('node:fs')
 const path = require('node:path')
 const { test } = require('node:test')
@@ -195,4 +196,149 @@ test('bad arguments raise clear errors', () => {
 test('per-session canary key may be a string or bytes', () => {
   assert.ok(fleet({ sessionCanaryKey: 'a-key-of-sufficient-length' }))
   assert.ok(fleet({ sessionCanaryKey: Buffer.alloc(32, 7) }))
+})
+
+const STEP_UP_KEY = 'node-test-step-up-key-32-bytes!!'
+const STEP_UP_POLICY = {
+  policy_name: 'step-up',
+  principals: { 'CERT-DISP-1': { principal_id: 'DISP-1', scope: 'N', role: 'dispatcher' } },
+  identity_headers: {
+    cert: ['X-Client-Cert'],
+    client_class: ['X-Client-Class'],
+    step_up_proof: ['X-Step-Up-Proof'],
+  },
+  command_routes: ['/api/pay'],
+  behavioral_envelope: {
+    enabled: true,
+    console_only_roles: ['dispatcher'],
+    non_console_client_score: 40,
+    step_up_threshold: 30,
+    step_up_acr_values: ['urn:example:uv'],
+    step_up_proof_max_age_seconds: 90,
+  },
+}
+
+// What a login service would sign for DISP-1 now, good for a minute.
+const token = (claims = {}, key = STEP_UP_KEY) => {
+  const now = Math.floor(Date.now() / 1000)
+  const payload = { sub: 'DISP-1', acr: 'urn:example:uv', iat: now, exp: now + 60, ...claims }
+  const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url')
+  const signingInput = `${encode({ alg: 'HS256', typ: 'JWT' })}.${encode(payload)}`
+  const signature = crypto.createHmac('sha256', key).update(signingInput).digest('base64url')
+  return `${signingInput}.${signature}`
+}
+const proof = (claims = {}, key = STEP_UP_KEY) => token({ fof_step_up: true, ...claims }, key)
+
+const asDispatcher = (detector, method, path, { clientClass = 'browser', proof, body } = {}) =>
+  detector.checkRequest({
+    method,
+    path,
+    headers: {
+      'x-client-cert': 'CERT-DISP-1',
+      'x-client-class': clientClass,
+      'x-step-up-proof': proof,
+    },
+    body,
+    clientIp: '192.0.2.20',
+  })
+
+// A detector in which DISP-1's session already scores 40.
+const suspiciousSession = (options = {}) => {
+  const detector = new Detector(sealPolicy(JSON.stringify(STEP_UP_POLICY)), options)
+  const read = asDispatcher(detector, 'GET', '/api/notes', { clientClass: 'non_browser' })
+  assert.equal(read.allowed, true)
+  read.checkResponse(200, '{}')
+  return detector
+}
+
+test('a step-up surfaces with what the host needs to prompt', () => {
+  const detector = suspiciousSession({ stepUpSecret: STEP_UP_KEY })
+
+  const check = asDispatcher(detector, 'POST', '/api/notes')
+  // Code that only looks at `allowed` still fails closed.
+  assert.equal(check.allowed, false)
+  const finding = check.blocking
+  assert.equal(finding.layer, 'step_up')
+  assert.equal(finding.disposition, 'step_up')
+  assert.equal(finding.reason, 'step_up_required')
+  assert.equal(finding.cwe, undefined)
+  assert.deepEqual(finding.stepUp, {
+    action: 'POST /api/notes',
+    acrValues: ['urn:example:uv'],
+    maxAgeSeconds: 90,
+  })
+
+  const pay = asDispatcher(detector, 'POST', '/api/pay', { body: '{"amount":5}' })
+  assert.equal(pay.blocking.disposition, 'step_up')
+  assert.equal(typeof pay.blocking.stepUp.challenge, 'string')
+  assert.ok(pay.blocking.stepUp.challenge.length > 0)
+  assert.equal(pay.blocking.stepUp.action, 'POST /api/pay')
+  assert.equal(pay.blocking.detail.challenge, pay.blocking.stepUp.challenge)
+
+  // An ordinary finding has no step-up fields.
+  const refused = fleet().checkRequest({
+    method: 'GET',
+    path: '/api/v1/units/BIRCH-1/position',
+    headers: AMBER,
+  })
+  assert.equal(refused.blocking.stepUp, undefined)
+})
+
+test('a retry with a valid proof passes', () => {
+  const detector = suspiciousSession({ stepUpSecret: Buffer.from(STEP_UP_KEY) })
+  const pay = (proof) => asDispatcher(detector, 'POST', '/api/pay', { proof, body: '{"amount":5}' })
+
+  const { challenge } = pay().blocking.stepUp
+  const refused = [
+    proof(), // names no challenge
+    proof({ fof_challenge: challenge }, 'some-other-key-some-other-key-32'),
+    token({ fof_challenge: challenge }), // an access token: no purpose claim
+  ]
+  for (const candidate of refused) {
+    assert.equal(pay(candidate).blocking?.disposition, 'step_up')
+  }
+
+  const bound = proof({ fof_challenge: challenge })
+  const retried = pay(bound)
+  assert.equal(retried.allowed, true)
+  assert.equal(retried.checkResponse(200, '{}').allowed, true)
+  // The approval was for one action, once.
+  assert.equal(pay(bound).allowed, false)
+})
+
+test('a low-impact write passes on any valid proof', () => {
+  const detector = suspiciousSession({ stepUpSecret: STEP_UP_KEY })
+  assert.equal(asDispatcher(detector, 'POST', '/api/notes').allowed, false)
+  assert.equal(asDispatcher(detector, 'POST', '/api/notes', { proof: proof() }).allowed, true)
+})
+
+test('no proof passes without a step-up secret', () => {
+  const detector = suspiciousSession()
+  const check = asDispatcher(detector, 'POST', '/api/notes', { proof: proof() })
+  assert.equal(check.blocking.disposition, 'step_up')
+  assert.throws(() => fleet({ stepUpSecret: '' }), /step_up_secret/)
+  assert.throws(() => fleet({ stepUpSecret: 42 }))
+})
+
+test('a client that cannot be prompted is denied', () => {
+  const detector = suspiciousSession({ stepUpSecret: STEP_UP_KEY })
+  const check = asDispatcher(detector, 'POST', '/api/notes', { clientClass: 'non_browser' })
+  const finding = check.blocking
+  assert.equal(finding.layer, 'step_up')
+  assert.equal(finding.disposition, 'deny')
+  assert.equal(finding.reason, 'step_up_unavailable')
+  assert.equal(finding.stepUp.challenge, undefined)
+  assert.equal(finding.stepUp.action, 'POST /api/notes')
+})
+
+test('observing reports a step-up and holds nothing', () => {
+  const detector = suspiciousSession({ mode: 'observe', stepUpSecret: STEP_UP_KEY })
+  const check = asDispatcher(detector, 'POST', '/api/notes')
+  assert.equal(check.allowed, true)
+  const held = check.observed.filter((finding) => finding.disposition === 'step_up')
+  assert.deepEqual(
+    held.map((finding) => finding.reason),
+    ['step_up_required'],
+  )
+  assert.ok(held[0].stepUp)
 })

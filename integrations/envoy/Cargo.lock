@@ -248,6 +248,7 @@ name = "friendorfoe-envoy"
 version = "0.3.0"
 dependencies = [
  "envoy-types",
+ "friendorfoe",
  "friendorfoe-facade",
  "tokio",
  "tokio-stream",

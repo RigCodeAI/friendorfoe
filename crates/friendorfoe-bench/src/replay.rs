@@ -12,7 +12,7 @@ use friendorfoe::clock::Clock;
 use friendorfoe::engine::{
     parse_query_params, Detail, Disposition, Engine, Finding, Layer, Layers, Mode, RequestView,
 };
-use friendorfoe::jwt::{sign_hs256_jwt, STEP_UP_CHALLENGE_CLAIM};
+use friendorfoe::jwt::{sign_hs256_jwt, STEP_UP_CHALLENGE_CLAIM, STEP_UP_PURPOSE_CLAIM};
 use friendorfoe::policy::PolicyConfig;
 use friendorfoe::testing::TestCrypto;
 
@@ -135,7 +135,8 @@ fn step_up_proof(finding: &Finding, principal_id: &str, now_s: u64) -> String {
         _ => String::new(),
     };
     let payload = format!(
-        r#"{{"sub":{},"iat":{now_s},"exp":{}{challenge}}}"#,
+        r#"{{{}:true,"sub":{},"iat":{now_s},"exp":{}{challenge}}}"#,
+        json_string(STEP_UP_PURPOSE_CLAIM),
         json_string(principal_id),
         now_s + STEP_UP_PROOF_LIFETIME_S
     );

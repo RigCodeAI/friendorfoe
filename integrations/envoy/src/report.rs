@@ -182,7 +182,7 @@ fn detail_object(detail: &[(String, DetailValue)]) -> String {
 
 /// A JSON string literal. Request data is attacker-controlled, so every
 /// control character is escaped and a value can never break out of its line.
-fn quoted(value: &str) -> String {
+pub(crate) fn quoted(value: &str) -> String {
     let mut out = String::with_capacity(value.len() + 2);
     out.push('"');
     for c in value.chars() {
@@ -229,6 +229,7 @@ mod tests {
                     DetailValue::List(vec!["a".to_string(), "b".to_string()]),
                 ),
             ],
+            step_up: None,
         };
         let subject = Subject {
             method: "GET".to_string(),

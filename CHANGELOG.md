@@ -33,6 +33,13 @@ them keep their digest.
   `identity_headers.step_up_proof` and checked by the library against the key
   given to `Engine::set_step_up_secret`. A host cannot vouch for the person by
   a call; only the signed proof counts.
+  - A proof's payload carries `fof_step_up: true`, `sub` (the caller's
+    principal id), `iat` and `exp`, and optionally `acr` and `fof_challenge`.
+    The purpose claim `fof_step_up` (`jwt::STEP_UP_PURPOSE_CLAIM`) is
+    required and must be the boolean `true`: a deployment that signs its
+    access tokens and its proofs with one key would otherwise let an access
+    token for the same `sub` pass as a proof. A token without it is rejected
+    with `JwtError::NotStepUpProof` (`jwt_not_step_up_proof`).
   - A write to a `command_routes` route is high-impact. The finding carries a
     challenge id for that one action (method, path, query and body), the
     proof must name it in `fof_challenge`, and it is good once, so approving
@@ -48,8 +55,28 @@ them keep their digest.
   - Observe mode verifies and consumes proofs the same way, in a record of
     its own.
 
-  The facade, the bindings and the Envoy sidecar do not handle it yet and
-  report it as `deny`.
+  The layers above the library report it:
+  - The facade's `Finding::disposition` is `step_up`, its layer is `step_up`,
+    and `Finding::step_up` carries the challenge id (if any), the action, the
+    accepted `acr` values and the proof's maximum age. `Options::step_up_secret`
+    sets the proof key. The `step_up_unavailable` refusal is a `deny` that
+    carries the same fields without a challenge. A disposition the facade
+    does not know is still reported as `deny`.
+  - The Python and Node bindings expose the same: `"step_up"` as a
+    disposition, `Finding.step_up` / `Finding.stepUp`, and the
+    `step_up_secret` / `stepUpSecret` option. Host code that refuses on every
+    blocking finding keeps failing closed; it must handle `"step_up"`
+    explicitly to offer the prompt. In TypeScript the `disposition` union has
+    a new member.
+  - The Envoy sidecar answers a held write as RFC 9470 describes: `401` with
+    `WWW-Authenticate: Bearer error="insufficient_user_authentication",
+    error_description="…", max_age="<seconds>"` (and `acr_values="…"` when
+    the policy lists any), `Cache-Control: no-store`, the challenge id in
+    `X-Step-Up-Challenge` when there is one, and a JSON body
+    `{"error":"step_up_required","challenge":…,"action":"POST /path","max_age":…,"acr_values":[…]}`.
+    `step_up_unavailable` is a `403` whose body says the client cannot be
+    prompted. The proof key is `FRIENDORFOE_STEP_UP_SECRET`. In observe mode
+    the write is forwarded and the finding reported.
 - A client-class signal. `identity_headers.client_class` names a header the
   ingress sets to `browser` or `non_browser`; a non-browser client on a role
   listed in `console_only_roles` scores `non_console_client`.

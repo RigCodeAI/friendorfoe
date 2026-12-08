@@ -53,6 +53,7 @@ impl Config {
             policy_ed25519_public_key: get("FRIENDORFOE_POLICY_ED25519_PUBLIC_KEY"),
             jwt_secret: get("FRIENDORFOE_JWT_SECRET").map(String::into_bytes),
             session_canary_key: get("FRIENDORFOE_SESSION_CANARY_KEY").map(String::into_bytes),
+            step_up_secret: get("FRIENDORFOE_STEP_UP_SECRET").map(String::into_bytes),
             ..Options::default()
         };
         if let Some(prefix) = get("FRIENDORFOE_SESSION_CANARY_PREFIX") {
@@ -107,6 +108,44 @@ mod tests {
         assert_eq!(config.options.mode, Mode::Observe);
         assert_eq!(config.behaviour, Behaviour::default());
         assert!(config.options.jwt_secret.is_none());
+        assert!(config.options.step_up_secret.is_none());
+    }
+
+    #[test]
+    fn secrets_are_read_and_never_shown() {
+        let config = config(&[
+            ("FRIENDORFOE_POLICY", "p.json"),
+            ("FRIENDORFOE_JWT_SECRET", "bearer-token-secret"),
+            ("FRIENDORFOE_STEP_UP_SECRET", "login-service-proof-key"),
+            (
+                "FRIENDORFOE_SESSION_CANARY_KEY",
+                "canary-key-of-enough-bytes",
+            ),
+            ("FRIENDORFOE_POLICY_HMAC_SECRET", "policy-signing-secret"),
+        ])
+        .unwrap();
+        assert_eq!(
+            config.options.step_up_secret.as_deref(),
+            Some(&b"login-service-proof-key"[..])
+        );
+        let shown = format!("{config:?}");
+        for secret in [
+            "bearer-token-secret",
+            "login-service-proof-key",
+            "canary-key-of-enough-bytes",
+            "policy-signing-secret",
+        ] {
+            assert!(!shown.contains(secret), "{shown}");
+        }
+
+        // An empty variable is an unset one.
+        let unset = super::Config::from_lookup(|name| match name {
+            "FRIENDORFOE_POLICY" => Some("p.json".to_string()),
+            "FRIENDORFOE_STEP_UP_SECRET" => Some(String::new()),
+            _ => None,
+        })
+        .unwrap();
+        assert!(unset.options.step_up_secret.is_none());
     }
 
     #[test]

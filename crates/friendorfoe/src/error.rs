@@ -135,6 +135,9 @@ pub enum JwtError {
     InvalidIat,
     /// A step-up proof has no `sub`.
     MissingSub,
+    /// A token offered as a step-up proof does not carry `fof_step_up: true`,
+    /// so it was issued for some other purpose.
+    NotStepUpProof,
 }
 
 impl JwtError {
@@ -162,6 +165,7 @@ impl JwtError {
             Self::MissingIat => "jwt_missing_iat",
             Self::InvalidIat => "jwt_invalid_iat",
             Self::MissingSub => "jwt_missing_sub",
+            Self::NotStepUpProof => "jwt_not_step_up_proof",
         }
     }
 }

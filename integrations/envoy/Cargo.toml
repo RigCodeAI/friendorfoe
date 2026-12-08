@@ -15,6 +15,10 @@ tonic-health = "0.14"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "net", "sync"] }
 tokio-stream = { version = "0.1", features = ["net"] }
 
+[dev-dependencies]
+# Only to sign step-up proofs in tests, as a login service would.
+friendorfoe = { path = "../../crates/friendorfoe" }
+
 # Its own workspace: the sidecar brings an async runtime and a gRPC stack
 # that the library workspace should never have to build or lock.
 [workspace]

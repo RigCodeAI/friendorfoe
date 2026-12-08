@@ -90,6 +90,10 @@ pub struct DetectorOptions {
     pub session_canary_key: Option<Bytes>,
     /// Prefix of per-session canary identifiers. Defaults to `CANARY-SES-`.
     pub session_canary_prefix: Option<String>,
+    /// Key your login service signs step-up proofs with (HS256). Without it
+    /// no proof verifies, so a `"step_up"` can be asked for but never passed.
+    #[napi(ts_type = "Uint8Array | string")]
+    pub step_up_secret: Option<Bytes>,
 }
 
 /// An inbound request.
@@ -112,13 +116,41 @@ pub struct RequestInput {
     pub client_ip: Option<String>,
 }
 
+/// What to show the person, and what the proof must contain, when a finding's
+/// disposition is `"step_up"`.
+///
+/// Have your login service verify the person, then retry the identical
+/// request with the proof it signs in the header the policy names in
+/// `identity_headers.step_up_proof`. The proof is an HS256 token with
+/// `fof_step_up: true`, `sub` (the caller's principal id), `iat` and `exp` no
+/// more than `maxAgeSeconds` apart, an `acr` from `acrValues` when any are
+/// listed, and `fof_challenge` set to `challenge` when there is one.
+#[napi(object)]
+#[derive(Clone)]
+pub struct StepUp {
+    /// Id the proof must name in `fof_challenge`. It stands for this one
+    /// action and works once. Absent when any valid proof will do.
+    pub challenge: Option<String>,
+    /// The action being approved, as `METHOD /path`.
+    pub action: String,
+    /// The `acr` values the proof may carry; empty accepts any.
+    pub acr_values: Vec<String>,
+    /// Longest the proof may live, in seconds, and how long the challenge
+    /// stays answerable.
+    pub max_age_seconds: f64,
+}
+
 /// One detection result.
 #[napi(object)]
 #[derive(Clone)]
 pub struct Finding {
     /// The layer that fired, e.g. `"invariant"` or `"egress"`.
     pub layer: String,
-    #[napi(ts_type = "'deny' | 'divert' | 'conflict'")]
+    /// `"step_up"` is not a refusal: hold the request, ask the person to
+    /// verify themselves (see `stepUp`) and let the client retry with the
+    /// proof. Code that refuses on every blocking finding still fails closed,
+    /// but never offers the prompt; handle `"step_up"` explicitly.
+    #[napi(ts_type = "'deny' | 'divert' | 'conflict' | 'step_up'")]
     pub disposition: String,
     /// Stable label for what was seen.
     pub reason: String,
@@ -129,6 +161,10 @@ pub struct Finding {
     /// Layer-specific evidence. Often empty.
     #[napi(ts_type = "Record<string, string | number | string[]>")]
     pub detail: HashMap<String, Either3<String, f64, Vec<String>>>,
+    /// Present on a `"step_up"` finding, and on the `step_up_unavailable`
+    /// deny a caller gets when it cannot be prompted (there without a
+    /// challenge, and only to say what was wanted).
+    pub step_up: Option<StepUp>,
 }
 
 impl From<facade::Finding> for Finding {
@@ -152,6 +188,12 @@ impl From<facade::Finding> for Finding {
             cwe: finding.cwe,
             score: finding.score,
             detail,
+            step_up: finding.step_up.map(|step_up| StepUp {
+                challenge: step_up.challenge,
+                action: step_up.action,
+                acr_values: step_up.acr_values,
+                max_age_seconds: step_up.max_age_seconds as f64,
+            }),
         }
     }
 }
@@ -200,7 +242,8 @@ impl RequestCheck {
         self.blocking.is_none()
     }
 
-    /// The finding that stops this request, if any.
+    /// The finding that stops this request, or holds it for a step-up
+    /// (`disposition === "step_up"`), if any.
     #[napi(getter)]
     pub fn blocking(&self) -> Option<Finding> {
         self.blocking.clone()
@@ -289,6 +332,7 @@ impl Detector {
             if let Some(prefix) = options.session_canary_prefix {
                 settings.session_canary_prefix = prefix;
             }
+            settings.step_up_secret = bytes(options.step_up_secret);
         }
         let inner = facade::Detector::from_policy_json(&policy, settings).map_err(to_js_error)?;
         Ok(Self { inner })

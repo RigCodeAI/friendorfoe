@@ -29,6 +29,7 @@ const check = detector.checkRequest({
 })
 if (!check.allowed) {
   const finding = check.blocking   // layer, disposition, reason, cwe
+  if (finding.disposition === 'step_up') return askThePerson(finding.stepUp)   // see "Step-up" below
   return refuse(finding.reason)
 }
 
@@ -52,9 +53,58 @@ and ownership the stateful layers rely on. State is per process, so under
 Calls are synchronous and take tens of microseconds.
 
 A finding's `disposition` is a recommendation. `deny` means refuse, `divert`
-means the engine considers the session hostile, and `conflict` means the same
-caller already has this mutation in flight. What each becomes on the wire is
+means the engine considers the session hostile, `conflict` means the same
+caller already has this mutation in flight, and `step_up` means hold the write
+until the person proves they are present. What each becomes on the wire is
 your decision.
+
+### Step-up
+
+A policy that sets `step_up_threshold` can answer a write from a session that
+looks wrong, but not yet hostile, with `step_up`. Nothing is forwarded:
+`check.allowed` is false, as for any other blocking finding.
+
+**Code that refuses on every `!check.allowed` keeps working and keeps failing
+closed, but the person only ever sees a refusal. To offer the prompt you must
+handle `'step_up'` explicitly.** In TypeScript, a `switch` over `disposition`
+that was exhaustive before this value existed no longer compiles until you
+add the case.
+
+```js
+const detector = new Detector(policyJson, { stepUpSecret: loginServiceKey })
+
+const finding = check.blocking
+if (finding.disposition === 'step_up') {
+  const { challenge, action, acrValues, maxAgeSeconds } = finding.stepUp
+  res.statusCode = 401
+  return res.end(JSON.stringify({
+    error: 'step_up_required',
+    challenge: challenge ?? null,   // absent for a low-impact write
+    action,                         // "POST /api/payments"
+    acr_values: acrValues,
+    max_age: maxAgeSeconds,
+  }))
+}
+```
+
+The client shows the person the action, your login service verifies them (a
+passkey or platform authenticator prompt) and signs a proof, and the client
+retries the identical request with the proof in the header your policy names
+in `identity_headers.step_up_proof`. The detector verifies it with
+`stepUpSecret`; there is no call by which your code can vouch for the person
+instead. The proof is an HS256 JWT whose payload carries:
+
+| Claim | Value |
+| --- | --- |
+| `fof_step_up` | `true`. Marks the token as a proof, so an access token signed with the same key cannot pass as one. |
+| `sub` | The caller's principal id. |
+| `iat`, `exp` | Unix seconds, no more than `stepUp.maxAgeSeconds` apart. |
+| `acr` | One of `stepUp.acrValues`, when the policy lists any. |
+| `fof_challenge` | `stepUp.challenge`, when present. Such a proof is good for that one action, once. |
+
+A caller your ingress classes as `non_browser` cannot be prompted, so it gets
+a `deny` with reason `step_up_unavailable` instead. Its `finding.stepUp` says
+what was wanted and has no challenge.
 
 ### Policies
 
