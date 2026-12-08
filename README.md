@@ -227,8 +227,8 @@ if (check.allowed) {
 }
 ```
 
-See [`bindings/node`](bindings/node/README.md). It is not on npm yet; build it
-from that directory for now.
+Install it with `npm install @rigcodeai/friendorfoe`. See
+[`bindings/node`](bindings/node/README.md).
 
 ## Workspace layout
 

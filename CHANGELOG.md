@@ -9,7 +9,8 @@ follows [Semantic Versioning](https://semver.org/).
 ### Added
 
 - Node.js bindings over the facade, with TypeScript types, under
-  `bindings/node`, and release builds of them for Linux, macOS and Windows.
+  `bindings/node`, published to npm as `@rigcodeai/friendorfoe` with prebuilt
+  binaries for Linux, macOS and Windows.
 
 ## [0.2.0] - 2026-12-07
 
