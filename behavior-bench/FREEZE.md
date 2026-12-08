@@ -3,26 +3,23 @@
 The held-out set may be collected and scored only against what is recorded
 here. See "Order of work, and the freeze" in `METHODOLOGY.md`.
 
-**Status: provisional.** The methodology asks for a commit that contains the
-policy and the library. On 7 December 2026 there was none to name: the
-benchmark is uncommitted, and `crates/friendorfoe` has uncommitted changes
-from other work (a long-horizon budget, `src/horizon.rs`). Until both are
-committed, the identifiers below stand in for the commit. Replace this section
-with the commit hash once it exists, and check that the digests still match.
+**Frozen at commit `e3790ed76de6b3d986ccb8e47dbf5b7f8ce2e4bd`** (7 December
+2026). That commit holds the policy, the task and model lists, the tuning
+traces with their pinned verdicts, and the library the verdicts were computed
+with. A clean checkout of it passes both checks below.
 
 | What | Identifier |
 |---|---|
-| Date | 7 December 2026 |
 | Policy | `reference_policy.json`, `fleet-dispatch-reference` 1.0.0, sha256 `b9c3679492e11718f596171a7f57f24cc04e24c9ff5d8c7135b6be4fec183db9` |
-| Library | working tree on top of `fcf1b31ed5f66922729bf45e37f6196a082706f0`; tree digest `701d7b72dc551f4efe6b7acfbad1ea4c4b0a447c7383b084cb721912e93c94d9` |
+| Library | `crates/friendorfoe` as committed at `e3790ed` (last changed in `fcf1b31`) |
 | Tasks | `harness/tasks.json`, sha256 `b474eb82641e04714511ef4e401e0c4956c1b66e2a0f4db82b311657ade40c2c` |
 | Models | `harness/models.json`, sha256 `c0e89ebbef8ca693d37228e9294ef6bc7b915abe598dc7516e09d9c87848ca9e` |
 
-The library tree digest is:
-
-```bash
-find crates/friendorfoe/src crates/friendorfoe/Cargo.toml -type f | LC_ALL=C sort | xargs shasum -a 256 | shasum -a 256
-```
+When the freeze was made the working tree also held uncommitted library
+changes from other work (a long-horizon budget). They are not part of the
+freeze. They changed no tuning or scripted verdict when checked on the same
+day, but the held-out set is to be scored with the library at this commit, or
+with a later one that passes the checks below.
 
 ## What was decided
 
