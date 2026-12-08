@@ -1,6 +1,6 @@
 {
   "name": "@rigcodeai/friendorfoe",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Tell good actors from bad ones, human or agent: detection for HTTP traffic, in-process",
   "license": "SEE LICENSE IN LICENSE.md",
   "repository": {

@@ -27,6 +27,8 @@ pub struct JwtClaims {
     pub resource_ids: Vec<String>,
     pub max_calls: Option<usize>,
     pub jti: Option<String>,
+    /// When the token stops being valid (claim `exp`), if it says.
+    pub exp: Option<u64>,
     pub token_sig_hash: String,
 }
 
@@ -366,12 +368,14 @@ pub fn verify_hs256_jwt(
         return Err(JwtError::PayloadNotObject);
     }
 
+    let mut exp = None;
     if let Some(exp_val) = payload_json.get("exp") {
         match exp_val.as_f64() {
             Some(n) if n.is_finite() => {
                 if n < 0.0 || now_unix_s >= (n as u64) {
                     return Err(JwtError::Expired);
                 }
+                exp = Some(n as u64);
             }
             _ => return Err(JwtError::InvalidExp),
         }
@@ -433,6 +437,7 @@ pub fn verify_hs256_jwt(
         resource_ids,
         max_calls,
         jti,
+        exp,
         token_sig_hash,
     })
 }

@@ -151,6 +151,7 @@ pub fn sample_policy() -> PolicyConfig {
         role_allowed_transitions: HashMap::new(),
         raw_text_fields: HashMap::new(),
         per_session_canaries: false,
+        token_rules: Default::default(),
         twin_routes: Vec::new(),
         identity_headers: Default::default(),
         sha256: String::new(),
