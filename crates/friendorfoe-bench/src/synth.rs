@@ -14,7 +14,7 @@ use friendorfoe::policy::PolicyConfig;
 use crate::trace::{Label, RequestRecord, Session, SessionMeta};
 
 /// Version of the generators. Bump it when a change alters the traces.
-pub const GENERATOR_VERSION: u32 = 1;
+pub const GENERATOR_VERSION: u32 = 2;
 
 /// First timestamp of the first synthetic session (2027-01-15T08:00:00Z).
 const EPOCH_MS: u64 = 1_800_000_000_000;
@@ -339,6 +339,21 @@ fn dispatcher_activity(rec: &mut Recorder<'_>) -> Vec<Page> {
     }
 }
 
+/// Think time between a person's page views, in milliseconds.
+///
+/// Fitted to the pauses between page views in the 51,002 human-labelled
+/// sessions of the Zenodo record 10.5281/zenodo.3477932 (one month of requests
+/// to a university library search engine): log-normal with a median of 18.5 s
+/// and a sigma of 1.40. That fit puts 1.9% of pauses under one second, which
+/// is the share the logs show. The cap is the 30-minute silence that ends a
+/// session in that data. `behavior-bench/analysis/fit_human_pauses.py`
+/// reproduces the fit. Those people were searching a library catalogue, not
+/// dispatching, so this replaces a guess with a measurement of a different
+/// population.
+fn human_think_ms(rng: &mut Rng) -> u64 {
+    rng.lognormal_ms(18_500.0, 1.40, 200, 1_800_000)
+}
+
 /// A dispatcher working a shift at the console.
 ///
 /// With `spa` false every call is its own user action, separated by think
@@ -372,15 +387,15 @@ fn human_session(fleet: &Fleet, seed: u64, index: usize, spa: bool) -> Session {
     }
 
     for page in pages {
-        // Think time before the page: median 7 s, long-tailed.
-        let think = rec.rng.lognormal_ms(7_000.0, 0.9, 700, 180_000);
+        // Think time before the page, as measured: see `human_think_ms`.
+        let think = human_think_ms(&mut rec.rng);
         rec.wait(think);
         for (i, (method, path, query)) in page.iter().enumerate() {
             if i > 0 {
                 if spa {
                     rec.wait_between(15, 140);
                 } else {
-                    let think = rec.rng.lognormal_ms(7_000.0, 0.9, 700, 180_000);
+                    let think = human_think_ms(&mut rec.rng);
                     rec.wait(think);
                 }
             }

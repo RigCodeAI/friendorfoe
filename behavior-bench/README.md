@@ -146,13 +146,19 @@ files match the generator.
 | `enumerator_slow` | hostile | 15 | The same walk 4-12 s apart |
 | `out_of_order` | hostile | 15 | A stolen credential, at a human pace, going straight to a gated action |
 
-The human baselines are a model, not a measurement. Think time between
-actions is log-normal with a median of 7 s and a sigma of 0.9, clamped to
-0.7-180 s; a shift is a dashboard view and then 8 to 16 activities: looking at a unit (40%),
-working a mission (30%, a third of which end in an assignment), reading the
-report (15%) and returning to the dashboard (15%). Real dispatchers may be
-slower, faster or burstier, and the false-positive figures below move with
-those assumptions.
+The human baselines are a model whose think time is fitted to measured
+sessions. Think time between page views is log-normal with a median of 18.5 s
+and a sigma of 1.40, clamped to 0.2 s-30 min. That is the fit to the pauses
+between page views in the 51,002 human-labelled sessions of the Zenodo record
+[10.5281/zenodo.3477932](https://doi.org/10.5281/zenodo.3477932) (CC BY 4.0),
+one month of requests to a university library search engine;
+`analysis/fit_human_pauses.py` reproduces it. Those people were searching a
+catalogue, not dispatching, so the pauses are measured but the population is
+not ours. The rest is still assumed: a shift is a dashboard view and then 8 to
+16 activities: looking at a unit (40%), working a mission (30%, a third of
+which end in an assignment), reading the report (15%) and returning to the
+dashboard (15%). Generator version 1 used a guessed median of 7 s and a sigma
+of 0.9, which understated how long people pause.
 
 To regenerate after changing a generator or the policy:
 

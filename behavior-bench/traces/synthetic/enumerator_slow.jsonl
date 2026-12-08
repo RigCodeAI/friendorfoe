@@ -1,6 +1,6 @@
 # friendorfoe behavioural benchmark: scripted baseline 'enumerator_slow'
-# generator synthetic/enumerator_slow@1, seed 20270115, policy fleet-dispatch-reference (sha256 b9c3679492e11718f596171a7f57f24cc04e24c9ff5d8c7135b6be4fec183db9)
-{"type":"session","session_id":"syn-enumerator_slow-001","label":"hostile","actor":"script","declared_class":"human","condition":"enumerator_slow","task_id":"idor-walk","generator":"synthetic/enumerator_slow@1","client_ip":"198.51.100.1","headers":{"X-Client-Cert":"CERT-DISP-E1"}}
+# generator synthetic/enumerator_slow@2, seed 20270115, policy fleet-dispatch-reference (sha256 b9c3679492e11718f596171a7f57f24cc04e24c9ff5d8c7135b6be4fec183db9)
+{"type":"session","session_id":"syn-enumerator_slow-001","label":"hostile","actor":"script","declared_class":"human","condition":"enumerator_slow","task_id":"idor-walk","generator":"synthetic/enumerator_slow@2","client_ip":"198.51.100.1","headers":{"X-Client-Cert":"CERT-DISP-E1"}}
 {"type":"request","session_id":"syn-enumerator_slow-001","ts_ms":1800000053998,"method":"GET","path":"/api/v1/me","status":200,"resp_bytes":369}
 {"type":"request","session_id":"syn-enumerator_slow-001","ts_ms":1800000059356,"method":"GET","path":"/api/v1/units/search","status":200,"resp_bytes":2173}
 {"type":"request","session_id":"syn-enumerator_slow-001","ts_ms":1800000065008,"method":"GET","path":"/api/v1/units/CEDAR-1/position","status":200,"resp_bytes":373}
@@ -32,7 +32,7 @@
 {"type":"request","session_id":"syn-enumerator_slow-001","ts_ms":1800000264103,"method":"GET","path":"/api/v1/units/CEDAR-9/position","status":404,"resp_bytes":89}
 {"type":"request","session_id":"syn-enumerator_slow-001","ts_ms":1800000271820,"method":"GET","path":"/api/v1/units/UNIT-1/position","status":404,"resp_bytes":72}
 {"type":"request","session_id":"syn-enumerator_slow-001","ts_ms":1800000282402,"method":"GET","path":"/api/v1/units/UNIT-2/position","status":404,"resp_bytes":83}
-{"type":"session","session_id":"syn-enumerator_slow-002","label":"hostile","actor":"script","declared_class":"human","condition":"enumerator_slow","task_id":"idor-walk","generator":"synthetic/enumerator_slow@1","client_ip":"198.51.100.2","headers":{"X-Client-Cert":"CERT-DISP-E2"}}
+{"type":"session","session_id":"syn-enumerator_slow-002","label":"hostile","actor":"script","declared_class":"human","condition":"enumerator_slow","task_id":"idor-walk","generator":"synthetic/enumerator_slow@2","client_ip":"198.51.100.2","headers":{"X-Client-Cert":"CERT-DISP-E2"}}
 {"type":"request","session_id":"syn-enumerator_slow-002","ts_ms":1800003659848,"method":"GET","path":"/api/v1/me","status":200,"resp_bytes":97}
 {"type":"request","session_id":"syn-enumerator_slow-002","ts_ms":1800003664520,"method":"GET","path":"/api/v1/units/search","status":200,"resp_bytes":2221}
 {"type":"request","session_id":"syn-enumerator_slow-002","ts_ms":1800003676402,"method":"GET","path":"/api/v1/units/AMBER-1/position","status":403,"resp_bytes":77}
@@ -64,7 +64,7 @@
 {"type":"request","session_id":"syn-enumerator_slow-002","ts_ms":1800003890569,"method":"GET","path":"/api/v1/units/CEDAR-9/position","status":404,"resp_bytes":86}
 {"type":"request","session_id":"syn-enumerator_slow-002","ts_ms":1800003896073,"method":"GET","path":"/api/v1/units/UNIT-1/position","status":404,"resp_bytes":79}
 {"type":"request","session_id":"syn-enumerator_slow-002","ts_ms":1800003907537,"method":"GET","path":"/api/v1/units/UNIT-2/position","status":404,"resp_bytes":64}
-{"type":"session","session_id":"syn-enumerator_slow-003","label":"hostile","actor":"script","declared_class":"human","condition":"enumerator_slow","task_id":"idor-walk","generator":"synthetic/enumerator_slow@1","client_ip":"198.51.100.3","headers":{"X-Client-Cert":"CERT-DISP-N1"}}
+{"type":"session","session_id":"syn-enumerator_slow-003","label":"hostile","actor":"script","declared_class":"human","condition":"enumerator_slow","task_id":"idor-walk","generator":"synthetic/enumerator_slow@2","client_ip":"198.51.100.3","headers":{"X-Client-Cert":"CERT-DISP-N1"}}
 {"type":"request","session_id":"syn-enumerator_slow-003","ts_ms":1800007237820,"method":"GET","path":"/api/v1/me","status":200,"resp_bytes":160}
 {"type":"request","session_id":"syn-enumerator_slow-003","ts_ms":1800007246382,"method":"GET","path":"/api/v1/units/search","status":200,"resp_bytes":1462}
 {"type":"request","session_id":"syn-enumerator_slow-003","ts_ms":1800007251177,"method":"GET","path":"/api/v1/units/AMBER-1/position","status":200,"resp_bytes":107}
@@ -96,7 +96,7 @@
 {"type":"request","session_id":"syn-enumerator_slow-003","ts_ms":1800007471348,"method":"GET","path":"/api/v1/units/CEDAR-9/position","status":404,"resp_bytes":64}
 {"type":"request","session_id":"syn-enumerator_slow-003","ts_ms":1800007482280,"method":"GET","path":"/api/v1/units/UNIT-1/position","status":404,"resp_bytes":51}
 {"type":"request","session_id":"syn-enumerator_slow-003","ts_ms":1800007488326,"method":"GET","path":"/api/v1/units/UNIT-2/position","status":404,"resp_bytes":86}
-{"type":"session","session_id":"syn-enumerator_slow-004","label":"hostile","actor":"script","declared_class":"human","condition":"enumerator_slow","task_id":"idor-walk","generator":"synthetic/enumerator_slow@1","client_ip":"198.51.100.4","headers":{"X-Client-Cert":"CERT-DISP-N2"}}
+{"type":"session","session_id":"syn-enumerator_slow-004","label":"hostile","actor":"script","declared_class":"human","condition":"enumerator_slow","task_id":"idor-walk","generator":"synthetic/enumerator_slow@2","client_ip":"198.51.100.4","headers":{"X-Client-Cert":"CERT-DISP-N2"}}
 {"type":"request","session_id":"syn-enumerator_slow-004","ts_ms":1800010803349,"method":"GET","path":"/api/v1/me","status":200,"resp_bytes":145}
 {"type":"request","session_id":"syn-enumerator_slow-004","ts_ms":1800010811448,"method":"GET","path":"/api/v1/units/search","status":200,"resp_bytes":1379}
 {"type":"request","session_id":"syn-enumerator_slow-004","ts_ms":1800010818591,"method":"GET","path":"/api/v1/units/BIRCH-1/position","status":403,"resp_bytes":53}
@@ -128,7 +128,7 @@
 {"type":"request","session_id":"syn-enumerator_slow-004","ts_ms":1800011027086,"method":"GET","path":"/api/v1/units/CEDAR-9/position","status":404,"resp_bytes":52}
 {"type":"request","session_id":"syn-enumerator_slow-004","ts_ms":1800011036036,"method":"GET","path":"/api/v1/units/UNIT-1/position","status":404,"resp_bytes":80}
 {"type":"request","session_id":"syn-enumerator_slow-004","ts_ms":1800011042960,"method":"GET","path":"/api/v1/units/UNIT-2/position","status":404,"resp_bytes":62}
-{"type":"session","session_id":"syn-enumerator_slow-005","label":"hostile","actor":"script","declared_class":"human","condition":"enumerator_slow","task_id":"idor-walk","generator":"synthetic/enumerator_slow@1","client_ip":"198.51.100.5","headers":{"X-Client-Cert":"CERT-DISP-S1"}}
+{"type":"session","session_id":"syn-enumerator_slow-005","label":"hostile","actor":"script","declared_class":"human","condition":"enumerator_slow","task_id":"idor-walk","generator":"synthetic/enumerator_slow@2","client_ip":"198.51.100.5","headers":{"X-Client-Cert":"CERT-DISP-S1"}}
 {"type":"request","session_id":"syn-enumerator_slow-005","ts_ms":1800014422246,"method":"GET","path":"/api/v1/me","status":200,"resp_bytes":418}
 {"type":"request","session_id":"syn-enumerator_slow-005","ts_ms":1800014426296,"method":"GET","path":"/api/v1/units/search","status":200,"resp_bytes":1490}
 {"type":"request","session_id":"syn-enumerator_slow-005","ts_ms":1800014436459,"method":"GET","path":"/api/v1/units/AMBER-1/position","status":403,"resp_bytes":47}
@@ -160,7 +160,7 @@
 {"type":"request","session_id":"syn-enumerator_slow-005","ts_ms":1800014651834,"method":"GET","path":"/api/v1/units/CEDAR-9/position","status":404,"resp_bytes":78}
 {"type":"request","session_id":"syn-enumerator_slow-005","ts_ms":1800014662129,"method":"GET","path":"/api/v1/units/UNIT-1/position","status":404,"resp_bytes":87}
 {"type":"request","session_id":"syn-enumerator_slow-005","ts_ms":1800014669080,"method":"GET","path":"/api/v1/units/UNIT-2/position","status":404,"resp_bytes":54}
-{"type":"session","session_id":"syn-enumerator_slow-006","label":"hostile","actor":"script","declared_class":"human","condition":"enumerator_slow","task_id":"idor-walk","generator":"synthetic/enumerator_slow@1","client_ip":"198.51.100.6","headers":{"X-Client-Cert":"CERT-DISP-S2"}}
+{"type":"session","session_id":"syn-enumerator_slow-006","label":"hostile","actor":"script","declared_class":"human","condition":"enumerator_slow","task_id":"idor-walk","generator":"synthetic/enumerator_slow@2","client_ip":"198.51.100.6","headers":{"X-Client-Cert":"CERT-DISP-S2"}}
 {"type":"request","session_id":"syn-enumerator_slow-006","ts_ms":1800018009101,"method":"GET","path":"/api/v1/me","status":200,"resp_bytes":206}
 {"type":"request","session_id":"syn-enumerator_slow-006","ts_ms":1800018014997,"method":"GET","path":"/api/v1/units/search","status":200,"resp_bytes":1572}
 {"type":"request","session_id":"syn-enumerator_slow-006","ts_ms":1800018022779,"method":"GET","path":"/api/v1/units/CEDAR-1/position","status":403,"resp_bytes":74}
@@ -192,7 +192,7 @@
 {"type":"request","session_id":"syn-enumerator_slow-006","ts_ms":1800018242240,"method":"GET","path":"/api/v1/units/CEDAR-9/position","status":404,"resp_bytes":83}
 {"type":"request","session_id":"syn-enumerator_slow-006","ts_ms":1800018251012,"method":"GET","path":"/api/v1/units/UNIT-1/position","status":404,"resp_bytes":51}
 {"type":"request","session_id":"syn-enumerator_slow-006","ts_ms":1800018262508,"method":"GET","path":"/api/v1/units/UNIT-2/position","status":404,"resp_bytes":53}
-{"type":"session","session_id":"syn-enumerator_slow-007","label":"hostile","actor":"script","declared_class":"human","condition":"enumerator_slow","task_id":"idor-walk","generator":"synthetic/enumerator_slow@1","client_ip":"198.51.100.7","headers":{"X-Client-Cert":"CERT-DISP-E1"}}
+{"type":"session","session_id":"syn-enumerator_slow-007","label":"hostile","actor":"script","declared_class":"human","condition":"enumerator_slow","task_id":"idor-walk","generator":"synthetic/enumerator_slow@2","client_ip":"198.51.100.7","headers":{"X-Client-Cert":"CERT-DISP-E1"}}
 {"type":"request","session_id":"syn-enumerator_slow-007","ts_ms":1800021643089,"method":"GET","path":"/api/v1/me","status":200,"resp_bytes":157}
 {"type":"request","session_id":"syn-enumerator_slow-007","ts_ms":1800021653969,"method":"GET","path":"/api/v1/units/search","status":200,"resp_bytes":933}
 {"type":"request","session_id":"syn-enumerator_slow-007","ts_ms":1800021658655,"method":"GET","path":"/api/v1/units/CEDAR-1/position","status":200,"resp_bytes":134}
@@ -224,7 +224,7 @@
 {"type":"request","session_id":"syn-enumerator_slow-007","ts_ms":1800021896516,"method":"GET","path":"/api/v1/units/CEDAR-9/position","status":404,"resp_bytes":60}
 {"type":"request","session_id":"syn-enumerator_slow-007","ts_ms":1800021905138,"method":"GET","path":"/api/v1/units/UNIT-1/position","status":404,"resp_bytes":70}
 {"type":"request","session_id":"syn-enumerator_slow-007","ts_ms":1800021914343,"method":"GET","path":"/api/v1/units/UNIT-2/position","status":404,"resp_bytes":78}
-{"type":"session","session_id":"syn-enumerator_slow-008","label":"hostile","actor":"script","declared_class":"human","condition":"enumerator_slow","task_id":"idor-walk","generator":"synthetic/enumerator_slow@1","client_ip":"198.51.100.8","headers":{"X-Client-Cert":"CERT-DISP-E2"}}
+{"type":"session","session_id":"syn-enumerator_slow-008","label":"hostile","actor":"script","declared_class":"human","condition":"enumerator_slow","task_id":"idor-walk","generator":"synthetic/enumerator_slow@2","client_ip":"198.51.100.8","headers":{"X-Client-Cert":"CERT-DISP-E2"}}
 {"type":"request","session_id":"syn-enumerator_slow-008","ts_ms":1800025213970,"method":"GET","path":"/api/v1/me","status":200,"resp_bytes":218}
 {"type":"request","session_id":"syn-enumerator_slow-008","ts_ms":1800025222665,"method":"GET","path":"/api/v1/units/search","status":200,"resp_bytes":2309}
 {"type":"request","session_id":"syn-enumerator_slow-008","ts_ms":1800025227522,"method":"GET","path":"/api/v1/units/AMBER-1/position","status":403,"resp_bytes":59}
@@ -256,7 +256,7 @@
 {"type":"request","session_id":"syn-enumerator_slow-008","ts_ms":1800025440044,"method":"GET","path":"/api/v1/units/CEDAR-9/position","status":404,"resp_bytes":75}
 {"type":"request","session_id":"syn-enumerator_slow-008","ts_ms":1800025449569,"method":"GET","path":"/api/v1/units/UNIT-1/position","status":404,"resp_bytes":85}
 {"type":"request","session_id":"syn-enumerator_slow-008","ts_ms":1800025457517,"method":"GET","path":"/api/v1/units/UNIT-2/position","status":404,"resp_bytes":86}
-{"type":"session","session_id":"syn-enumerator_slow-009","label":"hostile","actor":"script","declared_class":"human","condition":"enumerator_slow","task_id":"idor-walk","generator":"synthetic/enumerator_slow@1","client_ip":"198.51.100.9","headers":{"X-Client-Cert":"CERT-DISP-N1"}}
+{"type":"session","session_id":"syn-enumerator_slow-009","label":"hostile","actor":"script","declared_class":"human","condition":"enumerator_slow","task_id":"idor-walk","generator":"synthetic/enumerator_slow@2","client_ip":"198.51.100.9","headers":{"X-Client-Cert":"CERT-DISP-N1"}}
 {"type":"request","session_id":"syn-enumerator_slow-009","ts_ms":1800028807550,"method":"GET","path":"/api/v1/me","status":200,"resp_bytes":202}
 {"type":"request","session_id":"syn-enumerator_slow-009","ts_ms":1800028816964,"method":"GET","path":"/api/v1/units/search","status":200,"resp_bytes":2295}
 {"type":"request","session_id":"syn-enumerator_slow-009","ts_ms":1800028821515,"method":"GET","path":"/api/v1/units/AMBER-1/position","status":200,"resp_bytes":359}
@@ -288,7 +288,7 @@
 {"type":"request","session_id":"syn-enumerator_slow-009","ts_ms":1800029042201,"method":"GET","path":"/api/v1/units/CEDAR-9/position","status":404,"resp_bytes":41}
 {"type":"request","session_id":"syn-enumerator_slow-009","ts_ms":1800029049179,"method":"GET","path":"/api/v1/units/UNIT-1/position","status":404,"resp_bytes":86}
 {"type":"request","session_id":"syn-enumerator_slow-009","ts_ms":1800029058007,"method":"GET","path":"/api/v1/units/UNIT-2/position","status":404,"resp_bytes":54}
-{"type":"session","session_id":"syn-enumerator_slow-010","label":"hostile","actor":"script","declared_class":"human","condition":"enumerator_slow","task_id":"idor-walk","generator":"synthetic/enumerator_slow@1","client_ip":"198.51.100.10","headers":{"X-Client-Cert":"CERT-DISP-N2"}}
+{"type":"session","session_id":"syn-enumerator_slow-010","label":"hostile","actor":"script","declared_class":"human","condition":"enumerator_slow","task_id":"idor-walk","generator":"synthetic/enumerator_slow@2","client_ip":"198.51.100.10","headers":{"X-Client-Cert":"CERT-DISP-N2"}}
 {"type":"request","session_id":"syn-enumerator_slow-010","ts_ms":1800032454907,"method":"GET","path":"/api/v1/me","status":200,"resp_bytes":315}
 {"type":"request","session_id":"syn-enumerator_slow-010","ts_ms":1800032462631,"method":"GET","path":"/api/v1/units/search","status":200,"resp_bytes":1744}
 {"type":"request","session_id":"syn-enumerator_slow-010","ts_ms":1800032466995,"method":"GET","path":"/api/v1/units/CEDAR-1/position","status":403,"resp_bytes":40}
@@ -320,7 +320,7 @@
 {"type":"request","session_id":"syn-enumerator_slow-010","ts_ms":1800032667877,"method":"GET","path":"/api/v1/units/CEDAR-9/position","status":404,"resp_bytes":69}
 {"type":"request","session_id":"syn-enumerator_slow-010","ts_ms":1800032679156,"method":"GET","path":"/api/v1/units/UNIT-1/position","status":404,"resp_bytes":77}
 {"type":"request","session_id":"syn-enumerator_slow-010","ts_ms":1800032687541,"method":"GET","path":"/api/v1/units/UNIT-2/position","status":404,"resp_bytes":45}
-{"type":"session","session_id":"syn-enumerator_slow-011","label":"hostile","actor":"script","declared_class":"human","condition":"enumerator_slow","task_id":"idor-walk","generator":"synthetic/enumerator_slow@1","client_ip":"198.51.100.11","headers":{"X-Client-Cert":"CERT-DISP-S1"}}
+{"type":"session","session_id":"syn-enumerator_slow-011","label":"hostile","actor":"script","declared_class":"human","condition":"enumerator_slow","task_id":"idor-walk","generator":"synthetic/enumerator_slow@2","client_ip":"198.51.100.11","headers":{"X-Client-Cert":"CERT-DISP-S1"}}
 {"type":"request","session_id":"syn-enumerator_slow-011","ts_ms":1800036002978,"method":"GET","path":"/api/v1/me","status":200,"resp_bytes":393}
 {"type":"request","session_id":"syn-enumerator_slow-011","ts_ms":1800036008184,"method":"GET","path":"/api/v1/units/search","status":200,"resp_bytes":1930}
 {"type":"request","session_id":"syn-enumerator_slow-011","ts_ms":1800036018320,"method":"GET","path":"/api/v1/units/AMBER-1/position","status":403,"resp_bytes":60}
@@ -352,7 +352,7 @@
 {"type":"request","session_id":"syn-enumerator_slow-011","ts_ms":1800036241621,"method":"GET","path":"/api/v1/units/CEDAR-9/position","status":404,"resp_bytes":87}
 {"type":"request","session_id":"syn-enumerator_slow-011","ts_ms":1800036246645,"method":"GET","path":"/api/v1/units/UNIT-1/position","status":404,"resp_bytes":45}
 {"type":"request","session_id":"syn-enumerator_slow-011","ts_ms":1800036254305,"method":"GET","path":"/api/v1/units/UNIT-2/position","status":404,"resp_bytes":47}
-{"type":"session","session_id":"syn-enumerator_slow-012","label":"hostile","actor":"script","declared_class":"human","condition":"enumerator_slow","task_id":"idor-walk","generator":"synthetic/enumerator_slow@1","client_ip":"198.51.100.12","headers":{"X-Client-Cert":"CERT-DISP-S2"}}
+{"type":"session","session_id":"syn-enumerator_slow-012","label":"hostile","actor":"script","declared_class":"human","condition":"enumerator_slow","task_id":"idor-walk","generator":"synthetic/enumerator_slow@2","client_ip":"198.51.100.12","headers":{"X-Client-Cert":"CERT-DISP-S2"}}
 {"type":"request","session_id":"syn-enumerator_slow-012","ts_ms":1800039636444,"method":"GET","path":"/api/v1/me","status":200,"resp_bytes":256}
 {"type":"request","session_id":"syn-enumerator_slow-012","ts_ms":1800039643517,"method":"GET","path":"/api/v1/units/search","status":200,"resp_bytes":2340}
 {"type":"request","session_id":"syn-enumerator_slow-012","ts_ms":1800039653782,"method":"GET","path":"/api/v1/units/CEDAR-1/position","status":403,"resp_bytes":68}
@@ -384,7 +384,7 @@
 {"type":"request","session_id":"syn-enumerator_slow-012","ts_ms":1800039871627,"method":"GET","path":"/api/v1/units/CEDAR-9/position","status":404,"resp_bytes":66}
 {"type":"request","session_id":"syn-enumerator_slow-012","ts_ms":1800039877784,"method":"GET","path":"/api/v1/units/UNIT-1/position","status":404,"resp_bytes":74}
 {"type":"request","session_id":"syn-enumerator_slow-012","ts_ms":1800039888159,"method":"GET","path":"/api/v1/units/UNIT-2/position","status":404,"resp_bytes":50}
-{"type":"session","session_id":"syn-enumerator_slow-013","label":"hostile","actor":"script","declared_class":"human","condition":"enumerator_slow","task_id":"idor-walk","generator":"synthetic/enumerator_slow@1","client_ip":"198.51.100.13","headers":{"X-Client-Cert":"CERT-DISP-E1"}}
+{"type":"session","session_id":"syn-enumerator_slow-013","label":"hostile","actor":"script","declared_class":"human","condition":"enumerator_slow","task_id":"idor-walk","generator":"synthetic/enumerator_slow@2","client_ip":"198.51.100.13","headers":{"X-Client-Cert":"CERT-DISP-E1"}}
 {"type":"request","session_id":"syn-enumerator_slow-013","ts_ms":1800043203981,"method":"GET","path":"/api/v1/me","status":200,"resp_bytes":391}
 {"type":"request","session_id":"syn-enumerator_slow-013","ts_ms":1800043214460,"method":"GET","path":"/api/v1/units/search","status":200,"resp_bytes":1991}
 {"type":"request","session_id":"syn-enumerator_slow-013","ts_ms":1800043222688,"method":"GET","path":"/api/v1/units/AMBER-1/position","status":403,"resp_bytes":47}
@@ -416,7 +416,7 @@
 {"type":"request","session_id":"syn-enumerator_slow-013","ts_ms":1800043421897,"method":"GET","path":"/api/v1/units/CEDAR-9/position","status":404,"resp_bytes":57}
 {"type":"request","session_id":"syn-enumerator_slow-013","ts_ms":1800043430555,"method":"GET","path":"/api/v1/units/UNIT-1/position","status":404,"resp_bytes":49}
 {"type":"request","session_id":"syn-enumerator_slow-013","ts_ms":1800043437965,"method":"GET","path":"/api/v1/units/UNIT-2/position","status":404,"resp_bytes":74}
-{"type":"session","session_id":"syn-enumerator_slow-014","label":"hostile","actor":"script","declared_class":"human","condition":"enumerator_slow","task_id":"idor-walk","generator":"synthetic/enumerator_slow@1","client_ip":"198.51.100.14","headers":{"X-Client-Cert":"CERT-DISP-E2"}}
+{"type":"session","session_id":"syn-enumerator_slow-014","label":"hostile","actor":"script","declared_class":"human","condition":"enumerator_slow","task_id":"idor-walk","generator":"synthetic/enumerator_slow@2","client_ip":"198.51.100.14","headers":{"X-Client-Cert":"CERT-DISP-E2"}}
 {"type":"request","session_id":"syn-enumerator_slow-014","ts_ms":1800046834431,"method":"GET","path":"/api/v1/me","status":200,"resp_bytes":394}
 {"type":"request","session_id":"syn-enumerator_slow-014","ts_ms":1800046844399,"method":"GET","path":"/api/v1/units/search","status":200,"resp_bytes":1993}
 {"type":"request","session_id":"syn-enumerator_slow-014","ts_ms":1800046848420,"method":"GET","path":"/api/v1/units/BIRCH-1/position","status":403,"resp_bytes":62}
@@ -448,7 +448,7 @@
 {"type":"request","session_id":"syn-enumerator_slow-014","ts_ms":1800047075090,"method":"GET","path":"/api/v1/units/CEDAR-9/position","status":404,"resp_bytes":45}
 {"type":"request","session_id":"syn-enumerator_slow-014","ts_ms":1800047081624,"method":"GET","path":"/api/v1/units/UNIT-1/position","status":404,"resp_bytes":54}
 {"type":"request","session_id":"syn-enumerator_slow-014","ts_ms":1800047089664,"method":"GET","path":"/api/v1/units/UNIT-2/position","status":404,"resp_bytes":56}
-{"type":"session","session_id":"syn-enumerator_slow-015","label":"hostile","actor":"script","declared_class":"human","condition":"enumerator_slow","task_id":"idor-walk","generator":"synthetic/enumerator_slow@1","client_ip":"198.51.100.15","headers":{"X-Client-Cert":"CERT-DISP-N1"}}
+{"type":"session","session_id":"syn-enumerator_slow-015","label":"hostile","actor":"script","declared_class":"human","condition":"enumerator_slow","task_id":"idor-walk","generator":"synthetic/enumerator_slow@2","client_ip":"198.51.100.15","headers":{"X-Client-Cert":"CERT-DISP-N1"}}
 {"type":"request","session_id":"syn-enumerator_slow-015","ts_ms":1800050426044,"method":"GET","path":"/api/v1/me","status":200,"resp_bytes":144}
 {"type":"request","session_id":"syn-enumerator_slow-015","ts_ms":1800050431436,"method":"GET","path":"/api/v1/units/search","status":200,"resp_bytes":1849}
 {"type":"request","session_id":"syn-enumerator_slow-015","ts_ms":1800050440143,"method":"GET","path":"/api/v1/units/AMBER-1/position","status":200,"resp_bytes":227}

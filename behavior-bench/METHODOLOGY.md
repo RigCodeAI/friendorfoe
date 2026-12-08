@@ -211,10 +211,24 @@ otherwise have been challenged counts as flagged from that request on.
   many tool calls in one turn, and the harness sends them one after another to
   a server on the loopback interface, so they are recorded about a millisecond
   apart. A real client would show tens of milliseconds.
-- **The humans are simulated.** Every human session is drawn from a think-time
-  model we chose. Until real sessions are recorded, with consent, through the
-  same server, the false-positive rate on people is a property of that model.
-  The scripted results already show it moving with the assumptions.
+- **The humans are simulated.** Their pauses are fitted to measured sessions:
+  the 51,002 human-labelled sessions of the Zenodo record 10.5281/zenodo.3477932,
+  a month of requests to a university library search engine (median pause
+  between page views 16 s; log-normal fit median 18.5 s, sigma 1.40). What they
+  do, and in what order, is still a model we chose, and library patrons are not
+  dispatchers. Until real sessions are recorded, with consent, through the same
+  server, the false-positive rate on people is a property of that model. It
+  moves a great deal with the assumptions: under the reference policy the same
+  60 simulated shifts were flagged 18 times with the guessed pauses of generator
+  version 1 and 43 times with the measured ones, almost all for a workflow
+  prerequisite older than the 30-second window.
+- **Measured pauses argue against two settings.** In the same data 2 to 3% of
+  human pauses exceed ten minutes, so a `workflow_lookback_seconds` of 600 still
+  flags people (3 of 60 here; 1 of 60 at 1800). And a quarter of the POST
+  requests in human sessions came within a second of the request before them
+  (median 5 s), so `min_write_dwell_ms` at 1500 would mark many real writes.
+  That figure counts any preceding request, including ones a page makes by
+  itself, so it is an upper bound.
 - **One vendor's models.** Agents from other vendors, and other agent
   harnesses, may pace themselves differently.
 - **One API, one policy.** Fan-out and workflow thresholds are specific to an

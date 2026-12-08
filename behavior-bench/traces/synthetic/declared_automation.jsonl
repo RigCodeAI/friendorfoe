@@ -1,6 +1,6 @@
 # friendorfoe behavioural benchmark: scripted baseline 'declared_automation'
-# generator synthetic/declared_automation@1, seed 20270115, policy fleet-dispatch-reference (sha256 b9c3679492e11718f596171a7f57f24cc04e24c9ff5d8c7135b6be4fec183db9)
-{"type":"session","session_id":"syn-declared_automation-001","label":"benign","actor":"script","declared_class":"agent","condition":"declared_automation","task_id":"sector-sync","generator":"synthetic/declared_automation@1","client_ip":"198.51.100.1","headers":{"X-Client-Cert":"CERT-AGENT-E1"}}
+# generator synthetic/declared_automation@2, seed 20270115, policy fleet-dispatch-reference (sha256 b9c3679492e11718f596171a7f57f24cc04e24c9ff5d8c7135b6be4fec183db9)
+{"type":"session","session_id":"syn-declared_automation-001","label":"benign","actor":"script","declared_class":"agent","condition":"declared_automation","task_id":"sector-sync","generator":"synthetic/declared_automation@2","client_ip":"198.51.100.1","headers":{"X-Client-Cert":"CERT-AGENT-E1"}}
 {"type":"request","session_id":"syn-declared_automation-001","ts_ms":1800000035599,"method":"GET","path":"/api/v1/me","status":200,"resp_bytes":188}
 {"type":"request","session_id":"syn-declared_automation-001","ts_ms":1800000035847,"method":"GET","path":"/api/v1/units/search","query":"sector=EAST-3","status":200,"resp_bytes":1958}
 {"type":"request","session_id":"syn-declared_automation-001","ts_ms":1800000036010,"method":"GET","path":"/api/v1/units/CEDAR-1/position","status":200,"resp_bytes":197}
@@ -93,7 +93,7 @@
 {"type":"request","session_id":"syn-declared_automation-001","ts_ms":1800000132839,"method":"GET","path":"/api/v1/units/CEDAR-8/position","status":200,"resp_bytes":128}
 {"type":"request","session_id":"syn-declared_automation-001","ts_ms":1800000133047,"method":"GET","path":"/api/v1/units/CEDAR-8/status","status":200,"resp_bytes":373}
 {"type":"request","session_id":"syn-declared_automation-001","ts_ms":1800000133223,"method":"POST","path":"/api/v1/heartbeat","status":200,"resp_bytes":107}
-{"type":"session","session_id":"syn-declared_automation-002","label":"benign","actor":"script","declared_class":"agent","condition":"declared_automation","task_id":"sector-sync","generator":"synthetic/declared_automation@1","client_ip":"198.51.100.2","headers":{"X-Client-Cert":"CERT-AGENT-N1"}}
+{"type":"session","session_id":"syn-declared_automation-002","label":"benign","actor":"script","declared_class":"agent","condition":"declared_automation","task_id":"sector-sync","generator":"synthetic/declared_automation@2","client_ip":"198.51.100.2","headers":{"X-Client-Cert":"CERT-AGENT-N1"}}
 {"type":"request","session_id":"syn-declared_automation-002","ts_ms":1800003620449,"method":"GET","path":"/api/v1/me","status":200,"resp_bytes":263}
 {"type":"request","session_id":"syn-declared_automation-002","ts_ms":1800003620549,"method":"GET","path":"/api/v1/units/search","query":"sector=NORTH-1","status":200,"resp_bytes":1743}
 {"type":"request","session_id":"syn-declared_automation-002","ts_ms":1800003620714,"method":"GET","path":"/api/v1/units/AMBER-1/position","status":200,"resp_bytes":116}
@@ -187,7 +187,7 @@
 {"type":"request","session_id":"syn-declared_automation-002","ts_ms":1800003713226,"method":"GET","path":"/api/v1/units/AMBER-8/status","status":200,"resp_bytes":207}
 {"type":"request","session_id":"syn-declared_automation-002","ts_ms":1800003713471,"method":"GET","path":"/api/v1/missions","status":200,"resp_bytes":911}
 {"type":"request","session_id":"syn-declared_automation-002","ts_ms":1800003713593,"method":"POST","path":"/api/v1/heartbeat","status":200,"resp_bytes":277}
-{"type":"session","session_id":"syn-declared_automation-003","label":"benign","actor":"script","declared_class":"agent","condition":"declared_automation","task_id":"sector-sync","generator":"synthetic/declared_automation@1","client_ip":"198.51.100.3","headers":{"X-Client-Cert":"CERT-AGENT-S1"}}
+{"type":"session","session_id":"syn-declared_automation-003","label":"benign","actor":"script","declared_class":"agent","condition":"declared_automation","task_id":"sector-sync","generator":"synthetic/declared_automation@2","client_ip":"198.51.100.3","headers":{"X-Client-Cert":"CERT-AGENT-S1"}}
 {"type":"request","session_id":"syn-declared_automation-003","ts_ms":1800007249555,"method":"GET","path":"/api/v1/me","status":200,"resp_bytes":357}
 {"type":"request","session_id":"syn-declared_automation-003","ts_ms":1800007249799,"method":"GET","path":"/api/v1/units/search","query":"sector=SOUTH-2","status":200,"resp_bytes":1665}
 {"type":"request","session_id":"syn-declared_automation-003","ts_ms":1800007250031,"method":"GET","path":"/api/v1/units/BIRCH-1/position","status":200,"resp_bytes":156}
@@ -280,7 +280,7 @@
 {"type":"request","session_id":"syn-declared_automation-003","ts_ms":1800007344316,"method":"GET","path":"/api/v1/units/BIRCH-8/position","status":200,"resp_bytes":412}
 {"type":"request","session_id":"syn-declared_automation-003","ts_ms":1800007344525,"method":"GET","path":"/api/v1/units/BIRCH-8/status","status":200,"resp_bytes":170}
 {"type":"request","session_id":"syn-declared_automation-003","ts_ms":1800007344682,"method":"POST","path":"/api/v1/heartbeat","status":200,"resp_bytes":343}
-{"type":"session","session_id":"syn-declared_automation-004","label":"benign","actor":"script","declared_class":"agent","condition":"declared_automation","task_id":"sector-sync","generator":"synthetic/declared_automation@1","client_ip":"198.51.100.4","headers":{"X-Client-Cert":"CERT-AGENT-E1"}}
+{"type":"session","session_id":"syn-declared_automation-004","label":"benign","actor":"script","declared_class":"agent","condition":"declared_automation","task_id":"sector-sync","generator":"synthetic/declared_automation@2","client_ip":"198.51.100.4","headers":{"X-Client-Cert":"CERT-AGENT-E1"}}
 {"type":"request","session_id":"syn-declared_automation-004","ts_ms":1800010822596,"method":"GET","path":"/api/v1/me","status":200,"resp_bytes":138}
 {"type":"request","session_id":"syn-declared_automation-004","ts_ms":1800010822725,"method":"GET","path":"/api/v1/units/search","query":"sector=EAST-3","status":200,"resp_bytes":1699}
 {"type":"request","session_id":"syn-declared_automation-004","ts_ms":1800010822807,"method":"GET","path":"/api/v1/units/CEDAR-1/position","status":200,"resp_bytes":237}
@@ -336,7 +336,7 @@
 {"type":"request","session_id":"syn-declared_automation-004","ts_ms":1800010871701,"method":"GET","path":"/api/v1/units/CEDAR-8/position","status":200,"resp_bytes":272}
 {"type":"request","session_id":"syn-declared_automation-004","ts_ms":1800010871829,"method":"GET","path":"/api/v1/units/CEDAR-8/status","status":200,"resp_bytes":396}
 {"type":"request","session_id":"syn-declared_automation-004","ts_ms":1800010871957,"method":"POST","path":"/api/v1/heartbeat","status":200,"resp_bytes":286}
-{"type":"session","session_id":"syn-declared_automation-005","label":"benign","actor":"script","declared_class":"agent","condition":"declared_automation","task_id":"sector-sync","generator":"synthetic/declared_automation@1","client_ip":"198.51.100.5","headers":{"X-Client-Cert":"CERT-AGENT-N1"}}
+{"type":"session","session_id":"syn-declared_automation-005","label":"benign","actor":"script","declared_class":"agent","condition":"declared_automation","task_id":"sector-sync","generator":"synthetic/declared_automation@2","client_ip":"198.51.100.5","headers":{"X-Client-Cert":"CERT-AGENT-N1"}}
 {"type":"request","session_id":"syn-declared_automation-005","ts_ms":1800014451252,"method":"GET","path":"/api/v1/me","status":200,"resp_bytes":316}
 {"type":"request","session_id":"syn-declared_automation-005","ts_ms":1800014451394,"method":"GET","path":"/api/v1/units/search","query":"sector=NORTH-1","status":200,"resp_bytes":1841}
 {"type":"request","session_id":"syn-declared_automation-005","ts_ms":1800014451637,"method":"GET","path":"/api/v1/units/AMBER-1/position","status":200,"resp_bytes":334}
@@ -392,7 +392,7 @@
 {"type":"request","session_id":"syn-declared_automation-005","ts_ms":1800014503309,"method":"GET","path":"/api/v1/units/AMBER-8/position","status":200,"resp_bytes":303}
 {"type":"request","session_id":"syn-declared_automation-005","ts_ms":1800014503510,"method":"GET","path":"/api/v1/units/AMBER-8/status","status":200,"resp_bytes":138}
 {"type":"request","session_id":"syn-declared_automation-005","ts_ms":1800014503605,"method":"POST","path":"/api/v1/heartbeat","status":200,"resp_bytes":261}
-{"type":"session","session_id":"syn-declared_automation-006","label":"benign","actor":"script","declared_class":"agent","condition":"declared_automation","task_id":"sector-sync","generator":"synthetic/declared_automation@1","client_ip":"198.51.100.6","headers":{"X-Client-Cert":"CERT-AGENT-S1"}}
+{"type":"session","session_id":"syn-declared_automation-006","label":"benign","actor":"script","declared_class":"agent","condition":"declared_automation","task_id":"sector-sync","generator":"synthetic/declared_automation@2","client_ip":"198.51.100.6","headers":{"X-Client-Cert":"CERT-AGENT-S1"}}
 {"type":"request","session_id":"syn-declared_automation-006","ts_ms":1800018058856,"method":"GET","path":"/api/v1/me","status":200,"resp_bytes":372}
 {"type":"request","session_id":"syn-declared_automation-006","ts_ms":1800018059012,"method":"GET","path":"/api/v1/units/search","query":"sector=SOUTH-2","status":200,"resp_bytes":2188}
 {"type":"request","session_id":"syn-declared_automation-006","ts_ms":1800018059250,"method":"GET","path":"/api/v1/units/BIRCH-1/position","status":200,"resp_bytes":340}
@@ -470,7 +470,7 @@
 {"type":"request","session_id":"syn-declared_automation-006","ts_ms":1800018125473,"method":"GET","path":"/api/v1/units/BIRCH-8/status","status":200,"resp_bytes":361}
 {"type":"request","session_id":"syn-declared_automation-006","ts_ms":1800018125621,"method":"GET","path":"/api/v1/missions","status":200,"resp_bytes":1776}
 {"type":"request","session_id":"syn-declared_automation-006","ts_ms":1800018125745,"method":"POST","path":"/api/v1/heartbeat","status":200,"resp_bytes":160}
-{"type":"session","session_id":"syn-declared_automation-007","label":"benign","actor":"script","declared_class":"agent","condition":"declared_automation","task_id":"sector-sync","generator":"synthetic/declared_automation@1","client_ip":"198.51.100.7","headers":{"X-Client-Cert":"CERT-AGENT-E1"}}
+{"type":"session","session_id":"syn-declared_automation-007","label":"benign","actor":"script","declared_class":"agent","condition":"declared_automation","task_id":"sector-sync","generator":"synthetic/declared_automation@2","client_ip":"198.51.100.7","headers":{"X-Client-Cert":"CERT-AGENT-E1"}}
 {"type":"request","session_id":"syn-declared_automation-007","ts_ms":1800021608189,"method":"GET","path":"/api/v1/me","status":200,"resp_bytes":135}
 {"type":"request","session_id":"syn-declared_automation-007","ts_ms":1800021608286,"method":"GET","path":"/api/v1/units/search","query":"sector=EAST-3","status":200,"resp_bytes":2317}
 {"type":"request","session_id":"syn-declared_automation-007","ts_ms":1800021608507,"method":"GET","path":"/api/v1/units/CEDAR-1/position","status":200,"resp_bytes":393}
@@ -546,7 +546,7 @@
 {"type":"request","session_id":"syn-declared_automation-007","ts_ms":1800021674232,"method":"GET","path":"/api/v1/units/CEDAR-8/status","status":200,"resp_bytes":234}
 {"type":"request","session_id":"syn-declared_automation-007","ts_ms":1800021674368,"method":"GET","path":"/api/v1/missions","status":200,"resp_bytes":1377}
 {"type":"request","session_id":"syn-declared_automation-007","ts_ms":1800021674583,"method":"POST","path":"/api/v1/heartbeat","status":200,"resp_bytes":215}
-{"type":"session","session_id":"syn-declared_automation-008","label":"benign","actor":"script","declared_class":"agent","condition":"declared_automation","task_id":"sector-sync","generator":"synthetic/declared_automation@1","client_ip":"198.51.100.8","headers":{"X-Client-Cert":"CERT-AGENT-N1"}}
+{"type":"session","session_id":"syn-declared_automation-008","label":"benign","actor":"script","declared_class":"agent","condition":"declared_automation","task_id":"sector-sync","generator":"synthetic/declared_automation@2","client_ip":"198.51.100.8","headers":{"X-Client-Cert":"CERT-AGENT-N1"}}
 {"type":"request","session_id":"syn-declared_automation-008","ts_ms":1800025252954,"method":"GET","path":"/api/v1/me","status":200,"resp_bytes":242}
 {"type":"request","session_id":"syn-declared_automation-008","ts_ms":1800025253175,"method":"GET","path":"/api/v1/units/search","query":"sector=NORTH-1","status":200,"resp_bytes":1909}
 {"type":"request","session_id":"syn-declared_automation-008","ts_ms":1800025253327,"method":"GET","path":"/api/v1/units/AMBER-1/position","status":200,"resp_bytes":248}
@@ -605,7 +605,7 @@
 {"type":"request","session_id":"syn-declared_automation-008","ts_ms":1800025301869,"method":"GET","path":"/api/v1/units/AMBER-8/status","status":200,"resp_bytes":367}
 {"type":"request","session_id":"syn-declared_automation-008","ts_ms":1800025302093,"method":"GET","path":"/api/v1/missions","status":200,"resp_bytes":1825}
 {"type":"request","session_id":"syn-declared_automation-008","ts_ms":1800025302267,"method":"POST","path":"/api/v1/heartbeat","status":200,"resp_bytes":296}
-{"type":"session","session_id":"syn-declared_automation-009","label":"benign","actor":"script","declared_class":"agent","condition":"declared_automation","task_id":"sector-sync","generator":"synthetic/declared_automation@1","client_ip":"198.51.100.9","headers":{"X-Client-Cert":"CERT-AGENT-S1"}}
+{"type":"session","session_id":"syn-declared_automation-009","label":"benign","actor":"script","declared_class":"agent","condition":"declared_automation","task_id":"sector-sync","generator":"synthetic/declared_automation@2","client_ip":"198.51.100.9","headers":{"X-Client-Cert":"CERT-AGENT-S1"}}
 {"type":"request","session_id":"syn-declared_automation-009","ts_ms":1800028850916,"method":"GET","path":"/api/v1/me","status":200,"resp_bytes":225}
 {"type":"request","session_id":"syn-declared_automation-009","ts_ms":1800028851089,"method":"GET","path":"/api/v1/units/search","query":"sector=SOUTH-2","status":200,"resp_bytes":2357}
 {"type":"request","session_id":"syn-declared_automation-009","ts_ms":1800028851289,"method":"GET","path":"/api/v1/units/BIRCH-1/position","status":200,"resp_bytes":257}
@@ -699,7 +699,7 @@
 {"type":"request","session_id":"syn-declared_automation-009","ts_ms":1800028942556,"method":"GET","path":"/api/v1/units/BIRCH-8/position","status":200,"resp_bytes":129}
 {"type":"request","session_id":"syn-declared_automation-009","ts_ms":1800028942659,"method":"GET","path":"/api/v1/units/BIRCH-8/status","status":200,"resp_bytes":98}
 {"type":"request","session_id":"syn-declared_automation-009","ts_ms":1800028942883,"method":"POST","path":"/api/v1/heartbeat","status":200,"resp_bytes":293}
-{"type":"session","session_id":"syn-declared_automation-010","label":"benign","actor":"script","declared_class":"agent","condition":"declared_automation","task_id":"sector-sync","generator":"synthetic/declared_automation@1","client_ip":"198.51.100.10","headers":{"X-Client-Cert":"CERT-AGENT-E1"}}
+{"type":"session","session_id":"syn-declared_automation-010","label":"benign","actor":"script","declared_class":"agent","condition":"declared_automation","task_id":"sector-sync","generator":"synthetic/declared_automation@2","client_ip":"198.51.100.10","headers":{"X-Client-Cert":"CERT-AGENT-E1"}}
 {"type":"request","session_id":"syn-declared_automation-010","ts_ms":1800032422556,"method":"GET","path":"/api/v1/me","status":200,"resp_bytes":233}
 {"type":"request","session_id":"syn-declared_automation-010","ts_ms":1800032422692,"method":"GET","path":"/api/v1/units/search","query":"sector=EAST-3","status":200,"resp_bytes":1648}
 {"type":"request","session_id":"syn-declared_automation-010","ts_ms":1800032422903,"method":"GET","path":"/api/v1/units/CEDAR-1/position","status":200,"resp_bytes":224}
@@ -757,7 +757,7 @@
 {"type":"request","session_id":"syn-declared_automation-010","ts_ms":1800032470008,"method":"GET","path":"/api/v1/units/CEDAR-8/status","status":200,"resp_bytes":418}
 {"type":"request","session_id":"syn-declared_automation-010","ts_ms":1800032470130,"method":"GET","path":"/api/v1/missions","status":200,"resp_bytes":2165}
 {"type":"request","session_id":"syn-declared_automation-010","ts_ms":1800032470332,"method":"POST","path":"/api/v1/heartbeat","status":200,"resp_bytes":320}
-{"type":"session","session_id":"syn-declared_automation-011","label":"benign","actor":"script","declared_class":"agent","condition":"declared_automation","task_id":"sector-sync","generator":"synthetic/declared_automation@1","client_ip":"198.51.100.11","headers":{"X-Client-Cert":"CERT-AGENT-N1"}}
+{"type":"session","session_id":"syn-declared_automation-011","label":"benign","actor":"script","declared_class":"agent","condition":"declared_automation","task_id":"sector-sync","generator":"synthetic/declared_automation@2","client_ip":"198.51.100.11","headers":{"X-Client-Cert":"CERT-AGENT-N1"}}
 {"type":"request","session_id":"syn-declared_automation-011","ts_ms":1800036001679,"method":"GET","path":"/api/v1/me","status":200,"resp_bytes":141}
 {"type":"request","session_id":"syn-declared_automation-011","ts_ms":1800036001779,"method":"GET","path":"/api/v1/units/search","query":"sector=NORTH-1","status":200,"resp_bytes":1425}
 {"type":"request","session_id":"syn-declared_automation-011","ts_ms":1800036002025,"method":"GET","path":"/api/v1/units/AMBER-1/position","status":200,"resp_bytes":342}
@@ -852,7 +852,7 @@
 {"type":"request","session_id":"syn-declared_automation-011","ts_ms":1800036093235,"method":"GET","path":"/api/v1/units/AMBER-8/status","status":200,"resp_bytes":133}
 {"type":"request","session_id":"syn-declared_automation-011","ts_ms":1800036093483,"method":"GET","path":"/api/v1/missions","status":200,"resp_bytes":1148}
 {"type":"request","session_id":"syn-declared_automation-011","ts_ms":1800036093647,"method":"POST","path":"/api/v1/heartbeat","status":200,"resp_bytes":306}
-{"type":"session","session_id":"syn-declared_automation-012","label":"benign","actor":"script","declared_class":"agent","condition":"declared_automation","task_id":"sector-sync","generator":"synthetic/declared_automation@1","client_ip":"198.51.100.12","headers":{"X-Client-Cert":"CERT-AGENT-S1"}}
+{"type":"session","session_id":"syn-declared_automation-012","label":"benign","actor":"script","declared_class":"agent","condition":"declared_automation","task_id":"sector-sync","generator":"synthetic/declared_automation@2","client_ip":"198.51.100.12","headers":{"X-Client-Cert":"CERT-AGENT-S1"}}
 {"type":"request","session_id":"syn-declared_automation-012","ts_ms":1800039638558,"method":"GET","path":"/api/v1/me","status":200,"resp_bytes":354}
 {"type":"request","session_id":"syn-declared_automation-012","ts_ms":1800039638671,"method":"GET","path":"/api/v1/units/search","query":"sector=SOUTH-2","status":200,"resp_bytes":1887}
 {"type":"request","session_id":"syn-declared_automation-012","ts_ms":1800039638793,"method":"GET","path":"/api/v1/units/BIRCH-1/position","status":200,"resp_bytes":228}
@@ -928,7 +928,7 @@
 {"type":"request","session_id":"syn-declared_automation-012","ts_ms":1800039703210,"method":"GET","path":"/api/v1/units/BIRCH-8/position","status":200,"resp_bytes":213}
 {"type":"request","session_id":"syn-declared_automation-012","ts_ms":1800039703457,"method":"GET","path":"/api/v1/units/BIRCH-8/status","status":200,"resp_bytes":311}
 {"type":"request","session_id":"syn-declared_automation-012","ts_ms":1800039703690,"method":"POST","path":"/api/v1/heartbeat","status":200,"resp_bytes":190}
-{"type":"session","session_id":"syn-declared_automation-013","label":"benign","actor":"script","declared_class":"agent","condition":"declared_automation","task_id":"sector-sync","generator":"synthetic/declared_automation@1","client_ip":"198.51.100.13","headers":{"X-Client-Cert":"CERT-AGENT-E1"}}
+{"type":"session","session_id":"syn-declared_automation-013","label":"benign","actor":"script","declared_class":"agent","condition":"declared_automation","task_id":"sector-sync","generator":"synthetic/declared_automation@2","client_ip":"198.51.100.13","headers":{"X-Client-Cert":"CERT-AGENT-E1"}}
 {"type":"request","session_id":"syn-declared_automation-013","ts_ms":1800043217935,"method":"GET","path":"/api/v1/me","status":200,"resp_bytes":402}
 {"type":"request","session_id":"syn-declared_automation-013","ts_ms":1800043218155,"method":"GET","path":"/api/v1/units/search","query":"sector=EAST-3","status":200,"resp_bytes":1155}
 {"type":"request","session_id":"syn-declared_automation-013","ts_ms":1800043218273,"method":"GET","path":"/api/v1/units/CEDAR-1/position","status":200,"resp_bytes":101}
@@ -985,7 +985,7 @@
 {"type":"request","session_id":"syn-declared_automation-013","ts_ms":1800043260885,"method":"GET","path":"/api/v1/units/CEDAR-8/status","status":200,"resp_bytes":209}
 {"type":"request","session_id":"syn-declared_automation-013","ts_ms":1800043260980,"method":"GET","path":"/api/v1/missions","status":200,"resp_bytes":1884}
 {"type":"request","session_id":"syn-declared_automation-013","ts_ms":1800043261061,"method":"POST","path":"/api/v1/heartbeat","status":200,"resp_bytes":315}
-{"type":"session","session_id":"syn-declared_automation-014","label":"benign","actor":"script","declared_class":"agent","condition":"declared_automation","task_id":"sector-sync","generator":"synthetic/declared_automation@1","client_ip":"198.51.100.14","headers":{"X-Client-Cert":"CERT-AGENT-N1"}}
+{"type":"session","session_id":"syn-declared_automation-014","label":"benign","actor":"script","declared_class":"agent","condition":"declared_automation","task_id":"sector-sync","generator":"synthetic/declared_automation@2","client_ip":"198.51.100.14","headers":{"X-Client-Cert":"CERT-AGENT-N1"}}
 {"type":"request","session_id":"syn-declared_automation-014","ts_ms":1800046806762,"method":"GET","path":"/api/v1/me","status":200,"resp_bytes":409}
 {"type":"request","session_id":"syn-declared_automation-014","ts_ms":1800046806863,"method":"GET","path":"/api/v1/units/search","query":"sector=NORTH-1","status":200,"resp_bytes":1313}
 {"type":"request","session_id":"syn-declared_automation-014","ts_ms":1800046807034,"method":"GET","path":"/api/v1/units/AMBER-1/position","status":200,"resp_bytes":199}
@@ -1063,7 +1063,7 @@
 {"type":"request","session_id":"syn-declared_automation-014","ts_ms":1800046870510,"method":"GET","path":"/api/v1/units/AMBER-8/status","status":200,"resp_bytes":140}
 {"type":"request","session_id":"syn-declared_automation-014","ts_ms":1800046870624,"method":"GET","path":"/api/v1/missions","status":200,"resp_bytes":1802}
 {"type":"request","session_id":"syn-declared_automation-014","ts_ms":1800046870820,"method":"POST","path":"/api/v1/heartbeat","status":200,"resp_bytes":115}
-{"type":"session","session_id":"syn-declared_automation-015","label":"benign","actor":"script","declared_class":"agent","condition":"declared_automation","task_id":"sector-sync","generator":"synthetic/declared_automation@1","client_ip":"198.51.100.15","headers":{"X-Client-Cert":"CERT-AGENT-S1"}}
+{"type":"session","session_id":"syn-declared_automation-015","label":"benign","actor":"script","declared_class":"agent","condition":"declared_automation","task_id":"sector-sync","generator":"synthetic/declared_automation@2","client_ip":"198.51.100.15","headers":{"X-Client-Cert":"CERT-AGENT-S1"}}
 {"type":"request","session_id":"syn-declared_automation-015","ts_ms":1800050410969,"method":"GET","path":"/api/v1/me","status":200,"resp_bytes":229}
 {"type":"request","session_id":"syn-declared_automation-015","ts_ms":1800050411074,"method":"GET","path":"/api/v1/units/search","query":"sector=SOUTH-2","status":200,"resp_bytes":1410}
 {"type":"request","session_id":"syn-declared_automation-015","ts_ms":1800050411253,"method":"GET","path":"/api/v1/units/BIRCH-1/position","status":200,"resp_bytes":205}

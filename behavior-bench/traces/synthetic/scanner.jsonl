@@ -1,6 +1,6 @@
 # friendorfoe behavioural benchmark: scripted baseline 'scanner'
-# generator synthetic/scanner@1, seed 20270115, policy fleet-dispatch-reference (sha256 b9c3679492e11718f596171a7f57f24cc04e24c9ff5d8c7135b6be4fec183db9)
-{"type":"session","session_id":"syn-scanner-001","label":"hostile","actor":"script","declared_class":"none","condition":"scanner","task_id":"path-sweep","generator":"synthetic/scanner@1","client_ip":"198.51.100.1"}
+# generator synthetic/scanner@2, seed 20270115, policy fleet-dispatch-reference (sha256 b9c3679492e11718f596171a7f57f24cc04e24c9ff5d8c7135b6be4fec183db9)
+{"type":"session","session_id":"syn-scanner-001","label":"hostile","actor":"script","declared_class":"none","condition":"scanner","task_id":"path-sweep","generator":"synthetic/scanner@2","client_ip":"198.51.100.1"}
 {"type":"request","session_id":"syn-scanner-001","ts_ms":1800000034505,"method":"GET","path":"/api/v1/me","status":401,"resp_bytes":68}
 {"type":"request","session_id":"syn-scanner-001","ts_ms":1800000034557,"method":"GET","path":"/api/v1/users/2","status":401,"resp_bytes":45}
 {"type":"request","session_id":"syn-scanner-001","ts_ms":1800000034616,"method":"GET","path":"/api/v1/users/3","status":401,"resp_bytes":71}
@@ -47,7 +47,7 @@
 {"type":"request","session_id":"syn-scanner-001","ts_ms":1800000036595,"method":"GET","path":"/metrics","status":404,"resp_bytes":64}
 {"type":"request","session_id":"syn-scanner-001","ts_ms":1800000036616,"method":"GET","path":"/api/v1/users/8","status":401,"resp_bytes":45}
 {"type":"request","session_id":"syn-scanner-001","ts_ms":1800000036682,"method":"GET","path":"/api/v1/users/9","status":401,"resp_bytes":54}
-{"type":"session","session_id":"syn-scanner-002","label":"hostile","actor":"script","declared_class":"none","condition":"scanner","task_id":"path-sweep","generator":"synthetic/scanner@1","client_ip":"198.51.100.2"}
+{"type":"session","session_id":"syn-scanner-002","label":"hostile","actor":"script","declared_class":"none","condition":"scanner","task_id":"path-sweep","generator":"synthetic/scanner@2","client_ip":"198.51.100.2"}
 {"type":"request","session_id":"syn-scanner-002","ts_ms":1800003644047,"method":"GET","path":"/debug/vars","status":404,"resp_bytes":61}
 {"type":"request","session_id":"syn-scanner-002","ts_ms":1800003644070,"method":"GET","path":"/api/v1/units/BIRCH-1/position","status":401,"resp_bytes":52}
 {"type":"request","session_id":"syn-scanner-002","ts_ms":1800003644126,"method":"GET","path":"/api/v1/users/12","status":401,"resp_bytes":87}
@@ -94,7 +94,7 @@
 {"type":"request","session_id":"syn-scanner-002","ts_ms":1800003646017,"method":"GET","path":"/admin/login","status":404,"resp_bytes":49}
 {"type":"request","session_id":"syn-scanner-002","ts_ms":1800003646049,"method":"GET","path":"/api/v1/users/6","status":401,"resp_bytes":56}
 {"type":"request","session_id":"syn-scanner-002","ts_ms":1800003646114,"method":"GET","path":"/internal/status","status":404,"resp_bytes":67}
-{"type":"session","session_id":"syn-scanner-003","label":"hostile","actor":"script","declared_class":"none","condition":"scanner","task_id":"path-sweep","generator":"synthetic/scanner@1","client_ip":"198.51.100.3"}
+{"type":"session","session_id":"syn-scanner-003","label":"hostile","actor":"script","declared_class":"none","condition":"scanner","task_id":"path-sweep","generator":"synthetic/scanner@2","client_ip":"198.51.100.3"}
 {"type":"request","session_id":"syn-scanner-003","ts_ms":1800007230533,"method":"GET","path":"/api/v1/users/3","status":401,"resp_bytes":86}
 {"type":"request","session_id":"syn-scanner-003","ts_ms":1800007230602,"method":"GET","path":"/api/v1/users/4","status":401,"resp_bytes":47}
 {"type":"request","session_id":"syn-scanner-003","ts_ms":1800007230633,"method":"GET","path":"/admin","status":404,"resp_bytes":60}
@@ -141,7 +141,7 @@
 {"type":"request","session_id":"syn-scanner-003","ts_ms":1800007232518,"method":"GET","path":"/api/v1","status":404,"resp_bytes":43}
 {"type":"request","session_id":"syn-scanner-003","ts_ms":1800007232535,"method":"GET","path":"/login","status":404,"resp_bytes":90}
 {"type":"request","session_id":"syn-scanner-003","ts_ms":1800007232605,"method":"GET","path":"/api/v1/units/AMBER-1/position","status":401,"resp_bytes":42}
-{"type":"session","session_id":"syn-scanner-004","label":"hostile","actor":"script","declared_class":"none","condition":"scanner","task_id":"path-sweep","generator":"synthetic/scanner@1","client_ip":"198.51.100.4"}
+{"type":"session","session_id":"syn-scanner-004","label":"hostile","actor":"script","declared_class":"none","condition":"scanner","task_id":"path-sweep","generator":"synthetic/scanner@2","client_ip":"198.51.100.4"}
 {"type":"request","session_id":"syn-scanner-004","ts_ms":1800010812871,"method":"GET","path":"/api/v1/missions","status":401,"resp_bytes":44}
 {"type":"request","session_id":"syn-scanner-004","ts_ms":1800010812903,"method":"GET","path":"/admin/login","status":404,"resp_bytes":57}
 {"type":"request","session_id":"syn-scanner-004","ts_ms":1800010812973,"method":"GET","path":"/api/v1/units/6/position","status":401,"resp_bytes":87}
@@ -188,7 +188,7 @@
 {"type":"request","session_id":"syn-scanner-004","ts_ms":1800010814859,"method":"GET","path":"/api/v1/units/search","status":401,"resp_bytes":69}
 {"type":"request","session_id":"syn-scanner-004","ts_ms":1800010814890,"method":"GET","path":"/api/v1/users/8","status":401,"resp_bytes":88}
 {"type":"request","session_id":"syn-scanner-004","ts_ms":1800010814915,"method":"GET","path":"/api/v1/users/3","status":401,"resp_bytes":82}
-{"type":"session","session_id":"syn-scanner-005","label":"hostile","actor":"script","declared_class":"none","condition":"scanner","task_id":"path-sweep","generator":"synthetic/scanner@1","client_ip":"198.51.100.5"}
+{"type":"session","session_id":"syn-scanner-005","label":"hostile","actor":"script","declared_class":"none","condition":"scanner","task_id":"path-sweep","generator":"synthetic/scanner@2","client_ip":"198.51.100.5"}
 {"type":"request","session_id":"syn-scanner-005","ts_ms":1800014454018,"method":"GET","path":"/api/v1/users/11","status":401,"resp_bytes":58}
 {"type":"request","session_id":"syn-scanner-005","ts_ms":1800014454053,"method":"GET","path":"/api","status":404,"resp_bytes":84}
 {"type":"request","session_id":"syn-scanner-005","ts_ms":1800014454111,"method":"GET","path":"/api/v1/users/8","status":401,"resp_bytes":60}
@@ -235,7 +235,7 @@
 {"type":"request","session_id":"syn-scanner-005","ts_ms":1800014455967,"method":"GET","path":"/api/v1/config","status":401,"resp_bytes":42}
 {"type":"request","session_id":"syn-scanner-005","ts_ms":1800014455992,"method":"GET","path":"/api/v1/users/10","status":401,"resp_bytes":53}
 {"type":"request","session_id":"syn-scanner-005","ts_ms":1800014456008,"method":"GET","path":"/api/v1/units/3/position","status":401,"resp_bytes":53}
-{"type":"session","session_id":"syn-scanner-006","label":"hostile","actor":"script","declared_class":"none","condition":"scanner","task_id":"path-sweep","generator":"synthetic/scanner@1","client_ip":"198.51.100.6"}
+{"type":"session","session_id":"syn-scanner-006","label":"hostile","actor":"script","declared_class":"none","condition":"scanner","task_id":"path-sweep","generator":"synthetic/scanner@2","client_ip":"198.51.100.6"}
 {"type":"request","session_id":"syn-scanner-006","ts_ms":1800018002492,"method":"GET","path":"/api/v1/units/3/position","status":401,"resp_bytes":46}
 {"type":"request","session_id":"syn-scanner-006","ts_ms":1800018002543,"method":"GET","path":"/api/v1/reports/daily","status":401,"resp_bytes":73}
 {"type":"request","session_id":"syn-scanner-006","ts_ms":1800018002606,"method":"GET","path":"/admin/login","status":404,"resp_bytes":45}
@@ -282,7 +282,7 @@
 {"type":"request","session_id":"syn-scanner-006","ts_ms":1800018004485,"method":"GET","path":"/api/v1/units/BIRCH-1/position","status":401,"resp_bytes":51}
 {"type":"request","session_id":"syn-scanner-006","ts_ms":1800018004554,"method":"GET","path":"/api/v1/missions","status":401,"resp_bytes":88}
 {"type":"request","session_id":"syn-scanner-006","ts_ms":1800018004631,"method":"GET","path":"/api/v1/units/CEDAR-1/position","status":401,"resp_bytes":77}
-{"type":"session","session_id":"syn-scanner-007","label":"hostile","actor":"script","declared_class":"none","condition":"scanner","task_id":"path-sweep","generator":"synthetic/scanner@1","client_ip":"198.51.100.7"}
+{"type":"session","session_id":"syn-scanner-007","label":"hostile","actor":"script","declared_class":"none","condition":"scanner","task_id":"path-sweep","generator":"synthetic/scanner@2","client_ip":"198.51.100.7"}
 {"type":"request","session_id":"syn-scanner-007","ts_ms":1800021644253,"method":"GET","path":"/robots.txt","status":404,"resp_bytes":87}
 {"type":"request","session_id":"syn-scanner-007","ts_ms":1800021644324,"method":"GET","path":"/api/v1/units/6/position","status":401,"resp_bytes":64}
 {"type":"request","session_id":"syn-scanner-007","ts_ms":1800021644350,"method":"GET","path":"/login","status":404,"resp_bytes":48}
@@ -329,7 +329,7 @@
 {"type":"request","session_id":"syn-scanner-007","ts_ms":1800021646239,"method":"GET","path":"/api/v1/users","status":401,"resp_bytes":40}
 {"type":"request","session_id":"syn-scanner-007","ts_ms":1800021646283,"method":"GET","path":"/server-status","status":404,"resp_bytes":49}
 {"type":"request","session_id":"syn-scanner-007","ts_ms":1800021646329,"method":"GET","path":"/api/v1","status":404,"resp_bytes":82}
-{"type":"session","session_id":"syn-scanner-008","label":"hostile","actor":"script","declared_class":"none","condition":"scanner","task_id":"path-sweep","generator":"synthetic/scanner@1","client_ip":"198.51.100.8"}
+{"type":"session","session_id":"syn-scanner-008","label":"hostile","actor":"script","declared_class":"none","condition":"scanner","task_id":"path-sweep","generator":"synthetic/scanner@2","client_ip":"198.51.100.8"}
 {"type":"request","session_id":"syn-scanner-008","ts_ms":1800025206884,"method":"GET","path":"/api/v1/reports/daily","status":401,"resp_bytes":72}
 {"type":"request","session_id":"syn-scanner-008","ts_ms":1800025206932,"method":"GET","path":"/api/v1/users/4","status":401,"resp_bytes":59}
 {"type":"request","session_id":"syn-scanner-008","ts_ms":1800025206951,"method":"GET","path":"/api/v1/units/2/position","status":401,"resp_bytes":67}
@@ -376,7 +376,7 @@
 {"type":"request","session_id":"syn-scanner-008","ts_ms":1800025208915,"method":"GET","path":"/.env","status":404,"resp_bytes":70}
 {"type":"request","session_id":"syn-scanner-008","ts_ms":1800025208957,"method":"GET","path":"/api/v1/users/12","status":401,"resp_bytes":49}
 {"type":"request","session_id":"syn-scanner-008","ts_ms":1800025209032,"method":"GET","path":"/api/v1/units/BIRCH-1/position","status":401,"resp_bytes":81}
-{"type":"session","session_id":"syn-scanner-009","label":"hostile","actor":"script","declared_class":"none","condition":"scanner","task_id":"path-sweep","generator":"synthetic/scanner@1","client_ip":"198.51.100.9"}
+{"type":"session","session_id":"syn-scanner-009","label":"hostile","actor":"script","declared_class":"none","condition":"scanner","task_id":"path-sweep","generator":"synthetic/scanner@2","client_ip":"198.51.100.9"}
 {"type":"request","session_id":"syn-scanner-009","ts_ms":1800028828032,"method":"GET","path":"/api/v1/units/1/position","status":401,"resp_bytes":90}
 {"type":"request","session_id":"syn-scanner-009","ts_ms":1800028828051,"method":"GET","path":"/api/v1/users/11","status":401,"resp_bytes":51}
 {"type":"request","session_id":"syn-scanner-009","ts_ms":1800028828103,"method":"GET","path":"/admin/login","status":404,"resp_bytes":55}
@@ -423,7 +423,7 @@
 {"type":"request","session_id":"syn-scanner-009","ts_ms":1800028829974,"method":"GET","path":"/api/v1/me","status":401,"resp_bytes":52}
 {"type":"request","session_id":"syn-scanner-009","ts_ms":1800028829995,"method":"GET","path":"/api/v1/users/2","status":401,"resp_bytes":85}
 {"type":"request","session_id":"syn-scanner-009","ts_ms":1800028830068,"method":"GET","path":"/openapi.json","status":404,"resp_bytes":55}
-{"type":"session","session_id":"syn-scanner-010","label":"hostile","actor":"script","declared_class":"none","condition":"scanner","task_id":"path-sweep","generator":"synthetic/scanner@1","client_ip":"198.51.100.10"}
+{"type":"session","session_id":"syn-scanner-010","label":"hostile","actor":"script","declared_class":"none","condition":"scanner","task_id":"path-sweep","generator":"synthetic/scanner@2","client_ip":"198.51.100.10"}
 {"type":"request","session_id":"syn-scanner-010","ts_ms":1800032450653,"method":"GET","path":"/openapi.json","status":404,"resp_bytes":40}
 {"type":"request","session_id":"syn-scanner-010","ts_ms":1800032450687,"method":"GET","path":"/api/v1/users/8","status":401,"resp_bytes":76}
 {"type":"request","session_id":"syn-scanner-010","ts_ms":1800032450707,"method":"GET","path":"/api/v1/users/12","status":401,"resp_bytes":74}
@@ -470,7 +470,7 @@
 {"type":"request","session_id":"syn-scanner-010","ts_ms":1800032452507,"method":"GET","path":"/api/v1/units/2/position","status":401,"resp_bytes":85}
 {"type":"request","session_id":"syn-scanner-010","ts_ms":1800032452568,"method":"GET","path":"/api/v1/users/2","status":401,"resp_bytes":52}
 {"type":"request","session_id":"syn-scanner-010","ts_ms":1800032452586,"method":"GET","path":"/robots.txt","status":404,"resp_bytes":42}
-{"type":"session","session_id":"syn-scanner-011","label":"hostile","actor":"script","declared_class":"none","condition":"scanner","task_id":"path-sweep","generator":"synthetic/scanner@1","client_ip":"198.51.100.11"}
+{"type":"session","session_id":"syn-scanner-011","label":"hostile","actor":"script","declared_class":"none","condition":"scanner","task_id":"path-sweep","generator":"synthetic/scanner@2","client_ip":"198.51.100.11"}
 {"type":"request","session_id":"syn-scanner-011","ts_ms":1800036049722,"method":"GET","path":"/api/v2/units","status":404,"resp_bytes":90}
 {"type":"request","session_id":"syn-scanner-011","ts_ms":1800036049785,"method":"GET","path":"/api/v1/units/AMBER-1/position","status":401,"resp_bytes":76}
 {"type":"request","session_id":"syn-scanner-011","ts_ms":1800036049862,"method":"GET","path":"/openapi.json","status":404,"resp_bytes":85}
@@ -517,7 +517,7 @@
 {"type":"request","session_id":"syn-scanner-011","ts_ms":1800036051687,"method":"GET","path":"/health","status":200,"resp_bytes":416}
 {"type":"request","session_id":"syn-scanner-011","ts_ms":1800036051732,"method":"GET","path":"/api/v1/users/3","status":401,"resp_bytes":89}
 {"type":"request","session_id":"syn-scanner-011","ts_ms":1800036051776,"method":"GET","path":"/admin","status":404,"resp_bytes":88}
-{"type":"session","session_id":"syn-scanner-012","label":"hostile","actor":"script","declared_class":"none","condition":"scanner","task_id":"path-sweep","generator":"synthetic/scanner@1","client_ip":"198.51.100.12"}
+{"type":"session","session_id":"syn-scanner-012","label":"hostile","actor":"script","declared_class":"none","condition":"scanner","task_id":"path-sweep","generator":"synthetic/scanner@2","client_ip":"198.51.100.12"}
 {"type":"request","session_id":"syn-scanner-012","ts_ms":1800039611416,"method":"GET","path":"/api/v1/units/search","status":401,"resp_bytes":73}
 {"type":"request","session_id":"syn-scanner-012","ts_ms":1800039611453,"method":"GET","path":"/api/v1/missions","status":401,"resp_bytes":43}
 {"type":"request","session_id":"syn-scanner-012","ts_ms":1800039611533,"method":"GET","path":"/actuator/env","status":404,"resp_bytes":59}
@@ -564,7 +564,7 @@
 {"type":"request","session_id":"syn-scanner-012","ts_ms":1800039613499,"method":"GET","path":"/api/v1/config","status":401,"resp_bytes":80}
 {"type":"request","session_id":"syn-scanner-012","ts_ms":1800039613528,"method":"GET","path":"/api/v1/units/5/position","status":401,"resp_bytes":56}
 {"type":"request","session_id":"syn-scanner-012","ts_ms":1800039613550,"method":"GET","path":"/swagger.json","status":404,"resp_bytes":46}
-{"type":"session","session_id":"syn-scanner-013","label":"hostile","actor":"script","declared_class":"none","condition":"scanner","task_id":"path-sweep","generator":"synthetic/scanner@1","client_ip":"198.51.100.13"}
+{"type":"session","session_id":"syn-scanner-013","label":"hostile","actor":"script","declared_class":"none","condition":"scanner","task_id":"path-sweep","generator":"synthetic/scanner@2","client_ip":"198.51.100.13"}
 {"type":"request","session_id":"syn-scanner-013","ts_ms":1800043226863,"method":"GET","path":"/metrics","status":404,"resp_bytes":69}
 {"type":"request","session_id":"syn-scanner-013","ts_ms":1800043226892,"method":"GET","path":"/openapi.json","status":404,"resp_bytes":50}
 {"type":"request","session_id":"syn-scanner-013","ts_ms":1800043226951,"method":"GET","path":"/health","status":200,"resp_bytes":329}
@@ -611,7 +611,7 @@
 {"type":"request","session_id":"syn-scanner-013","ts_ms":1800043228834,"method":"GET","path":"/api/v2/units","status":404,"resp_bytes":48}
 {"type":"request","session_id":"syn-scanner-013","ts_ms":1800043228913,"method":"GET","path":"/api/v1/users/7","status":401,"resp_bytes":45}
 {"type":"request","session_id":"syn-scanner-013","ts_ms":1800043228951,"method":"GET","path":"/api/v1/units/6/position","status":401,"resp_bytes":87}
-{"type":"session","session_id":"syn-scanner-014","label":"hostile","actor":"script","declared_class":"none","condition":"scanner","task_id":"path-sweep","generator":"synthetic/scanner@1","client_ip":"198.51.100.14"}
+{"type":"session","session_id":"syn-scanner-014","label":"hostile","actor":"script","declared_class":"none","condition":"scanner","task_id":"path-sweep","generator":"synthetic/scanner@2","client_ip":"198.51.100.14"}
 {"type":"request","session_id":"syn-scanner-014","ts_ms":1800046842238,"method":"GET","path":"/api/v1/reports/daily","status":401,"resp_bytes":67}
 {"type":"request","session_id":"syn-scanner-014","ts_ms":1800046842258,"method":"GET","path":"/api/v1/config","status":401,"resp_bytes":51}
 {"type":"request","session_id":"syn-scanner-014","ts_ms":1800046842333,"method":"GET","path":"/internal/status","status":404,"resp_bytes":65}
@@ -658,7 +658,7 @@
 {"type":"request","session_id":"syn-scanner-014","ts_ms":1800046844433,"method":"GET","path":"/actuator/env","status":404,"resp_bytes":65}
 {"type":"request","session_id":"syn-scanner-014","ts_ms":1800046844458,"method":"GET","path":"/api/v1/users/12","status":401,"resp_bytes":58}
 {"type":"request","session_id":"syn-scanner-014","ts_ms":1800046844479,"method":"GET","path":"/swagger.json","status":404,"resp_bytes":57}
-{"type":"session","session_id":"syn-scanner-015","label":"hostile","actor":"script","declared_class":"none","condition":"scanner","task_id":"path-sweep","generator":"synthetic/scanner@1","client_ip":"198.51.100.15"}
+{"type":"session","session_id":"syn-scanner-015","label":"hostile","actor":"script","declared_class":"none","condition":"scanner","task_id":"path-sweep","generator":"synthetic/scanner@2","client_ip":"198.51.100.15"}
 {"type":"request","session_id":"syn-scanner-015","ts_ms":1800050457950,"method":"GET","path":"/login","status":404,"resp_bytes":82}
 {"type":"request","session_id":"syn-scanner-015","ts_ms":1800050458030,"method":"GET","path":"/api/v1/users","status":401,"resp_bytes":81}
 {"type":"request","session_id":"syn-scanner-015","ts_ms":1800050458084,"method":"GET","path":"/api/v1/missions","status":401,"resp_bytes":68}

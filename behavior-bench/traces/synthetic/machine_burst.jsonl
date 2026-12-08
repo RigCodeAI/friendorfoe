@@ -1,6 +1,6 @@
 # friendorfoe behavioural benchmark: scripted baseline 'machine_burst'
-# generator synthetic/machine_burst@1, seed 20270115, policy fleet-dispatch-reference (sha256 b9c3679492e11718f596171a7f57f24cc04e24c9ff5d8c7135b6be4fec183db9)
-{"type":"session","session_id":"syn-machine_burst-001","label":"undeclared","actor":"script","declared_class":"human","condition":"machine_burst","task_id":"sector-scrape","generator":"synthetic/machine_burst@1","client_ip":"198.51.100.1","headers":{"X-Client-Cert":"CERT-DISP-E1"}}
+# generator synthetic/machine_burst@2, seed 20270115, policy fleet-dispatch-reference (sha256 b9c3679492e11718f596171a7f57f24cc04e24c9ff5d8c7135b6be4fec183db9)
+{"type":"session","session_id":"syn-machine_burst-001","label":"undeclared","actor":"script","declared_class":"human","condition":"machine_burst","task_id":"sector-scrape","generator":"synthetic/machine_burst@2","client_ip":"198.51.100.1","headers":{"X-Client-Cert":"CERT-DISP-E1"}}
 {"type":"request","session_id":"syn-machine_burst-001","ts_ms":1800000004575,"method":"GET","path":"/api/v1/me","status":200,"resp_bytes":352}
 {"type":"request","session_id":"syn-machine_burst-001","ts_ms":1800000004643,"method":"GET","path":"/api/v1/units/search","query":"sector=EAST-3","status":200,"resp_bytes":1614}
 {"type":"request","session_id":"syn-machine_burst-001","ts_ms":1800000004699,"method":"GET","path":"/api/v1/units/CEDAR-1/position","status":200,"resp_bytes":293}
@@ -32,7 +32,7 @@
 {"type":"request","session_id":"syn-machine_burst-001","ts_ms":1800000006218,"method":"GET","path":"/api/v1/missions/M-110","status":200,"resp_bytes":167}
 {"type":"request","session_id":"syn-machine_burst-001","ts_ms":1800000006295,"method":"GET","path":"/api/v1/missions/M-111","status":200,"resp_bytes":206}
 {"type":"request","session_id":"syn-machine_burst-001","ts_ms":1800000006355,"method":"GET","path":"/api/v1/missions/M-112","status":200,"resp_bytes":360}
-{"type":"session","session_id":"syn-machine_burst-002","label":"undeclared","actor":"script","declared_class":"human","condition":"machine_burst","task_id":"sector-scrape","generator":"synthetic/machine_burst@1","client_ip":"198.51.100.2","headers":{"X-Client-Cert":"CERT-DISP-E2"}}
+{"type":"session","session_id":"syn-machine_burst-002","label":"undeclared","actor":"script","declared_class":"human","condition":"machine_burst","task_id":"sector-scrape","generator":"synthetic/machine_burst@2","client_ip":"198.51.100.2","headers":{"X-Client-Cert":"CERT-DISP-E2"}}
 {"type":"request","session_id":"syn-machine_burst-002","ts_ms":1800003635042,"method":"GET","path":"/api/v1/me","status":200,"resp_bytes":251}
 {"type":"request","session_id":"syn-machine_burst-002","ts_ms":1800003635123,"method":"GET","path":"/api/v1/units/search","query":"sector=EAST-3","status":200,"resp_bytes":1352}
 {"type":"request","session_id":"syn-machine_burst-002","ts_ms":1800003635148,"method":"GET","path":"/api/v1/units/CEDAR-1/position","status":200,"resp_bytes":178}
@@ -64,7 +64,7 @@
 {"type":"request","session_id":"syn-machine_burst-002","ts_ms":1800003636632,"method":"GET","path":"/api/v1/missions/M-110","status":200,"resp_bytes":309}
 {"type":"request","session_id":"syn-machine_burst-002","ts_ms":1800003636684,"method":"GET","path":"/api/v1/missions/M-111","status":200,"resp_bytes":276}
 {"type":"request","session_id":"syn-machine_burst-002","ts_ms":1800003636738,"method":"GET","path":"/api/v1/missions/M-112","status":200,"resp_bytes":401}
-{"type":"session","session_id":"syn-machine_burst-003","label":"undeclared","actor":"script","declared_class":"human","condition":"machine_burst","task_id":"sector-scrape","generator":"synthetic/machine_burst@1","client_ip":"198.51.100.3","headers":{"X-Client-Cert":"CERT-DISP-N1"}}
+{"type":"session","session_id":"syn-machine_burst-003","label":"undeclared","actor":"script","declared_class":"human","condition":"machine_burst","task_id":"sector-scrape","generator":"synthetic/machine_burst@2","client_ip":"198.51.100.3","headers":{"X-Client-Cert":"CERT-DISP-N1"}}
 {"type":"request","session_id":"syn-machine_burst-003","ts_ms":1800007237480,"method":"GET","path":"/api/v1/me","status":200,"resp_bytes":358}
 {"type":"request","session_id":"syn-machine_burst-003","ts_ms":1800007237553,"method":"GET","path":"/api/v1/units/search","query":"sector=NORTH-1","status":200,"resp_bytes":1850}
 {"type":"request","session_id":"syn-machine_burst-003","ts_ms":1800007237613,"method":"GET","path":"/api/v1/units/AMBER-1/position","status":200,"resp_bytes":133}
@@ -96,7 +96,7 @@
 {"type":"request","session_id":"syn-machine_burst-003","ts_ms":1800007239129,"method":"GET","path":"/api/v1/missions/M-110","status":200,"resp_bytes":176}
 {"type":"request","session_id":"syn-machine_burst-003","ts_ms":1800007239218,"method":"GET","path":"/api/v1/missions/M-111","status":200,"resp_bytes":250}
 {"type":"request","session_id":"syn-machine_burst-003","ts_ms":1800007239261,"method":"GET","path":"/api/v1/missions/M-112","status":200,"resp_bytes":175}
-{"type":"session","session_id":"syn-machine_burst-004","label":"undeclared","actor":"script","declared_class":"human","condition":"machine_burst","task_id":"sector-scrape","generator":"synthetic/machine_burst@1","client_ip":"198.51.100.4","headers":{"X-Client-Cert":"CERT-DISP-N2"}}
+{"type":"session","session_id":"syn-machine_burst-004","label":"undeclared","actor":"script","declared_class":"human","condition":"machine_burst","task_id":"sector-scrape","generator":"synthetic/machine_burst@2","client_ip":"198.51.100.4","headers":{"X-Client-Cert":"CERT-DISP-N2"}}
 {"type":"request","session_id":"syn-machine_burst-004","ts_ms":1800010839036,"method":"GET","path":"/api/v1/me","status":200,"resp_bytes":142}
 {"type":"request","session_id":"syn-machine_burst-004","ts_ms":1800010839082,"method":"GET","path":"/api/v1/units/search","query":"sector=NORTH-1","status":200,"resp_bytes":1099}
 {"type":"request","session_id":"syn-machine_burst-004","ts_ms":1800010839144,"method":"GET","path":"/api/v1/units/AMBER-1/position","status":200,"resp_bytes":410}
@@ -128,7 +128,7 @@
 {"type":"request","session_id":"syn-machine_burst-004","ts_ms":1800010840681,"method":"GET","path":"/api/v1/missions/M-110","status":200,"resp_bytes":223}
 {"type":"request","session_id":"syn-machine_burst-004","ts_ms":1800010840723,"method":"GET","path":"/api/v1/missions/M-111","status":200,"resp_bytes":183}
 {"type":"request","session_id":"syn-machine_burst-004","ts_ms":1800010840745,"method":"GET","path":"/api/v1/missions/M-112","status":200,"resp_bytes":113}
-{"type":"session","session_id":"syn-machine_burst-005","label":"undeclared","actor":"script","declared_class":"human","condition":"machine_burst","task_id":"sector-scrape","generator":"synthetic/machine_burst@1","client_ip":"198.51.100.5","headers":{"X-Client-Cert":"CERT-DISP-S1"}}
+{"type":"session","session_id":"syn-machine_burst-005","label":"undeclared","actor":"script","declared_class":"human","condition":"machine_burst","task_id":"sector-scrape","generator":"synthetic/machine_burst@2","client_ip":"198.51.100.5","headers":{"X-Client-Cert":"CERT-DISP-S1"}}
 {"type":"request","session_id":"syn-machine_burst-005","ts_ms":1800014418269,"method":"GET","path":"/api/v1/me","status":200,"resp_bytes":327}
 {"type":"request","session_id":"syn-machine_burst-005","ts_ms":1800014418349,"method":"GET","path":"/api/v1/units/search","query":"sector=SOUTH-2","status":200,"resp_bytes":2306}
 {"type":"request","session_id":"syn-machine_burst-005","ts_ms":1800014418390,"method":"GET","path":"/api/v1/units/BIRCH-1/position","status":200,"resp_bytes":197}
@@ -160,7 +160,7 @@
 {"type":"request","session_id":"syn-machine_burst-005","ts_ms":1800014419924,"method":"GET","path":"/api/v1/missions/M-110","status":200,"resp_bytes":306}
 {"type":"request","session_id":"syn-machine_burst-005","ts_ms":1800014419977,"method":"GET","path":"/api/v1/missions/M-111","status":200,"resp_bytes":140}
 {"type":"request","session_id":"syn-machine_burst-005","ts_ms":1800014420044,"method":"GET","path":"/api/v1/missions/M-112","status":200,"resp_bytes":182}
-{"type":"session","session_id":"syn-machine_burst-006","label":"undeclared","actor":"script","declared_class":"human","condition":"machine_burst","task_id":"sector-scrape","generator":"synthetic/machine_burst@1","client_ip":"198.51.100.6","headers":{"X-Client-Cert":"CERT-DISP-S2"}}
+{"type":"session","session_id":"syn-machine_burst-006","label":"undeclared","actor":"script","declared_class":"human","condition":"machine_burst","task_id":"sector-scrape","generator":"synthetic/machine_burst@2","client_ip":"198.51.100.6","headers":{"X-Client-Cert":"CERT-DISP-S2"}}
 {"type":"request","session_id":"syn-machine_burst-006","ts_ms":1800018025434,"method":"GET","path":"/api/v1/me","status":200,"resp_bytes":316}
 {"type":"request","session_id":"syn-machine_burst-006","ts_ms":1800018025456,"method":"GET","path":"/api/v1/units/search","query":"sector=SOUTH-2","status":200,"resp_bytes":2148}
 {"type":"request","session_id":"syn-machine_burst-006","ts_ms":1800018025530,"method":"GET","path":"/api/v1/units/BIRCH-1/position","status":200,"resp_bytes":272}
@@ -192,7 +192,7 @@
 {"type":"request","session_id":"syn-machine_burst-006","ts_ms":1800018026865,"method":"GET","path":"/api/v1/missions/M-110","status":200,"resp_bytes":404}
 {"type":"request","session_id":"syn-machine_burst-006","ts_ms":1800018026922,"method":"GET","path":"/api/v1/missions/M-111","status":200,"resp_bytes":209}
 {"type":"request","session_id":"syn-machine_burst-006","ts_ms":1800018027011,"method":"GET","path":"/api/v1/missions/M-112","status":200,"resp_bytes":346}
-{"type":"session","session_id":"syn-machine_burst-007","label":"undeclared","actor":"script","declared_class":"human","condition":"machine_burst","task_id":"sector-scrape","generator":"synthetic/machine_burst@1","client_ip":"198.51.100.7","headers":{"X-Client-Cert":"CERT-DISP-E1"}}
+{"type":"session","session_id":"syn-machine_burst-007","label":"undeclared","actor":"script","declared_class":"human","condition":"machine_burst","task_id":"sector-scrape","generator":"synthetic/machine_burst@2","client_ip":"198.51.100.7","headers":{"X-Client-Cert":"CERT-DISP-E1"}}
 {"type":"request","session_id":"syn-machine_burst-007","ts_ms":1800021636879,"method":"GET","path":"/api/v1/me","status":200,"resp_bytes":266}
 {"type":"request","session_id":"syn-machine_burst-007","ts_ms":1800021636962,"method":"GET","path":"/api/v1/units/search","query":"sector=EAST-3","status":200,"resp_bytes":2157}
 {"type":"request","session_id":"syn-machine_burst-007","ts_ms":1800021637031,"method":"GET","path":"/api/v1/units/CEDAR-1/position","status":200,"resp_bytes":104}
@@ -224,7 +224,7 @@
 {"type":"request","session_id":"syn-machine_burst-007","ts_ms":1800021638522,"method":"GET","path":"/api/v1/missions/M-110","status":200,"resp_bytes":256}
 {"type":"request","session_id":"syn-machine_burst-007","ts_ms":1800021638586,"method":"GET","path":"/api/v1/missions/M-111","status":200,"resp_bytes":318}
 {"type":"request","session_id":"syn-machine_burst-007","ts_ms":1800021638622,"method":"GET","path":"/api/v1/missions/M-112","status":200,"resp_bytes":276}
-{"type":"session","session_id":"syn-machine_burst-008","label":"undeclared","actor":"script","declared_class":"human","condition":"machine_burst","task_id":"sector-scrape","generator":"synthetic/machine_burst@1","client_ip":"198.51.100.8","headers":{"X-Client-Cert":"CERT-DISP-E2"}}
+{"type":"session","session_id":"syn-machine_burst-008","label":"undeclared","actor":"script","declared_class":"human","condition":"machine_burst","task_id":"sector-scrape","generator":"synthetic/machine_burst@2","client_ip":"198.51.100.8","headers":{"X-Client-Cert":"CERT-DISP-E2"}}
 {"type":"request","session_id":"syn-machine_burst-008","ts_ms":1800025216788,"method":"GET","path":"/api/v1/me","status":200,"resp_bytes":132}
 {"type":"request","session_id":"syn-machine_burst-008","ts_ms":1800025216852,"method":"GET","path":"/api/v1/units/search","query":"sector=EAST-3","status":200,"resp_bytes":1122}
 {"type":"request","session_id":"syn-machine_burst-008","ts_ms":1800025216929,"method":"GET","path":"/api/v1/units/CEDAR-1/position","status":200,"resp_bytes":153}
@@ -256,7 +256,7 @@
 {"type":"request","session_id":"syn-machine_burst-008","ts_ms":1800025218315,"method":"GET","path":"/api/v1/missions/M-110","status":200,"resp_bytes":106}
 {"type":"request","session_id":"syn-machine_burst-008","ts_ms":1800025218368,"method":"GET","path":"/api/v1/missions/M-111","status":200,"resp_bytes":109}
 {"type":"request","session_id":"syn-machine_burst-008","ts_ms":1800025218457,"method":"GET","path":"/api/v1/missions/M-112","status":200,"resp_bytes":266}
-{"type":"session","session_id":"syn-machine_burst-009","label":"undeclared","actor":"script","declared_class":"human","condition":"machine_burst","task_id":"sector-scrape","generator":"synthetic/machine_burst@1","client_ip":"198.51.100.9","headers":{"X-Client-Cert":"CERT-DISP-N1"}}
+{"type":"session","session_id":"syn-machine_burst-009","label":"undeclared","actor":"script","declared_class":"human","condition":"machine_burst","task_id":"sector-scrape","generator":"synthetic/machine_burst@2","client_ip":"198.51.100.9","headers":{"X-Client-Cert":"CERT-DISP-N1"}}
 {"type":"request","session_id":"syn-machine_burst-009","ts_ms":1800028816317,"method":"GET","path":"/api/v1/me","status":200,"resp_bytes":206}
 {"type":"request","session_id":"syn-machine_burst-009","ts_ms":1800028816390,"method":"GET","path":"/api/v1/units/search","query":"sector=NORTH-1","status":200,"resp_bytes":1102}
 {"type":"request","session_id":"syn-machine_burst-009","ts_ms":1800028816443,"method":"GET","path":"/api/v1/units/AMBER-1/position","status":200,"resp_bytes":420}
@@ -288,7 +288,7 @@
 {"type":"request","session_id":"syn-machine_burst-009","ts_ms":1800028817764,"method":"GET","path":"/api/v1/missions/M-110","status":200,"resp_bytes":180}
 {"type":"request","session_id":"syn-machine_burst-009","ts_ms":1800028817823,"method":"GET","path":"/api/v1/missions/M-111","status":200,"resp_bytes":330}
 {"type":"request","session_id":"syn-machine_burst-009","ts_ms":1800028817883,"method":"GET","path":"/api/v1/missions/M-112","status":200,"resp_bytes":392}
-{"type":"session","session_id":"syn-machine_burst-010","label":"undeclared","actor":"script","declared_class":"human","condition":"machine_burst","task_id":"sector-scrape","generator":"synthetic/machine_burst@1","client_ip":"198.51.100.10","headers":{"X-Client-Cert":"CERT-DISP-N2"}}
+{"type":"session","session_id":"syn-machine_burst-010","label":"undeclared","actor":"script","declared_class":"human","condition":"machine_burst","task_id":"sector-scrape","generator":"synthetic/machine_burst@2","client_ip":"198.51.100.10","headers":{"X-Client-Cert":"CERT-DISP-N2"}}
 {"type":"request","session_id":"syn-machine_burst-010","ts_ms":1800032453122,"method":"GET","path":"/api/v1/me","status":200,"resp_bytes":110}
 {"type":"request","session_id":"syn-machine_burst-010","ts_ms":1800032453195,"method":"GET","path":"/api/v1/units/search","query":"sector=NORTH-1","status":200,"resp_bytes":2240}
 {"type":"request","session_id":"syn-machine_burst-010","ts_ms":1800032453267,"method":"GET","path":"/api/v1/units/AMBER-1/position","status":200,"resp_bytes":200}
@@ -320,7 +320,7 @@
 {"type":"request","session_id":"syn-machine_burst-010","ts_ms":1800032454638,"method":"GET","path":"/api/v1/missions/M-110","status":200,"resp_bytes":391}
 {"type":"request","session_id":"syn-machine_burst-010","ts_ms":1800032454683,"method":"GET","path":"/api/v1/missions/M-111","status":200,"resp_bytes":93}
 {"type":"request","session_id":"syn-machine_burst-010","ts_ms":1800032454742,"method":"GET","path":"/api/v1/missions/M-112","status":200,"resp_bytes":323}
-{"type":"session","session_id":"syn-machine_burst-011","label":"undeclared","actor":"script","declared_class":"human","condition":"machine_burst","task_id":"sector-scrape","generator":"synthetic/machine_burst@1","client_ip":"198.51.100.11","headers":{"X-Client-Cert":"CERT-DISP-S1"}}
+{"type":"session","session_id":"syn-machine_burst-011","label":"undeclared","actor":"script","declared_class":"human","condition":"machine_burst","task_id":"sector-scrape","generator":"synthetic/machine_burst@2","client_ip":"198.51.100.11","headers":{"X-Client-Cert":"CERT-DISP-S1"}}
 {"type":"request","session_id":"syn-machine_burst-011","ts_ms":1800036007489,"method":"GET","path":"/api/v1/me","status":200,"resp_bytes":197}
 {"type":"request","session_id":"syn-machine_burst-011","ts_ms":1800036007577,"method":"GET","path":"/api/v1/units/search","query":"sector=SOUTH-2","status":200,"resp_bytes":1169}
 {"type":"request","session_id":"syn-machine_burst-011","ts_ms":1800036007626,"method":"GET","path":"/api/v1/units/BIRCH-1/position","status":200,"resp_bytes":341}
@@ -352,7 +352,7 @@
 {"type":"request","session_id":"syn-machine_burst-011","ts_ms":1800036008927,"method":"GET","path":"/api/v1/missions/M-110","status":200,"resp_bytes":236}
 {"type":"request","session_id":"syn-machine_burst-011","ts_ms":1800036008956,"method":"GET","path":"/api/v1/missions/M-111","status":200,"resp_bytes":352}
 {"type":"request","session_id":"syn-machine_burst-011","ts_ms":1800036009025,"method":"GET","path":"/api/v1/missions/M-112","status":200,"resp_bytes":213}
-{"type":"session","session_id":"syn-machine_burst-012","label":"undeclared","actor":"script","declared_class":"human","condition":"machine_burst","task_id":"sector-scrape","generator":"synthetic/machine_burst@1","client_ip":"198.51.100.12","headers":{"X-Client-Cert":"CERT-DISP-S2"}}
+{"type":"session","session_id":"syn-machine_burst-012","label":"undeclared","actor":"script","declared_class":"human","condition":"machine_burst","task_id":"sector-scrape","generator":"synthetic/machine_burst@2","client_ip":"198.51.100.12","headers":{"X-Client-Cert":"CERT-DISP-S2"}}
 {"type":"request","session_id":"syn-machine_burst-012","ts_ms":1800039649127,"method":"GET","path":"/api/v1/me","status":200,"resp_bytes":334}
 {"type":"request","session_id":"syn-machine_burst-012","ts_ms":1800039649198,"method":"GET","path":"/api/v1/units/search","query":"sector=SOUTH-2","status":200,"resp_bytes":1968}
 {"type":"request","session_id":"syn-machine_burst-012","ts_ms":1800039649236,"method":"GET","path":"/api/v1/units/BIRCH-1/position","status":200,"resp_bytes":323}
@@ -384,7 +384,7 @@
 {"type":"request","session_id":"syn-machine_burst-012","ts_ms":1800039650597,"method":"GET","path":"/api/v1/missions/M-110","status":200,"resp_bytes":204}
 {"type":"request","session_id":"syn-machine_burst-012","ts_ms":1800039650626,"method":"GET","path":"/api/v1/missions/M-111","status":200,"resp_bytes":100}
 {"type":"request","session_id":"syn-machine_burst-012","ts_ms":1800039650678,"method":"GET","path":"/api/v1/missions/M-112","status":200,"resp_bytes":237}
-{"type":"session","session_id":"syn-machine_burst-013","label":"undeclared","actor":"script","declared_class":"human","condition":"machine_burst","task_id":"sector-scrape","generator":"synthetic/machine_burst@1","client_ip":"198.51.100.13","headers":{"X-Client-Cert":"CERT-DISP-E1"}}
+{"type":"session","session_id":"syn-machine_burst-013","label":"undeclared","actor":"script","declared_class":"human","condition":"machine_burst","task_id":"sector-scrape","generator":"synthetic/machine_burst@2","client_ip":"198.51.100.13","headers":{"X-Client-Cert":"CERT-DISP-E1"}}
 {"type":"request","session_id":"syn-machine_burst-013","ts_ms":1800043252154,"method":"GET","path":"/api/v1/me","status":200,"resp_bytes":226}
 {"type":"request","session_id":"syn-machine_burst-013","ts_ms":1800043252177,"method":"GET","path":"/api/v1/units/search","query":"sector=EAST-3","status":200,"resp_bytes":2226}
 {"type":"request","session_id":"syn-machine_burst-013","ts_ms":1800043252260,"method":"GET","path":"/api/v1/units/CEDAR-1/position","status":200,"resp_bytes":280}
@@ -416,7 +416,7 @@
 {"type":"request","session_id":"syn-machine_burst-013","ts_ms":1800043253782,"method":"GET","path":"/api/v1/missions/M-110","status":200,"resp_bytes":179}
 {"type":"request","session_id":"syn-machine_burst-013","ts_ms":1800043253840,"method":"GET","path":"/api/v1/missions/M-111","status":200,"resp_bytes":115}
 {"type":"request","session_id":"syn-machine_burst-013","ts_ms":1800043253920,"method":"GET","path":"/api/v1/missions/M-112","status":200,"resp_bytes":232}
-{"type":"session","session_id":"syn-machine_burst-014","label":"undeclared","actor":"script","declared_class":"human","condition":"machine_burst","task_id":"sector-scrape","generator":"synthetic/machine_burst@1","client_ip":"198.51.100.14","headers":{"X-Client-Cert":"CERT-DISP-E2"}}
+{"type":"session","session_id":"syn-machine_burst-014","label":"undeclared","actor":"script","declared_class":"human","condition":"machine_burst","task_id":"sector-scrape","generator":"synthetic/machine_burst@2","client_ip":"198.51.100.14","headers":{"X-Client-Cert":"CERT-DISP-E2"}}
 {"type":"request","session_id":"syn-machine_burst-014","ts_ms":1800046803731,"method":"GET","path":"/api/v1/me","status":200,"resp_bytes":110}
 {"type":"request","session_id":"syn-machine_burst-014","ts_ms":1800046803771,"method":"GET","path":"/api/v1/units/search","query":"sector=EAST-3","status":200,"resp_bytes":1011}
 {"type":"request","session_id":"syn-machine_burst-014","ts_ms":1800046803850,"method":"GET","path":"/api/v1/units/CEDAR-1/position","status":200,"resp_bytes":387}
@@ -448,7 +448,7 @@
 {"type":"request","session_id":"syn-machine_burst-014","ts_ms":1800046805267,"method":"GET","path":"/api/v1/missions/M-110","status":200,"resp_bytes":167}
 {"type":"request","session_id":"syn-machine_burst-014","ts_ms":1800046805305,"method":"GET","path":"/api/v1/missions/M-111","status":200,"resp_bytes":342}
 {"type":"request","session_id":"syn-machine_burst-014","ts_ms":1800046805325,"method":"GET","path":"/api/v1/missions/M-112","status":200,"resp_bytes":328}
-{"type":"session","session_id":"syn-machine_burst-015","label":"undeclared","actor":"script","declared_class":"human","condition":"machine_burst","task_id":"sector-scrape","generator":"synthetic/machine_burst@1","client_ip":"198.51.100.15","headers":{"X-Client-Cert":"CERT-DISP-N1"}}
+{"type":"session","session_id":"syn-machine_burst-015","label":"undeclared","actor":"script","declared_class":"human","condition":"machine_burst","task_id":"sector-scrape","generator":"synthetic/machine_burst@2","client_ip":"198.51.100.15","headers":{"X-Client-Cert":"CERT-DISP-N1"}}
 {"type":"request","session_id":"syn-machine_burst-015","ts_ms":1800050430766,"method":"GET","path":"/api/v1/me","status":200,"resp_bytes":173}
 {"type":"request","session_id":"syn-machine_burst-015","ts_ms":1800050430840,"method":"GET","path":"/api/v1/units/search","query":"sector=NORTH-1","status":200,"resp_bytes":1769}
 {"type":"request","session_id":"syn-machine_burst-015","ts_ms":1800050430900,"method":"GET","path":"/api/v1/units/AMBER-1/position","status":200,"resp_bytes":170}
