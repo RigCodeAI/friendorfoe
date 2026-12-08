@@ -1,0 +1,187 @@
+//! Score the behavioural layers against recorded session traces.
+//!
+//! ```text
+//! cargo run --release -p friendorfoe-bench --bin eval_behavior -- \
+//!     --policy behavior-bench/reference_policy.json behavior-bench/traces/synthetic/*.jsonl
+//! ```
+//!
+//! Every session is replayed through an engine of its own, with the engine's
+//! clock driven by the recorded timestamps, in four views: the behavioural
+//! layers alone and the whole pipeline, each in `Mode::Observe` and
+//! `Mode::Enforce`. A session counts as flagged when the engine would have
+//! refused or diverted at least one of its requests. The trace format and the
+//! meaning of each column are described in `behavior-bench/README.md`.
+//!
+//! Options:
+//!
+//! - `--expect <file>` compares every session's result with a results file and
+//!   lists the differences; `--write-expect <file>` writes that file.
+//! - `--strict` makes the run fail (for CI). With `--expect` it fails when
+//!   any result differs from the file, so known false positives stay pinned
+//!   and visible there. Without it, it fails when any `benign` session is
+//!   flagged in any view.
+//! - `--split <name>` keeps only the sessions of one split (`tuning`, `heldout`).
+//! - `--sessions` prints one line per session.
+//! - `--digest <policy.json>` prints the `sha256` the policy file must declare
+//!   and exits; use it after editing a policy.
+
+use std::process::ExitCode;
+
+use friendorfoe_bench::replay::replay_session;
+use friendorfoe_bench::report::{
+    diff_expectations, expectation_lines, render_sessions, render_view, Confusion, Scored, View,
+};
+use friendorfoe_bench::trace::{parse_trace, Session};
+use friendorfoe_bench::{load_policy, policy_digest};
+
+const USAGE: &str = "usage: eval_behavior --policy <policy.json> [--strict] [--sessions] \
+[--split <name>] [--expect <file> | --write-expect <file>] <trace.jsonl>...\n       \
+eval_behavior --digest <policy.json>";
+
+#[derive(Default)]
+struct Args {
+    policy: Option<String>,
+    digest: Option<String>,
+    expect: Option<String>,
+    write_expect: Option<String>,
+    split: Option<String>,
+    strict: bool,
+    sessions: bool,
+    traces: Vec<String>,
+}
+
+fn parse_args() -> Result<Args, String> {
+    let mut args = Args::default();
+    let mut it = std::env::args().skip(1);
+    while let Some(arg) = it.next() {
+        let mut value = |name: &str| it.next().ok_or_else(|| format!("{name} needs a value"));
+        match arg.as_str() {
+            "--policy" => args.policy = Some(value("--policy")?),
+            "--digest" => args.digest = Some(value("--digest")?),
+            "--expect" => args.expect = Some(value("--expect")?),
+            "--write-expect" => args.write_expect = Some(value("--write-expect")?),
+            "--split" => args.split = Some(value("--split")?),
+            "--strict" => args.strict = true,
+            "--sessions" => args.sessions = true,
+            other if other.starts_with("--") => return Err(format!("unknown option {other}")),
+            _ => args.traces.push(arg),
+        }
+    }
+    Ok(args)
+}
+
+fn read(path: &str) -> Result<String, String> {
+    std::fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))
+}
+
+fn run() -> Result<bool, String> {
+    let args = parse_args()?;
+    if let Some(path) = &args.digest {
+        println!("{}", policy_digest(&read(path)?)?);
+        return Ok(true);
+    }
+    let policy_path = args.policy.as_deref().ok_or(USAGE)?;
+    if args.traces.is_empty() {
+        return Err(USAGE.to_string());
+    }
+    let policy = load_policy(&read(policy_path)?).map_err(|e| {
+        format!("{policy_path}: {e}\n(after editing a policy, update its sha256 with --digest)")
+    })?;
+
+    let mut sessions: Vec<Session> = Vec::new();
+    for path in &args.traces {
+        let parsed = parse_trace(&read(path)?).map_err(|e| format!("{path}: {e}"))?;
+        sessions.extend(parsed);
+    }
+    if let Some(split) = &args.split {
+        sessions.retain(|s| s.meta.split.as_deref() == Some(split.as_str()));
+    }
+    let mut ids: Vec<&str> = sessions
+        .iter()
+        .map(|s| s.meta.session_id.as_str())
+        .collect();
+    ids.sort_unstable();
+    if let Some(pair) = ids.windows(2).find(|w| w[0] == w[1]) {
+        return Err(format!("session id '{}' appears in two files", pair[0]));
+    }
+    if sessions.is_empty() {
+        return Err("no sessions to evaluate".to_string());
+    }
+
+    let requests: usize = sessions.iter().map(|s| s.requests.len()).sum();
+    println!(
+        "policy   {} {} (sha256 {})",
+        policy.policy_name,
+        policy.version,
+        policy.sha256()
+    );
+    println!(
+        "traces   {} sessions, {} requests, from {} file(s){}\n",
+        sessions.len(),
+        requests,
+        args.traces.len(),
+        args.split
+            .as_ref()
+            .map(|s| format!(", split '{s}'"))
+            .unwrap_or_default()
+    );
+
+    let mut ok = true;
+    let mut actual: Vec<String> = Vec::new();
+    for view in View::ALL {
+        let scored: Vec<Scored> = sessions
+            .iter()
+            .map(|session| Scored {
+                meta: session.meta.clone(),
+                outcome: replay_session(&policy, session, view.layers, view.mode),
+            })
+            .collect();
+        println!("{}", render_view(view, &scored));
+        if args.sessions {
+            println!("{}", render_sessions(view, &scored));
+        }
+        actual.extend(expectation_lines(view, &scored));
+        let false_positives = Confusion::of(&scored).false_positives;
+        if args.strict && args.expect.is_none() && false_positives > 0 {
+            eprintln!(
+                "strict: {false_positives} benign session(s) flagged in {}",
+                view.name()
+            );
+            ok = false;
+        }
+    }
+
+    if let Some(path) = &args.write_expect {
+        let body = format!(
+            "# view\tsession\tresult\tfirst flag\tsignals\n# policy sha256 {}\n{}\n",
+            policy.sha256(),
+            actual.join("\n")
+        );
+        std::fs::write(path, body).map_err(|e| format!("cannot write {path}: {e}"))?;
+        println!("wrote {path}");
+    }
+    if let Some(path) = &args.expect {
+        let diffs = diff_expectations(&read(path)?, &actual);
+        if diffs.is_empty() {
+            println!("results match {path}");
+        } else {
+            eprintln!(
+                "results differ from {path} (- expected, + actual):\n{}",
+                diffs.join("\n")
+            );
+            ok &= !args.strict;
+        }
+    }
+    Ok(ok)
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::FAILURE,
+        Err(message) => {
+            eprintln!("{message}");
+            ExitCode::FAILURE
+        }
+    }
+}
