@@ -81,9 +81,10 @@ The npm upload runs only when the repository variable `NPM_PUBLISH` is `true`.
 It stores no token: each npm package (`@rigcodeai/friendorfoe` and one per
 platform, such as `@rigcodeai/friendorfoe-linux-x64-gnu`) must list this
 repository, `release.yml` and the `npm` environment as a trusted publisher.
-npm only allows that for packages that already exist. The current packages
-were first published by hand; a package for a new platform must be published
-once by hand before the workflow can publish it. A new trusted
+npm only allows that for packages that already exist, so a package's first
+version is published by hand with `scripts/npm-first-publish.sh`. While
+`NPM_PUBLISH` is off, the same script publishes a release's Node.js packages
+by hand from the addons its release run built. A new trusted
 publisher expires unless it is used within two days, so add them shortly
 before the release that will use them.
 

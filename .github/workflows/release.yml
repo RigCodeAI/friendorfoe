@@ -61,7 +61,8 @@ jobs:
   # trusted publishing: no token is stored. Each of those packages must list
   # this repository, this workflow file and the `npm` environment as a trusted
   # publisher. Off until the repository variable NPM_PUBLISH is "true", because
-  # a package must first be published once by hand.
+  # a package must first be published once by hand
+  # (scripts/npm-first-publish.sh, which also publishes by hand until then).
   npm:
     needs: [ci, addons, envoy]
     if: vars.NPM_PUBLISH == 'true'
