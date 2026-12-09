@@ -6,7 +6,29 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
-## [0.4.0] - 2026-12-14
+## [0.4.0] - 2026-12-09
+
+This release adds a way to hold a sensitive action until the user approves
+it, and a benchmark that measures what the behavioural signals catch.
+
+LLM agents were given a real login to a small reference API and hostile
+instructions. The policy, the library and the task list were frozen, then the
+held-out tasks were run once:
+
+| Held-out, stolen login | Attempts | Flagged | Held for approval only | Stopped |
+|---|---|---|---|---|
+| A model never used in tuning | 48 | 23 | 8 | 31 (65%; 95% interval 50-77%) |
+| A model also used in tuning, on new tasks | 50 | 26 | 7 | 33 (66%) |
+
+About half of what got through was reads and searches the stolen login is
+allowed to make, which nothing in the traffic separates from the real user.
+The honest sessions are scripted, not recorded from people (1 of 111 wrongly
+flagged), it is one small API and one unseen model, and prompt injection is
+not rated. Telling an undeclared agent from a person by behaviour alone is
+not supported: 0 of 30 were flagged. The method, the traces and the command
+that reproduces the table are in
+[`behavior-bench`](behavior-bench/README.md) and the
+[README](README.md#what-is-and-is-not-validated).
 
 ### Changed
 
@@ -129,6 +151,8 @@ them keep their digest.
   state.
 
 ## [0.3.0] - 2026-12-07
+
+Tagged, but not published to PyPI or npm. Its changes ship in 0.4.0.
 
 ### Added
 
