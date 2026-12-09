@@ -14,6 +14,27 @@ to an unrelated project); the module you import is `friendorfoe`. Wheels are
 published for Linux, macOS and Windows on Python 3.9 and later. Elsewhere pip
 builds from source, which needs a Rust toolchain (1.88 or newer).
 
+## Try it
+
+This runs as it stands, with no account, key or network access. The smallest
+policy is a name; with nothing else in it, only the built-in payload checks
+can fire.
+
+```python
+import json
+from friendorfoe import Detector, seal_policy
+
+policy = seal_policy(json.dumps({"policy_name": "quickstart"}))
+detector = Detector(policy, mode="observe")   # reports, blocks nothing
+
+check = detector.check_request("GET", "/search", query="q=1' OR '1'='1' --")
+print(check.allowed)                                   # True: observing
+print([(f.layer, f.reason) for f in check.observed])   # [('invariant', 'sql_injection')]
+
+check = Detector(policy).check_request("GET", "/search", query="q=1' OR '1'='1' --")
+print(check.allowed, check.blocking.reason)            # False sql_injection
+```
+
 ## Use
 
 ```python
