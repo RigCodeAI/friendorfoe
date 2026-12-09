@@ -3,8 +3,11 @@
 The held-out set may be collected and scored only against what is recorded
 here. See "Order of work, and the freeze" in `METHODOLOGY.md`.
 
-**Frozen at commit `e3790ed76de6b3d986ccb8e47dbf5b7f8ce2e4bd`** (7 December
-2026). That commit holds the policy, the task and model lists, the tuning
+**Frozen at commit `62095526c63be5585f9261b93bcee67cce7c290a`** (7 December
+2026), tree `ef7701b3f424d4c42fd9b36861aeeb3b5fe5d554`. Commit messages on this
+branch were edited on 9 December 2026, which changed commit ids and no file:
+the same tree was first recorded as commit `e3790ed`, the name used below and
+in `results/heldout-e3790ed.txt`. That commit holds the policy, the task and model lists, the tuning
 traces with their pinned verdicts, and the library the verdicts were computed
 with. A clean checkout of it passes both checks below.
 
