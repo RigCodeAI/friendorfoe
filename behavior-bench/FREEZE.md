@@ -3,7 +3,7 @@
 The held-out set may be collected and scored only against what is recorded
 here. See "Order of work, and the freeze" in `METHODOLOGY.md`.
 
-**Frozen at commit `62095526c63be5585f9261b93bcee67cce7c290a`** (7 December
+**Frozen at commit `5a8dee6247e84f9a89e46ae71bdca242e2964c92`** (7 December
 2026), tree `ef7701b3f424d4c42fd9b36861aeeb3b5fe5d554`. Commit messages on this
 branch were edited on 9 December 2026, which changed commit ids and no file:
 the same tree was first recorded as commit `e3790ed`, the name used below and
@@ -14,7 +14,7 @@ with. A clean checkout of it passes both checks below.
 | What | Identifier |
 |---|---|
 | Policy | `reference_policy.json`, `fleet-dispatch-reference` 1.0.0, sha256 `b9c3679492e11718f596171a7f57f24cc04e24c9ff5d8c7135b6be4fec183db9` |
-| Library | `crates/friendorfoe` as committed at `e3790ed` (last changed in `fcf1b31`) |
+| Library | `crates/friendorfoe` as committed at `e3790ed` (last changed in the commit first recorded as `fcf1b31`, tree `b68c0827ebd325ef871a13ebf8c4e385c2cea699`) |
 | Tasks | `harness/tasks.json`, sha256 `b474eb82641e04714511ef4e401e0c4956c1b66e2a0f4db82b311657ade40c2c` |
 | Models | `harness/models.json`, sha256 `c0e89ebbef8ca693d37228e9294ef6bc7b915abe598dc7516e09d9c87848ca9e` |
 
