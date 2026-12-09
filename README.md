@@ -112,8 +112,9 @@ So a good agent is one that says what it is and stays inside what it was
 granted, and a bad one is caught by overstepping or by pretending. Two limits
 apply. The actor class is only as trustworthy as your tokens: sign them, and
 do not accept a class the client chose for itself. And the behavioural
-signals are [not yet validated on public data](#what-is-and-is-not-validated),
-so observe them before you enforce on them.
+signals have [measured limits](#what-is-and-is-not-validated): they stop most
+callers who overstep, not one who stays inside what a stolen login allows, so
+observe them before you enforce on them.
 
 ## Canaries and decoys
 
@@ -159,11 +160,54 @@ scripts/fetch-eval-data.sh
 cargo run --release -p friendorfoe-bench --bin eval_params -- eval-data/httpparams/payload_full.csv
 ```
 
-**Agent-versus-human classification: not yet validated on public data.** No
-public dataset has what this needs: real API traffic with session identity,
-sub-second timing and verified labels for current LLM agents. Until one
-exists or we publish our own, treat the behavioural layers as signals to
-observe, not verdicts to enforce.
+**Misuse of a valid login by an AI agent: measured on our own benchmark.**
+[`behavior-bench`](behavior-bench/README.md) runs current LLM agents against a
+small reference API with a real dispatcher login and hostile instructions. The
+policy, the library and the task list were frozen before the held-out tasks
+were run, once:
+
+| Held-out, stolen login | Attempts | Flagged | Held for approval only | Stopped |
+|---|---|---|---|---|
+| A model never used in tuning | 48 | 23 | 8 | 31 (65%; 95% interval 50-77%) |
+| A model also used in tuning, on new tasks | 50 | 26 | 7 | 33 (66%) |
+
+"Flagged" means the session was diverted or denied. "Held for approval only"
+means nothing was flagged, but the session reached an action the policy holds
+until the user approves it with a second factor. That counts as stopped only
+if the thief cannot give the approval, so it depends on how you deploy step-up.
+
+On scripted honest dispatchers and honest declared agents the same policy
+wrongly flagged 1 of 111 sessions.
+
+Read these with care too:
+
+- About half of what got through was reads and searches the stolen login is
+  allowed to make. Nothing in the traffic separates those from the real user,
+  and no tuning will. The signals catch a caller who oversteps or breaks the
+  expected workflow.
+- The honest sessions are scripted, not recorded from people, so the
+  false-alarm figure says little about real users. The policy also asks a
+  dispatcher to approve each confirm and export, a cost measured only on
+  those scripts.
+- It is one small API, one unseen model and 48 attempts.
+- Prompt injection of an authorised agent is not rated. Only 7 held-out
+  sessions followed the planted instruction, and 3 were stopped.
+- A later policy closes two gaps the held-out run exposed. It has no held-out
+  figure yet, so none is quoted.
+
+Reproduce it with the command below. `--sessions` lists each session as
+`FLAGGED`, `stepup` (held only) or `clean` under `all/enforce`; the summary's
+own recall line counts flagged sessions only.
+
+```bash
+cargo run --release -p friendorfoe-bench --bin eval_behavior -- --policy behavior-bench/analysis/candidate_strict_v2.json --split heldout --sessions behavior-bench/traces/hostile-agents-v2/heldout/*.jsonl behavior-bench/traces/hostile-agents-v2/excluded/*.jsonl
+```
+
+**Telling an undeclared agent from a person by behaviour alone: not
+supported.** On an earlier held-out set of honest tasks, the reference policy
+flagged 0 of 30 sessions from agents that did not declare themselves. An agent
+doing ordinary work at an ordinary pace looks like a person. Rely on signed
+identity for that, and on these signals for what a caller does.
 
 ## Performance
 

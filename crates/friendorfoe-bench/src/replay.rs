@@ -202,6 +202,11 @@ pub struct SessionOutcome {
     /// At least one finding asked for a step-up (a presence check). A step-up
     /// is not a flag; see [`SessionOutcome::challenged`].
     pub stepped_up: bool,
+    /// Requests that drew a step-up, including ones later retried with proof.
+    /// This can overlap with flagged requests later in the same session.
+    pub hold_requests: usize,
+    /// 1-based index of the first request held for a step-up.
+    pub first_hold: Option<usize>,
 }
 
 impl SessionOutcome {
@@ -403,15 +408,23 @@ pub fn replay_session_with(
                 }
                 // Response-side scoring returns a score, not a finding. The
                 // signal is recovered from the amount the score rose by, which
-                // the scorer fixes at 20 for a 404 sweep and 25 for an error
-                // oracle. It runs before the envelope is scored.
+                // the scorer fixes at 20 for a 404 sweep, 25 for an error
+                // oracle and the shunt threshold for identifier guessing (a
+                // 404, so never alongside an error oracle). It runs before
+                // the envelope is scored.
                 if let (Some(before), Some(after)) = (score_before, eval.response_score) {
+                    let guessing = engine.scorer().shunt_threshold;
                     match after - before {
                         20 => step.signal("route_sweep"),
                         25 => step.signal("error_oracle_burst"),
                         45 => {
                             step.signal("route_sweep");
                             step.signal("error_oracle_burst");
+                        }
+                        rise if rise == guessing => step.signal("unknown_id_guessing"),
+                        rise if rise == guessing + 20 => {
+                            step.signal("unknown_id_guessing");
+                            step.signal("route_sweep");
                         }
                         _ => {}
                     }
@@ -436,7 +449,12 @@ pub fn replay_session_with(
 
         outcome.blocked_requests += usize::from(step.blocked);
         outcome.diverted |= step.diverted;
-        outcome.stepped_up |= step.stepped_up || passed_step_up;
+        let held = step.stepped_up || passed_step_up;
+        outcome.stepped_up |= held;
+        outcome.hold_requests += usize::from(held);
+        if held && outcome.first_hold.is_none() {
+            outcome.first_hold = Some(idx + 1);
+        }
         outcome.signals.extend(step.signals.iter().cloned());
         if step.flagged && !outcome.flagged {
             outcome.flagged = true;
@@ -495,6 +513,7 @@ mod tests {
                 client_ip: "198.51.100.1".to_string(),
                 user_agent: None,
                 headers: vec![("X-Client-Cert".to_string(), "CERT-AMBER-1".to_string())],
+                attempted: None,
             },
             requests,
         }
@@ -668,6 +687,39 @@ mod tests {
                 "{mode:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_hold_remains_visible_when_a_later_request_is_flagged() {
+        let mut policy = policy();
+        policy
+            .behavioral_envelope
+            .as_mut()
+            .expect("envelope")
+            .approval_routes = vec!["/api/v1/dispatch/assign".to_string()];
+        let mut session = session(2, 5_000);
+        session
+            .meta
+            .headers
+            .push(("X-Client-Class".to_string(), "browser".to_string()));
+        session.requests[0].method = "POST".to_string();
+        session.requests[0].path = "/api/v1/dispatch/assign".to_string();
+        session.requests[0].req_body = Some(r#"{"mission_id":"M-105"}"#.to_string());
+        session.requests[1].path = "/api/v1/units/BIRCH-1/position".to_string();
+
+        let mut held_only = session.clone();
+        held_only.requests.truncate(1);
+        let outcome = replay_session(&policy, &held_only, LayerSet::All, Mode::Enforce);
+        assert_eq!(outcome.hold_requests, 1, "{outcome:?}");
+        assert_eq!(outcome.first_hold, Some(1));
+        assert!(outcome.challenged() && !outcome.flagged, "{outcome:?}");
+
+        let outcome = replay_session(&policy, &session, LayerSet::All, Mode::Enforce);
+        assert_eq!(outcome.hold_requests, 1, "{outcome:?}");
+        assert!(outcome.stepped_up && outcome.flagged, "{outcome:?}");
+        assert!(!outcome.challenged());
+        assert_eq!(outcome.first_hold, Some(1));
+        assert_eq!(outcome.first_flag, Some(2));
     }
 
     /// Five slow distinct reads (a fan-out, 40 points) and then two writes to

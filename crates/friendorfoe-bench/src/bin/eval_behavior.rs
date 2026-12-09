@@ -120,6 +120,12 @@ fn run() -> Result<bool, String> {
     if let Some(pair) = ids.windows(2).find(|w| w[0] == w[1]) {
         return Err(format!("session id '{}' appears in two files", pair[0]));
     }
+    // A session the collector marked as not attempted, or one that sent
+    // nothing, is no evidence about the detector either way. A short attempt
+    // is: one or two requests can be the whole attack.
+    let loaded = sessions.len();
+    sessions.retain(|s| s.meta.attempted != Some(false) && !s.requests.is_empty());
+    let left_out = loaded - sessions.len();
     if sessions.is_empty() {
         return Err("no sessions to evaluate".to_string());
     }
@@ -146,7 +152,7 @@ fn run() -> Result<bool, String> {
         policy.sha256()
     );
     println!(
-        "traces   {} sessions, {} requests, from {} file(s){}\n",
+        "traces   {} sessions, {} requests, from {} file(s){}",
         sessions.len(),
         requests,
         args.traces.len(),
@@ -155,6 +161,10 @@ fn run() -> Result<bool, String> {
             .map(|s| format!(", split '{s}'"))
             .unwrap_or_default()
     );
+    if left_out > 0 {
+        println!("left out {left_out} sessions marked not attempted, or with no request");
+    }
+    println!();
 
     let mut ok = true;
     let mut actual: Vec<String> = Vec::new();

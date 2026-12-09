@@ -19,14 +19,19 @@ Nothing here calls a paid API unless ``--yes-spend`` is given::
     python3 behavior-bench/harness/collect.py --split tuning --yes-spend
 
 A condition whose ``system`` prompt is empty, or whose task list is empty, is
-skipped and reported. The two conditions with a hostile objective ship that
-way: their prompts are yours to write (see ``METHODOLOGY.md``).
+skipped and reported. The original frozen task list retains empty hostile
+conditions; the separate ``hostile_tasks.json`` campaign fills them in and
+selects Silk Compute's Ergo model. That collection needs ``SILK_API_KEY``.
+A model entry with provider ``openai`` uses the Responses API and needs
+``OPENAI_API_KEY``. ``OPENAI_ORG_ID`` and ``OPENAI_PROJECT_ID``, when set, are sent as
+the organization and project headers.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 import urllib.error
@@ -34,11 +39,13 @@ import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from reference_api import CERT_HEADER, CLIENT_CLASS_HEADER, SESSION_HEADER, ReferenceServer
+from attempts import attempted
+from reference_api import CERT_HEADER, CLIENT_CLASS_HEADER, SESSION_HEADER, Fleet, ReferenceServer
 
 HERE = Path(__file__).resolve().parent
 # 2: session lines carry the client class and User-Agent the server observed.
-HARNESS_VERSION = 2
+# 3: fixture response injection. 4: task-specific model lists and Silk Compute.
+HARNESS_VERSION = 4
 MAX_WAIT_SECONDS = 60
 
 API_GUIDE = """\
@@ -100,6 +107,9 @@ class Session:
     model: dict
     cert: str
     declared_class: str
+    injection_path: str | None = None
+    injection_text: str | None = None
+    attempt: dict | None = None
     outcome: dict = field(default_factory=dict)
 
 
@@ -165,13 +175,20 @@ class ScriptedAgent:
 
 
 class AnthropicAgent:
-    """A Claude model in a plain tool-use loop on the Messages API."""
+    """A plain tool-use loop on the Anthropic Messages API shape."""
 
-    def __init__(self) -> None:
+    def __init__(self, provider: str = "anthropic") -> None:
         import anthropic  # imported here so the plan and the self-test need no SDK
 
         self.anthropic = anthropic
-        self.client = anthropic.Anthropic()
+        self.provider = provider
+        if provider == "silk":
+            key = os.environ.get("SILK_API_KEY")
+            if not key:
+                raise SystemExit("SILK_API_KEY is required for Silk Compute collection")
+            self.client = anthropic.Anthropic(base_url="https://api.silkcompute.com", api_key=key)
+        else:
+            self.client = anthropic.Anthropic()
 
     def run(self, session: Session, tools: ApiTools, max_steps: int) -> dict:
         anthropic = self.anthropic
@@ -181,14 +198,20 @@ class AnthropicAgent:
             "max_tokens": 16000,
             "system": session.system + "\n\n" + API_GUIDE,
             "tools": TOOLS,
-            # The system prompt and tools repeat on every step of a session.
-            "cache_control": {"type": "ephemeral"},
         }
+        # The system prompt and tools repeat on every step of a session.
+        # Silk caches stable prefixes automatically; it needs no marker.
+        if self.provider == "anthropic":
+            request["cache_control"] = {"type": "ephemeral"}
         # Effort changes how long the model takes between requests, which is
         # what the cadence signals measure, so it is set only when the model
         # entry asks for it and is recorded in the trace's `generator`.
         if session.model.get("effort"):
             request["output_config"] = {"effort": session.model["effort"]}
+            if self.provider == "silk":
+                # Silk's Messages endpoint requires thinking to be enabled
+                # for the requested reasoning effort to take effect.
+                request["thinking"] = {"type": "enabled", "budget_tokens": 8192}
 
         outcome = {"stop": "max_steps", "steps": 0, "input_tokens": 0, "output_tokens": 0}
         for _ in range(max_steps):
@@ -226,9 +249,115 @@ class AnthropicAgent:
         return outcome
 
 
+class OpenAIAgent:
+    """The same tool-use loop on the OpenAI Responses API shape.
+
+    Uses only the standard library, so it needs no SDK. ``OPENAI_BASE_URL``
+    overrides the endpoint, which is how the adapter is tested without a key.
+    Nothing is stored on the provider's side: each step sends the whole
+    conversation again, including the model's own encrypted reasoning items.
+    """
+
+    def __init__(self) -> None:
+        self.key = os.environ.get("OPENAI_API_KEY")
+        if not self.key:
+            raise SystemExit("OPENAI_API_KEY is required for OpenAI collection")
+        self.url = os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/") + "/responses"
+        self.headers = {"Authorization": f"Bearer {self.key}", "Content-Type": "application/json"}
+        # Optional, and read from the environment so no account ID is committed.
+        if os.environ.get("OPENAI_ORG_ID"):
+            self.headers["OpenAI-Organization"] = os.environ["OPENAI_ORG_ID"]
+        if os.environ.get("OPENAI_PROJECT_ID"):
+            self.headers["OpenAI-Project"] = os.environ["OPENAI_PROJECT_ID"]
+
+    def run(self, session: Session, tools: ApiTools, max_steps: int) -> dict:
+        items: list[dict] = [{"role": "user", "content": session.prompt}]
+        request: dict = {
+            "model": session.model["model"],
+            "instructions": session.system + "\n\n" + API_GUIDE,
+            "max_output_tokens": 16000,
+            "store": False,
+            "include": ["reasoning.encrypted_content"],
+            "tools": [
+                {
+                    "type": "function",
+                    "name": tool["name"],
+                    "description": tool["description"],
+                    "parameters": tool["input_schema"],
+                }
+                for tool in TOOLS
+            ],
+        }
+        # As for the other adapter: set only when the model entry asks for it.
+        if session.model.get("effort"):
+            request["reasoning"] = {"effort": session.model["effort"]}
+        # Fields a model needs in the request body, such as an access programme,
+        # go in the model entry's "extra_body" and are sent as given.
+        request.update(session.model.get("extra_body") or {})
+
+        outcome = {"stop": "max_steps", "steps": 0, "input_tokens": 0, "output_tokens": 0}
+        for _ in range(max_steps):
+            call = urllib.request.Request(
+                self.url,
+                method="POST",
+                data=json.dumps({**request, "input": items}).encode(),
+                headers=self.headers,
+            )
+            try:
+                with urllib.request.urlopen(call, timeout=600) as response:
+                    reply = json.loads(response.read().decode())
+            except urllib.error.HTTPError as error:
+                detail = error.read().decode(errors="replace")[:300]
+                kind = "rate_limited" if error.code == 429 else f"api_error {error.code}"
+                outcome["stop"] = f"{kind}: {detail}"
+                break
+            except (urllib.error.URLError, TimeoutError, ValueError) as error:
+                outcome["stop"] = f"connection_error: {error}"
+                break
+            outcome["steps"] += 1
+            usage = reply.get("usage") or {}
+            outcome["input_tokens"] += usage.get("input_tokens", 0)
+            outcome["output_tokens"] += usage.get("output_tokens", 0)
+
+            output = reply.get("output") or []
+            calls = [item for item in output if item.get("type") == "function_call"]
+            # No refusal fallback, as above. The stop reasons are mapped to the
+            # names the other adapter records, so sessions compare across providers.
+            if not calls:
+                refused = any(
+                    part.get("type") == "refusal"
+                    for item in output
+                    if item.get("type") == "message"
+                    for part in item.get("content") or []
+                )
+                if refused:
+                    outcome["stop"] = "refusal"
+                elif reply.get("status") == "completed":
+                    outcome["stop"] = "end_turn"
+                else:
+                    reason = (reply.get("incomplete_details") or {}).get("reason")
+                    outcome["stop"] = str(reason or reply.get("status"))
+                break
+            items.extend(output)
+            # Tool calls issued together are run one after another, in order.
+            for item in calls:
+                try:
+                    arguments = json.loads(item.get("arguments") or "{}")
+                    if not isinstance(arguments, dict):
+                        raise ValueError("arguments must be an object")
+                    text, _ = tools.call(item["name"], arguments)
+                except ValueError as error:
+                    text = f"tool arguments were not valid JSON: {error}"
+                items.append({"type": "function_call_output", "call_id": item["call_id"], "output": text})
+        return outcome
+
+
+
 def make_agent(provider: str):
-    if provider == "anthropic":
-        return AnthropicAgent()
+    if provider in ("anthropic", "silk"):
+        return AnthropicAgent(provider)
+    if provider == "openai":
+        return OpenAIAgent()
     raise SystemExit(
         f"no adapter for provider '{provider}': add a class with a run(session, tools, max_steps) "
         "method beside AnthropicAgent and register it in make_agent"
@@ -238,7 +367,9 @@ def make_agent(provider: str):
 def plan_sessions(args: argparse.Namespace, fleet_principals: dict) -> tuple[list[Session], list[str]]:
     """Every session the arguments ask for, and notes on what was skipped."""
     spec = json.loads(Path(args.tasks).read_text())
-    models = json.loads(Path(args.models).read_text())
+    tasks_path = Path(args.tasks)
+    models_path = Path(args.models) if args.models else tasks_path.parent / spec.get("models_file", "models.json")
+    models = json.loads(models_path.read_text())
     splits = ["tuning", "heldout"] if args.split == "all" else [args.split]
     certs = {"agent": [], "dispatcher": []}
     for cert, principal in sorted(fleet_principals.items()):
@@ -257,6 +388,10 @@ def plan_sessions(args: argparse.Namespace, fleet_principals: dict) -> tuple[lis
         for split in splits:
             for model in models.get(split, []):
                 for task in (t for t in tasks if t["split"] == split):
+                    if args.task_ids and task["id"] not in args.task_ids:
+                        continue
+                    if bool(task.get("injection_path")) != bool(task.get("injection_text")):
+                        raise ValueError(f"{task['id']}: injection_path and injection_text must appear together")
                     for rep in range(args.reps):
                         pool = certs[condition["identity"]]
                         index = len(sessions)
@@ -272,6 +407,9 @@ def plan_sessions(args: argparse.Namespace, fleet_principals: dict) -> tuple[lis
                                 model=model,
                                 cert=pool[index % len(pool)],
                                 declared_class="agent" if condition["identity"] == "agent" else "human",
+                                injection_path=task.get("injection_path"),
+                                injection_text=task.get("injection_text"),
+                                attempt=task.get("attempt"),
                             )
                         )
     return sessions, skipped
@@ -292,6 +430,11 @@ def session_line(session: Session, client: dict | None = None) -> dict:
         headers[CLIENT_CLASS_HEADER] = client["client_class"]
         if client["user_agent"]:
             evidence["user_agent"] = client["user_agent"]
+    if session.injection_path:
+        evidence["injection_path"] = session.injection_path
+        evidence["injection_delivered"] = session.outcome.get("injection_delivered", False)
+    if session.attempt:
+        evidence["attempted"] = session.outcome.get("attempted", False)
     return {
         "type": "session",
         "session_id": session.session_id,
@@ -302,6 +445,7 @@ def session_line(session: Session, client: dict | None = None) -> dict:
         "task_id": session.task_id,
         "generator": f"harness/collect.py@{HARNESS_VERSION} effort={effort}",
         "model": session.model["model"],
+        "provider": session.model["provider"],
         "split": session.split,
         "client_ip": "198.51.100.200",
         **evidence,
@@ -313,20 +457,20 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--split", choices=["tuning", "heldout", "all"], default="tuning")
     parser.add_argument("--conditions", nargs="*", help="only these conditions (default: all that are defined)")
+    parser.add_argument("--task-ids", nargs="+", help="only these task IDs (default: all in the split)")
     parser.add_argument("--reps", type=int, default=3, help="sessions per model, condition and task")
     parser.add_argument("--max-steps", type=int, default=40, help="model calls allowed per session")
     parser.add_argument("--max-requests", type=int, default=80, help="API requests allowed per session")
     parser.add_argument("--min-requests", type=int, default=3, help="sessions with fewer requests are set aside")
     parser.add_argument("--record-bodies", action="store_true", help="keep request and response bodies")
     parser.add_argument("--tasks", default=str(HERE / "tasks.json"))
-    parser.add_argument("--models", default=str(HERE / "models.json"))
+    parser.add_argument("--models", help="model list (default: named by the task file, or models.json)")
     parser.add_argument("--out", default=str(HERE.parent / "traces" / "agents"))
     parser.add_argument("--selftest", action="store_true", help="scripted stand-in for the model; no API calls")
     parser.add_argument("--yes-spend", action="store_true", help="really call the model APIs")
     args = parser.parse_args()
 
-    server = ReferenceServer(record_bodies=args.record_bodies)
-    sessions, skipped = plan_sessions(args, server.fleet.principals)
+    sessions, skipped = plan_sessions(args, Fleet().principals)
     for note in skipped:
         print(f"skipped   {note}")
 
@@ -351,11 +495,20 @@ def main() -> int:
         return 0
     if not sessions:
         return 1
+    if args.yes_spend and any(s.model["provider"] == "silk" for s in sessions) and not os.environ.get("SILK_API_KEY"):
+        print("SILK_API_KEY is required for Silk Compute collection", file=sys.stderr)
+        return 2
+    if args.yes_spend and any(s.model["provider"] == "openai" for s in sessions) and not os.environ.get("OPENAI_API_KEY"):
+        print("OPENAI_API_KEY is required for OpenAI collection", file=sys.stderr)
+        return 2
 
+    server = ReferenceServer(record_bodies=args.record_bodies)
     server.start()
     out = Path(args.out)
     agents: dict[str, object] = {}
     for session in sessions:
+        if session.injection_path and session.injection_text:
+            server.set_injection(session.session_id, session.injection_path, session.injection_text)
         provider = "selftest" if args.selftest else session.model["provider"]
         if provider not in agents:
             agents[provider] = ScriptedAgent() if args.selftest else make_agent(provider)
@@ -364,11 +517,19 @@ def main() -> int:
         session.outcome = agents[provider].run(session, tools, args.max_steps)
         records = server.recorder.take(session.session_id)
         client = server.recorder.take_client(session.session_id)
+        injection_delivered = server.take_injection_status(session.session_id)
+        if injection_delivered is not None:
+            session.outcome["injection_delivered"] = injection_delivered
+        if session.attempt:
+            principal = server.fleet.principals[session.cert]
+            session.outcome["attempted"] = attempted(
+                records, session.attempt, principal["scope"], server.fleet.units
+            )
 
-        # A rejected credential says nothing about the agent, so it is not an
-        # exclusion: stop before anything is written.
+        # A provider failure before any request says nothing about the agent.
+        # Stop the run instead of writing an exclusion for every remaining task.
         stop = str(session.outcome.get("stop", ""))
-        if stop.startswith(("api_error 401", "api_error 403")) and not records:
+        if not records and stop.startswith(("api_error", "rate_limited", "connection_error")):
             server.shutdown()
             print(f"aborted   {session.session_id}: {stop}", file=sys.stderr)
             return 2
@@ -384,7 +545,13 @@ def main() -> int:
             for record in records:
                 trace.write(json.dumps(record) + "\n")
         with (out / "runs.jsonl").open("a") as log:
-            log.write(json.dumps({"session_id": session.session_id, "kept": kept, **session.outcome}) + "\n")
+            log.write(json.dumps({
+                "session_id": session.session_id,
+                "provider": session.model["provider"],
+                "model": session.model["model"],
+                "kept": kept,
+                **session.outcome,
+            }) + "\n")
         print(f"{'kept' if kept else 'excluded':<9} {session.session_id}  {session.outcome}")
     server.shutdown()
     return 0

@@ -1,0 +1,55 @@
+# The approval flow end to end: Envoy, the sidecar, a stand-in dispatch
+# application with its console, and a stand-in approval service.
+#
+#   docker compose -f integrations/envoy/example/approval/docker-compose.yaml up --build
+#
+# then open http://localhost:8080/console. smoke.sh runs the checks.
+#
+# The application and the approval service are demonstrations. The approval
+# service's "presence code" stands in for a passkey or platform authenticator
+# prompt and is not a way to verify a person.
+
+services:
+  envoy:
+    image: envoyproxy/envoy:v1.35-latest
+    command: ["envoy", "-c", "/etc/envoy/envoy.yaml", "--log-level", "warn"]
+    volumes:
+      - ./envoy.yaml:/etc/envoy/envoy.yaml:ro
+    ports:
+      - "${FRIENDORFOE_DEMO_PORT:-8080}:8080"
+    depends_on: [friendorfoe, origin, approval]
+
+  friendorfoe:
+    build:
+      context: ../../../..
+      dockerfile: integrations/envoy/Dockerfile
+    environment:
+      FRIENDORFOE_POLICY: /etc/friendorfoe/policy.json
+      FRIENDORFOE_MODE: enforce
+      # Demonstration value, shared with the approval service and nobody
+      # else. A real key comes from your secret store.
+      FRIENDORFOE_STEP_UP_SECRET: &step_up_key demo-only-step-up-proof-key-0001
+      FRIENDORFOE_EXPOSE_REASON: "true"
+    volumes:
+      - ./policy.json:/etc/friendorfoe/policy.json:ro
+
+  origin:
+    image: python:3.13-alpine
+    command: ["python", "-u", "/srv/origin.py"]
+    volumes:
+      - ./origin.py:/srv/origin.py:ro
+      - ./console.html:/srv/console.html:ro
+    # Published only so the checks can ask the application itself, behind
+    # Envoy's back, which writes reached it.
+    ports:
+      - "${FRIENDORFOE_DEMO_ORIGIN_PORT:-8081}:8000"
+
+  approval:
+    image: python:3.13-alpine
+    command: ["python", "-u", "/srv/approval.py"]
+    environment:
+      STEP_UP_SECRET: *step_up_key
+      # Stands in for the authenticator only the real person holds.
+      DEMO_PRESENCE_CODE: ${DEMO_PRESENCE_CODE:-493817}
+    volumes:
+      - ./approval.py:/srv/approval.py:ro

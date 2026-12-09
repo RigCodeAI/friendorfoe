@@ -6,7 +6,7 @@ use common::*;
 use envoy_types::pb::envoy::service::ext_proc::v3::ProcessingResponse;
 use friendorfoe_envoy::processor::{Behaviour, Exchange, STEP_UP_CHALLENGE_HEADER};
 use friendorfoe_envoy::report::Reporter;
-use friendorfoe_facade::{Detector, Mode};
+use friendorfoe_facade::{Detector, Mode, Options};
 
 const UV: &str = r#"["urn:example:uv"]"#;
 const PAYMENT: &[u8] = br#"{"amount":5}"#;
@@ -20,6 +20,17 @@ fn write(
     class: &str,
     proof: Option<&str>,
 ) -> ProcessingResponse {
+    write_body(detector, reporter, path, class, proof, PAYMENT)
+}
+
+fn write_body(
+    detector: &Detector,
+    reporter: &Reporter,
+    path: &str,
+    class: &str,
+    proof: Option<&str>,
+    body: &[u8],
+) -> ProcessingResponse {
     let behaviour = Behaviour::default();
     let mut exchange = Exchange::new(detector, &behaviour, reporter);
     let mut headers = vec![DISPATCHER, (CLASS_HEADER, class)];
@@ -28,9 +39,7 @@ fn write(
         .handle(request_headers("POST", path, &headers, false))
         .expect("answered");
     assert!(continues(&first), "the decision waits for the body");
-    exchange
-        .handle(request_body(PAYMENT, true))
-        .expect("answered")
+    exchange.handle(request_body(body, true)).expect("answered")
 }
 
 fn body_of(reply: &ProcessingResponse) -> String {
@@ -183,6 +192,79 @@ fn a_retry_with_the_proof_is_forwarded() {
     // A low-impact write passes on a proof that names no challenge.
     let note = |proof: Option<&str>| write(&detector, &reporter, "/api/notes", "browser", proof);
     assert!(continues(&note(Some(&step_up_proof(None)))));
+}
+
+#[test]
+fn approval_routes_hold_each_dispatch_write_even_at_zero_score() {
+    let policy = r#"{"policy_name":"dispatch-approval",
+        "principals":{"CERT-DISP-1":{"principal_id":"DISP-1","scope":"N","role":"dispatcher"}},
+        "identity_headers":{"cert":["X-Client-Cert"],"client_class":["X-Client-Class"],
+            "step_up_proof":["X-Step-Up-Proof"]},
+        "behavioral_envelope":{"enabled":true,"step_up_threshold":0,
+            "approval_routes":["/api/v1/dispatch/assign","/api/v1/dispatch/confirm"]}}"#;
+    let detector = detector_for(
+        policy,
+        Options {
+            step_up_secret: Some(STEP_UP_KEY.to_vec()),
+            ..Options::default()
+        },
+    );
+    let (reporter, _) = Reporter::memory();
+    let assign = |body: &[u8], proof: Option<&str>| {
+        write_body(
+            &detector,
+            &reporter,
+            "/api/v1/dispatch/assign",
+            "browser",
+            proof,
+            body,
+        )
+    };
+    let first = br#"{"mission_id":"M-105","unit_id":"BIRCH-1"}"#;
+    let changed = br#"{"mission_id":"M-105","unit_id":"BIRCH-2"}"#;
+
+    // Immediate responses end the Envoy exchange before the origin receives
+    // the write. The proof is tied to the exact pending request body; the
+    // console and login service still need to show it to a real person.
+    let held = assign(first, None);
+    assert_eq!(refusal_status(&held), Some(401));
+    assert!(body_of(&held).contains("POST /api/v1/dispatch/assign"));
+    let challenge = refusal_header(&held, STEP_UP_CHALLENGE_HEADER).expect("action challenge");
+    let proof = step_up_proof(Some(&challenge));
+    assert_eq!(refusal_status(&assign(changed, Some(&proof))), Some(401));
+    assert!(continues(&assign(first, Some(&proof))));
+    assert_eq!(refusal_status(&assign(first, Some(&proof))), Some(401));
+
+    // Confirm is a separate action; assignment approval does not cover it.
+    let confirm = |proof: Option<&str>| {
+        write_body(
+            &detector,
+            &reporter,
+            "/api/v1/dispatch/confirm",
+            "browser",
+            proof,
+            first,
+        )
+    };
+    let held = confirm(Some(&proof));
+    assert_eq!(refusal_status(&held), Some(401));
+    let confirm_challenge =
+        refusal_header(&held, STEP_UP_CHALLENGE_HEADER).expect("confirm challenge");
+    assert_ne!(confirm_challenge, challenge);
+    assert!(continues(&confirm(Some(&step_up_proof(Some(
+        &confirm_challenge
+    ))))));
+
+    // A caller unable to prompt receives a refusal instead of a challenge.
+    let unpromptable = write_body(
+        &detector,
+        &reporter,
+        "/api/v1/dispatch/assign",
+        "non_browser",
+        None,
+        first,
+    );
+    assert_eq!(refusal_status(&unpromptable), Some(403));
 }
 
 #[test]

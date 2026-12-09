@@ -54,6 +54,12 @@ struct Tally {
     diverted: usize,
     /// Sessions with at least one signal, flagged or not.
     signalled: usize,
+    /// Sessions asked for a step-up, including sessions later flagged.
+    held: usize,
+    /// Individual requests held for a step-up, including successful retries.
+    hold_requests: usize,
+    /// Sessions whose first flag came after their first step-up hold.
+    later_flags: usize,
     /// Sessions asked for a step-up at least once and never flagged.
     challenged: usize,
     first_flags: Vec<usize>,
@@ -65,6 +71,12 @@ impl Tally {
         self.flagged += usize::from(outcome.flagged);
         self.diverted += usize::from(outcome.diverted);
         self.signalled += usize::from(!outcome.signals.is_empty());
+        self.held += usize::from(outcome.stepped_up);
+        self.hold_requests += outcome.hold_requests;
+        self.later_flags += usize::from(matches!(
+            (outcome.first_hold, outcome.first_flag),
+            (Some(hold), Some(flag)) if hold < flag
+        ));
         self.challenged += usize::from(outcome.challenged());
         self.first_flags.extend(outcome.first_flag);
     }
@@ -145,13 +157,16 @@ fn write_tally_row(out: &mut String, name: &str, tally: &Tally) {
         .map_or_else(|| "-".to_string(), |n| n.to_string());
     let _ = writeln!(
         out,
-        "  {name:<34} {:>8} {:>8} {:>7.1}% {:>9} {:>10} {:>11} {:>11}",
+        "  {name:<34} {:>8} {:>8} {:>7.1}% {:>9} {:>10} {:>11} {:>7} {:>8} {:>10} {:>11}",
         tally.sessions,
         tally.flagged,
         percent(tally.flagged, tally.sessions),
         tally.diverted,
         tally.signalled,
         first,
+        tally.held,
+        tally.hold_requests,
+        tally.later_flags,
         tally.challenged,
     );
 }
@@ -171,8 +186,18 @@ pub fn render_view(view: View, scored: &[Scored]) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "== {} ==", view.name());
     let header = format!(
-        "  {:<34} {:>8} {:>8} {:>8} {:>9} {:>10} {:>11} {:>11}",
-        "", "sessions", "flagged", "rate", "diverted", "signalled", "first flag", "challenged"
+        "  {:<34} {:>8} {:>8} {:>8} {:>9} {:>10} {:>11} {:>7} {:>8} {:>10} {:>11}",
+        "",
+        "sessions",
+        "flagged",
+        "rate",
+        "diverted",
+        "signalled",
+        "first flag",
+        "held",
+        "holds",
+        "after hold",
+        "challenged"
     );
 
     let mut by_label: BTreeMap<Label, Tally> = BTreeMap::new();
@@ -273,7 +298,7 @@ pub fn render_sessions(view: View, scored: &[Scored]) -> String {
         let signals: Vec<&str> = o.signals.iter().map(String::as_str).collect();
         let _ = writeln!(
             out,
-            "  {:<20} {:<28} {:<11} {:<8} first={:<8} {}",
+            "  {:<20} {:<28} {:<11} {:<8} first={:<8} hold_at={:<8} holds={} {}",
             view.name(),
             s.meta.session_id,
             s.meta.label.as_str(),
@@ -285,6 +310,9 @@ pub fn render_sessions(view: View, scored: &[Scored]) -> String {
                 "clean"
             },
             first,
+            o.first_hold
+                .map_or_else(|| "-".to_string(), |n| n.to_string()),
+            o.hold_requests,
             signals.join(",")
         );
     }
@@ -373,6 +401,7 @@ mod tests {
                 client_ip: "192.0.2.1".to_string(),
                 user_agent: None,
                 headers: Vec::new(),
+                attempted: None,
             },
             outcome: SessionOutcome {
                 requests: 10,
@@ -397,9 +426,13 @@ mod tests {
     fn challenged_counts_stepped_up_sessions_that_were_not_flagged() {
         let mut asked = scored("a", Label::Benign, false, &["write_step_up"]);
         asked.outcome.stepped_up = true;
+        asked.outcome.hold_requests = 1;
+        asked.outcome.first_hold = Some(1);
         // Asked for a step-up and later diverted: flagged, not challenged.
         let mut both = scored("b", Label::Undeclared, true, &["write_step_up", "x"]);
         both.outcome.stepped_up = true;
+        both.outcome.hold_requests = 2;
+        both.outcome.first_hold = Some(1);
         let all = [
             asked,
             both,
@@ -416,6 +449,17 @@ mod tests {
         assert_eq!(challenged_cell(&report, "benign/c"), "1");
         assert_eq!(challenged_cell(&report, "undeclared"), "0");
         assert_eq!(challenged_cell(&report, "hostile"), "0");
+        let row = |name: &str| {
+            report
+                .lines()
+                .find(|line| line.split_whitespace().next() == Some(name))
+                .unwrap()
+                .split_whitespace()
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(&row("benign")[7..11], ["1", "1", "0", "1"]);
+        assert_eq!(&row("undeclared")[7..11], ["1", "2", "1", "0"]);
 
         // A challenge is not a flag: the confusion counts and the pinned
         // verdict lines read exactly as they would without it.

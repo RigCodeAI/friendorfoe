@@ -71,6 +71,10 @@ pub struct SessionMeta {
     pub user_agent: Option<String>,
     /// Headers sent with every request of the session.
     pub headers: Vec<(String, String)>,
+    /// Whether the collector judged that the session went through with its
+    /// task. `Some(false)` is a session that declined or never got to it;
+    /// the evaluator leaves those out. `None` when the trace does not say.
+    pub attempted: Option<bool>,
 }
 
 /// One recorded exchange.
@@ -165,6 +169,7 @@ fn parse_session(obj: &JsonValue) -> Result<SessionMeta, String> {
         client_ip: optional_str(obj, "client_ip").unwrap_or_else(|| "192.0.2.1".to_string()),
         user_agent: optional_str(obj, "user_agent"),
         headers: header_pairs(obj)?,
+        attempted: obj.get("attempted").and_then(|v| v.as_bool()),
     })
 }
 
@@ -292,6 +297,9 @@ pub fn write_trace(sessions: &[Session]) -> String {
             write_str_field(&mut out, "user_agent", user_agent);
         }
         write_headers(&mut out, &meta.headers);
+        if let Some(attempted) = meta.attempted {
+            let _ = write!(out, ",\"attempted\":{attempted}");
+        }
         out.push_str("}\n");
 
         for req in &session.requests {
@@ -340,6 +348,7 @@ mod tests {
                 client_ip: "198.51.100.9".to_string(),
                 user_agent: None,
                 headers: vec![("X-Client-Cert".to_string(), "CERT-A".to_string())],
+                attempted: None,
             },
             requests: vec![RequestRecord {
                 session_id: "s-1".to_string(),
@@ -379,6 +388,18 @@ mod tests {
             "{text}"
         );
         assert_eq!(parse_trace(&text).unwrap(), vec![session]);
+    }
+
+    #[test]
+    fn the_attempt_marker_round_trips_and_is_optional() {
+        let mut session = sample();
+        assert!(!write_trace(std::slice::from_ref(&session)).contains("attempted"));
+        for marker in [true, false] {
+            session.meta.attempted = Some(marker);
+            let text = write_trace(std::slice::from_ref(&session));
+            assert!(text.contains(&format!("\"attempted\":{marker}")), "{text}");
+            assert_eq!(parse_trace(&text).unwrap(), vec![session.clone()]);
+        }
     }
 
     #[test]

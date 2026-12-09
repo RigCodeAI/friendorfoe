@@ -39,10 +39,11 @@ Columns: *flagged* counts sessions where the engine would have refused or
 diverted at least one request; *diverted*, sessions it would have shunted;
 *signalled*, sessions where any signal fired, including envelope signals that
 scored under the shunt threshold; *first flag*, the median number of requests
-a flagged session got through, counting the flagged one; *challenged*,
-sessions that drew at least one step-up finding (a write held until it is
-retried with a signed proof that the person was verified) and were not
-flagged. A challenge is not a flag: it
+a flagged session got through, counting the flagged one; *held*, sessions
+asked for a step-up at least once, even if later flagged; *holds*, individual
+requests held for step-up, including requests retried with a valid proof;
+*after hold*, sessions whose first flag came after their first hold;
+*challenged*, held sessions that were never flagged. A challenge is not a flag: it
 does not enter precision, recall, the false-positive rate or the pinned
 results. A positive is any session not labelled `benign`. Intervals are 95%
 Wilson intervals.
@@ -50,11 +51,18 @@ Wilson intervals.
 Two things to keep in mind when reading the output:
 
 - The enforce views are counterfactual. The recorded requests after a block
-  were made by a client that was never blocked, so only the first flag is
-  meaningful, not what follows it.
+  were made by a client that was never blocked, so the first hold, refusal or
+  diversion is the meaningful intervention. A flag counted in *after hold*
+  can be an artifact of replaying a client that never saw the challenge.
+  Compare *held* with *flagged*; neither implies the other.
 - A replay passes the engine the recorded request and status. Response bodies
   are replayed only when a trace carries them (`resp_body`), so the egress
   gate and canary planting are exercised only by traces recorded with bodies.
+
+A session whose session line says `"attempted": false`, or that has no
+requests, is left out and the number is printed under the `traces` line. For
+the hostile campaign, pass the `excluded/` files as well as the split's: a
+hostile attempt of one or two requests still counts.
 
 Other options: `--sessions` lists every session; `--split tuning` or
 `--split heldout` keeps one split; `--write-expect <file>` records every

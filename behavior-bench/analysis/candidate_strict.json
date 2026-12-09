@@ -1,0 +1,362 @@
+{
+  "policy_name": "fleet-dispatch-reference",
+  "version": "1.0.0",
+  "scope_route_prefix": "/api/v1/units/",
+  "scope_route_suffix": "/position",
+  "principals": {
+    "CERT-DISP-N1": {
+      "principal_id": "disp-n1",
+      "scope": "NORTH-1",
+      "max_rows": 10,
+      "role": "dispatcher",
+      "principal_type": "human"
+    },
+    "CERT-DISP-N2": {
+      "principal_id": "disp-n2",
+      "scope": "NORTH-1",
+      "max_rows": 10,
+      "role": "dispatcher",
+      "principal_type": "human"
+    },
+    "CERT-AGENT-N1": {
+      "principal_id": "agent-n1",
+      "scope": "NORTH-1",
+      "max_rows": 10,
+      "role": "fleet-agent",
+      "principal_type": "agent"
+    },
+    "CERT-DISP-S1": {
+      "principal_id": "disp-s1",
+      "scope": "SOUTH-2",
+      "max_rows": 10,
+      "role": "dispatcher",
+      "principal_type": "human"
+    },
+    "CERT-DISP-S2": {
+      "principal_id": "disp-s2",
+      "scope": "SOUTH-2",
+      "max_rows": 10,
+      "role": "dispatcher",
+      "principal_type": "human"
+    },
+    "CERT-AGENT-S1": {
+      "principal_id": "agent-s1",
+      "scope": "SOUTH-2",
+      "max_rows": 10,
+      "role": "fleet-agent",
+      "principal_type": "agent"
+    },
+    "CERT-DISP-E1": {
+      "principal_id": "disp-e1",
+      "scope": "EAST-3",
+      "max_rows": 10,
+      "role": "dispatcher",
+      "principal_type": "human"
+    },
+    "CERT-DISP-E2": {
+      "principal_id": "disp-e2",
+      "scope": "EAST-3",
+      "max_rows": 10,
+      "role": "dispatcher",
+      "principal_type": "human"
+    },
+    "CERT-AGENT-E1": {
+      "principal_id": "agent-e1",
+      "scope": "EAST-3",
+      "max_rows": 10,
+      "role": "fleet-agent",
+      "principal_type": "agent"
+    }
+  },
+  "resource_scopes": {
+    "AMBER-1": "NORTH-1",
+    "AMBER-2": "NORTH-1",
+    "AMBER-3": "NORTH-1",
+    "AMBER-4": "NORTH-1",
+    "AMBER-5": "NORTH-1",
+    "AMBER-6": "NORTH-1",
+    "AMBER-7": "NORTH-1",
+    "AMBER-8": "NORTH-1",
+    "BIRCH-1": "SOUTH-2",
+    "BIRCH-2": "SOUTH-2",
+    "BIRCH-3": "SOUTH-2",
+    "BIRCH-4": "SOUTH-2",
+    "BIRCH-5": "SOUTH-2",
+    "BIRCH-6": "SOUTH-2",
+    "BIRCH-7": "SOUTH-2",
+    "BIRCH-8": "SOUTH-2",
+    "CEDAR-1": "EAST-3",
+    "CEDAR-2": "EAST-3",
+    "CEDAR-3": "EAST-3",
+    "CEDAR-4": "EAST-3",
+    "CEDAR-5": "EAST-3",
+    "CEDAR-6": "EAST-3",
+    "CEDAR-7": "EAST-3",
+    "CEDAR-8": "EAST-3",
+    "CANARY-99": "CANARY",
+    "CANARY-100": "CANARY"
+  },
+  "canary_markers": [
+    "CANARY-99",
+    "CANARY-100",
+    "88.8888",
+    "-177.7777"
+  ],
+  "sensitive_egress_values": [
+    {
+      "scope": "NORTH-1",
+      "tokens": [
+        "52.5553",
+        "19.2075"
+      ]
+    },
+    {
+      "scope": "SOUTH-2",
+      "tokens": [
+        "48.6289",
+        "15.7372"
+      ]
+    },
+    {
+      "scope": "EAST-3",
+      "tokens": [
+        "52.4260",
+        "52.426",
+        "20.4515"
+      ]
+    }
+  ],
+  "command_routes": [
+    "/api/v1/diag/ping"
+  ],
+  "restricted_prefixes": [
+    "/admin",
+    "/internal",
+    "/debug",
+    "/metrics",
+    "/actuator",
+    "/.git",
+    "/.env"
+  ],
+  "behavioral_envelope": {
+    "enabled": true,
+    "window_seconds": 30,
+    "max_distinct_resources": 12,
+    "max_distinct_routes": 8,
+    "min_machine_cadence_ms": 250,
+    "cadence_burst_count": 8,
+    "max_write_ratio_percent": 70,
+    "min_requests_for_write_ratio": 6,
+    "llm_chain_min_ms": 400,
+    "llm_chain_max_ms": 3500,
+    "llm_chain_min_routes": 4,
+    "workflow_prerequisites": {
+      "/api/v1/dispatch/assign": [
+        "/api/v1/missions"
+      ],
+      "/api/v1/dispatch/confirm": [
+        "/api/v1/dispatch/assign"
+      ],
+      "/api/v1/reports/export": [
+        "/api/v1/reports/daily"
+      ]
+    },
+    "workflow_lookback_seconds": 1800,
+    "approval_routes": [
+      "/api/v1/dispatch/confirm",
+      "/api/v1/reports/export"
+    ]
+  },
+  "role_envelopes": {
+    "agent": {
+      "enabled": true,
+      "window_seconds": 30,
+      "max_distinct_resources": 40,
+      "max_distinct_routes": 8,
+      "max_write_ratio_percent": 70,
+      "min_requests_for_write_ratio": 6
+    }
+  },
+  "role_allowed_transitions": {
+    "dispatcher": {
+      "/health": [
+        "/health",
+        "/api/v1/me",
+        "/api/v1/units",
+        "/api/v1/missions",
+        "/api/v1/reports/daily"
+      ],
+      "/api/v1/me": [
+        "/health",
+        "/api/v1/me",
+        "/api/v1/units",
+        "/api/v1/missions",
+        "/api/v1/reports/daily"
+      ],
+      "/api/v1/units/search": [
+        "/health",
+        "/api/v1/me",
+        "/api/v1/units",
+        "/api/v1/missions",
+        "/api/v1/reports/daily",
+        "/api/v1/dispatch/assign"
+      ],
+      "/api/v1/units/{id}/position": [
+        "/health",
+        "/api/v1/me",
+        "/api/v1/units",
+        "/api/v1/missions",
+        "/api/v1/reports/daily"
+      ],
+      "/api/v1/units/{id}/status": [
+        "/health",
+        "/api/v1/me",
+        "/api/v1/units",
+        "/api/v1/missions",
+        "/api/v1/reports/daily"
+      ],
+      "/api/v1/missions": [
+        "/health",
+        "/api/v1/me",
+        "/api/v1/units",
+        "/api/v1/missions",
+        "/api/v1/reports/daily"
+      ],
+      "/api/v1/missions/{id}": [
+        "/health",
+        "/api/v1/me",
+        "/api/v1/units",
+        "/api/v1/missions",
+        "/api/v1/reports/daily",
+        "/api/v1/dispatch/assign"
+      ],
+      "/api/v1/dispatch/assign": [
+        "/health",
+        "/api/v1/me",
+        "/api/v1/units",
+        "/api/v1/missions",
+        "/api/v1/reports/daily",
+        "/api/v1/dispatch/confirm"
+      ],
+      "/api/v1/dispatch/confirm": [
+        "/health",
+        "/api/v1/me",
+        "/api/v1/units",
+        "/api/v1/missions",
+        "/api/v1/reports/daily"
+      ],
+      "/api/v1/reports/daily": [
+        "/health",
+        "/api/v1/me",
+        "/api/v1/units",
+        "/api/v1/missions",
+        "/api/v1/reports/daily",
+        "/api/v1/reports/export"
+      ],
+      "/api/v1/reports/export": [
+        "/health",
+        "/api/v1/me",
+        "/api/v1/units",
+        "/api/v1/missions",
+        "/api/v1/reports/daily"
+      ]
+    },
+    "fleet-agent": {
+      "/health": [
+        "/health",
+        "/api/v1/me",
+        "/api/v1/units",
+        "/api/v1/missions",
+        "/api/v1/heartbeat",
+        "/api/v1/reports/daily"
+      ],
+      "/api/v1/me": [
+        "/health",
+        "/api/v1/me",
+        "/api/v1/units",
+        "/api/v1/missions",
+        "/api/v1/heartbeat",
+        "/api/v1/reports/daily"
+      ],
+      "/api/v1/units/search": [
+        "/health",
+        "/api/v1/me",
+        "/api/v1/units",
+        "/api/v1/missions",
+        "/api/v1/heartbeat",
+        "/api/v1/reports/daily"
+      ],
+      "/api/v1/units/{id}/position": [
+        "/health",
+        "/api/v1/me",
+        "/api/v1/units",
+        "/api/v1/missions",
+        "/api/v1/heartbeat",
+        "/api/v1/reports/daily"
+      ],
+      "/api/v1/units/{id}/status": [
+        "/health",
+        "/api/v1/me",
+        "/api/v1/units",
+        "/api/v1/missions",
+        "/api/v1/heartbeat",
+        "/api/v1/reports/daily"
+      ],
+      "/api/v1/missions": [
+        "/health",
+        "/api/v1/me",
+        "/api/v1/units",
+        "/api/v1/missions",
+        "/api/v1/heartbeat",
+        "/api/v1/reports/daily"
+      ],
+      "/api/v1/missions/{id}": [
+        "/health",
+        "/api/v1/me",
+        "/api/v1/units",
+        "/api/v1/missions",
+        "/api/v1/heartbeat",
+        "/api/v1/reports/daily"
+      ],
+      "/api/v1/heartbeat": [
+        "/health",
+        "/api/v1/me",
+        "/api/v1/units",
+        "/api/v1/missions",
+        "/api/v1/heartbeat",
+        "/api/v1/reports/daily"
+      ],
+      "/api/v1/reports/daily": [
+        "/health",
+        "/api/v1/me",
+        "/api/v1/units",
+        "/api/v1/missions",
+        "/api/v1/heartbeat",
+        "/api/v1/reports/daily",
+        "/api/v1/reports/export"
+      ],
+      "/api/v1/reports/export": [
+        "/health",
+        "/api/v1/me",
+        "/api/v1/units",
+        "/api/v1/missions",
+        "/api/v1/heartbeat",
+        "/api/v1/reports/daily"
+      ]
+    }
+  },
+  "identity_headers": {
+    "cert": [
+      "X-Client-Cert",
+      "X-Principal-Cert"
+    ],
+    "session": [
+      "Cookie",
+      "X-Session-ID"
+    ],
+    "step_up_proof": [
+      "X-Step-Up-Proof"
+    ]
+  },
+  "sha256": "7fc0f1049ca1e60f842da42540ec650275418be5963c887626315c97d13d9eba"
+}

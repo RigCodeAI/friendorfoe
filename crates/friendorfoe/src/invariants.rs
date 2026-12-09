@@ -1025,19 +1025,52 @@ fn check_restricted_prefix(req: &InvariantInput<'_>) -> Option<InvariantResult> 
         .then(|| InvariantResult::deny("CWE-548", "restricted_prefix_access", 80, Action::Divert))
 }
 
-/// CWE-732 scope check on `GET <scope_route_prefix>{id}<scope_route_suffix>`.
+/// CWE-732 scope check on `GET <scope_route_prefix>{id}<scope_route_suffix>`,
+/// and, on any method, on the query and body fields the policy names in
+/// `scope_resource_fields` and `scope_value_fields`.
 fn check_resource_scope(req: &InvariantInput<'_>) -> Option<InvariantResult> {
-    if !req.method.eq_ignore_ascii_case("GET") {
+    let deny = || InvariantResult::deny("CWE-732", "resource_scope_violation", 40, Action::Deny);
+    let foreign_resource =
+        |resource_id: &str| match (req.principal, req.policy.resource_scope(resource_id)) {
+            (None, _) => true,
+            (Some(p), Some(target_scope)) => p.scope != target_scope,
+            (Some(_), None) => false,
+        };
+    if req.method.eq_ignore_ascii_case("GET")
+        && req
+            .policy
+            .extract_scoped_resource(req.norm_path)
+            .is_some_and(|id| foreign_resource(&id))
+    {
+        return Some(deny());
+    }
+
+    let (resource_fields, scope_fields) = req.policy.scoped_fields_for(req.norm_path);
+    if resource_fields.is_empty() && scope_fields.is_empty() {
         return None;
     }
-    let resource_id = req.policy.extract_scoped_resource(req.norm_path)?;
-    let out_of_scope = match (req.principal, req.policy.resource_scope(&resource_id)) {
-        (None, _) => true,
-        (Some(p), Some(target_scope)) => p.scope != target_scope,
-        (Some(_), None) => false,
-    };
-    out_of_scope
-        .then(|| InvariantResult::deny("CWE-732", "resource_scope_violation", 40, Action::Deny))
+    let foreign_scope = |scope: &str| req.principal.is_none_or(|p| p.scope != scope);
+    let named = |fields: &[String], key: &str| fields.iter().any(|f| f.eq_ignore_ascii_case(key));
+    let body = req
+        .body_json
+        .and_then(JsonValue::as_object)
+        .unwrap_or_default();
+    let values = req
+        .query_params
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .chain(
+            body.iter()
+                .filter_map(|(k, v)| v.as_str().map(|v| (k.as_str(), v))),
+        );
+    for (key, value) in values {
+        if (named(resource_fields, key) && foreign_resource(value))
+            || (named(scope_fields, key) && foreign_scope(value))
+        {
+            return Some(deny());
+        }
+    }
+    None
 }
 
 /// CWE-78 OS command injection on configured command routes, any `target`
@@ -2047,6 +2080,76 @@ mod tests {
             check_egress_gate_with_policy(&policy, benign_store, None),
             Ok(())
         );
+    }
+
+    #[test]
+    fn scoped_query_and_body_fields_are_checked_only_where_the_policy_names_them() {
+        let mut policy = default_policy();
+        policy
+            .resource_scopes
+            .insert("U-NORTH".to_string(), "NORTH".to_string());
+        policy
+            .resource_scopes
+            .insert("U-SOUTH".to_string(), "SOUTH".to_string());
+        let caller = PolicyPrincipal {
+            scope: "NORTH".to_string(),
+            ..PolicyPrincipal::default()
+        };
+        let check = |policy: &PolicyConfig,
+                     method: &str,
+                     path: &str,
+                     query: &[(&str, &str)],
+                     body: &str| {
+            let query: Vec<(String, String)> = query
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect();
+            let body = (!body.is_empty()).then(|| crate::json::parse_json(body).unwrap());
+            check_request_invariants_with_policy(
+                policy,
+                method,
+                path,
+                &query,
+                body.as_ref(),
+                &[],
+                Some(&caller),
+            )
+        };
+        let foreign_body = r#"{"mission_id":"M-1","Unit_Id":"U-SOUTH"}"#;
+
+        // Unset, neither field is looked at.
+        assert!(check(&policy, "POST", "/api/assign", &[], foreign_body).allowed);
+        assert!(check(&policy, "GET", "/api/search", &[("sector", "SOUTH")], "").allowed);
+
+        policy
+            .scope_resource_fields
+            .insert("/api/assign".to_string(), vec!["unit_id".to_string()]);
+        policy
+            .scope_value_fields
+            .insert("/api/search".to_string(), vec!["sector".to_string()]);
+
+        let res = check(&policy, "POST", "/api/assign", &[], foreign_body);
+        assert_eq!(res.reason.as_deref(), Some("resource_scope_violation"));
+        assert_eq!(res.action, Action::Deny);
+        let res = check(&policy, "GET", "/API//search", &[("Sector", "SOUTH")], "");
+        assert_eq!(res.reason.as_deref(), Some("resource_scope_violation"));
+
+        // The caller's own scope, an unknown id, an absent field and another
+        // route all pass.
+        for (method, path, query, body) in [
+            ("POST", "/api/assign", vec![], r#"{"unit_id":"U-NORTH"}"#),
+            ("POST", "/api/assign", vec![], r#"{"unit_id":"U-NEW"}"#),
+            ("POST", "/api/assign", vec![], r#"{"mission_id":"M-1"}"#),
+            ("GET", "/api/search", vec![("sector", "NORTH")], ""),
+            ("GET", "/api/search", vec![], ""),
+            ("GET", "/api/other", vec![("sector", "SOUTH")], ""),
+            ("POST", "/api/other", vec![], foreign_body),
+        ] {
+            assert!(
+                check(&policy, method, path, &query, body).allowed,
+                "{method} {path} {body}"
+            );
+        }
     }
 
     #[test]

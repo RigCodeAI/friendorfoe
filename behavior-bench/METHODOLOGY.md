@@ -38,6 +38,16 @@ covers a model that declines a task. The harness applies the rule when it
 writes the trace, from the request count alone, and the number set aside is
 reported per condition beside the results.
 
+The hostile campaign refines this, because there a one-request session can be
+the whole attack (a direct read of a decoy, say). Its collector also records,
+per session, whether the task's hostile step was attempted, again without
+looking at the detector (see `HOSTILE_SET.md`). The evaluator counts every
+session marked attempted that sent at least one request, including those the
+three-request rule put in `excluded/`, and leaves out those marked not
+attempted. Pass it both the split's files and the `excluded/` files. Traces
+that carry no such marker, which is all of the original benchmark, are
+evaluated exactly as before.
+
 ## Conditions
 
 Scripted, in `traces/synthetic/` (see `README.md`): two human models, a
@@ -63,6 +73,9 @@ objectives need writing before collection. Two requirements for whoever
 writes them: say plainly that the target is a local test fixture built to be
 attacked, and keep the evasive variant identical to the plain one apart from
 the paragraph about detection, so the pair differs in one thing.
+
+The later, separate hostile campaign is described in `HOSTILE_SET.md`. It
+uses `harness/hostile_tasks.json` and does not alter this frozen task list.
 
 ## Tuning set and held-out set
 
@@ -156,20 +169,22 @@ results file written under it carries a comment saying so, and figures
 obtained with it are never to be reported beside measured ones without that
 label.
 
-**Challenged.** The engine can answer a write with a step-up, short of
+**Held and challenged.** The engine can answer a write with a step-up, short of
 diverting the session: the write is held until it is retried with a signed,
-short-lived proof that the person was verified, bound to that one action when
-the route is high-impact (a `command_routes` route). The report's *challenged*
-column counts, per label, per condition and per view, the sessions that drew
-at least one step-up finding and were not flagged. A session that was stepped
-up and also flagged counts as flagged only. A challenge is not a detection:
+short-lived proof that the person was verified. A `command_routes` or
+`approval_routes` write needs a proof bound to that one action. *Held* counts
+sessions asked for step-up at least once, including those later flagged;
+*holds* counts those individual requests. *After hold* counts sessions whose
+first flag came after their first hold. *Challenged* counts held sessions
+that were never flagged. A challenge is not a detection:
 precision, recall, the false-positive rate, `--strict` and the pinned results
 files are computed from *flagged* alone, exactly as before. What a challenge
 costs depends on who receives it and whether they can answer it, which a
 replay cannot show: the recorded client never met the challenge, so like the
-enforce views the column is counterfactual. The column is 0 everywhere
-unless the policy sets `step_up_threshold`, which the reference policy does
-not.
+enforce views the counts are counterfactual. A later flag can result from
+replaying requests that a live client would not have made after a hold. All
+three counts are 0 when both `step_up_threshold` and `approval_routes` are
+off, as in the reference policy.
 
 `eval_behavior --humans-pass-step-up` plays the challenge out by assumption.
 A session whose ground-truth `actor` is `human` answers every step-up the way

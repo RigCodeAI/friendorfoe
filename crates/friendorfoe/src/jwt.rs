@@ -456,6 +456,13 @@ pub fn verify_hs256_jwt(
 /// The claim that binds a step-up proof to one challenged action.
 pub const STEP_UP_CHALLENGE_CLAIM: &str = "fof_challenge";
 
+/// The claim that binds a step-up proof to the exact action the person was
+/// shown: the digest [`crate::engine::step_up_action_digest`] gives for the
+/// request. A login service that computes it from the request it displayed
+/// makes the proof useless for any other request, even when a compromised
+/// console hands it the challenge of a different one.
+pub const STEP_UP_ACTION_CLAIM: &str = "fof_action";
+
 /// The claim that marks a token as a step-up proof. It must be the JSON
 /// boolean `true`. Without it a deployment that signs its access tokens and
 /// its step-up proofs with one key would let an access token for the same
@@ -486,12 +493,16 @@ pub struct StepUpProof {
     /// engine issued for one specific action. `None` for a proof that is not
     /// bound to an action, which only ever covers low-impact writes.
     pub challenge: Option<String>,
+    /// The action the person was shown (claim `fof_action`), as a
+    /// [`crate::engine::step_up_action_digest`]. When present, the engine
+    /// accepts the proof only on a request with that digest.
+    pub action: Option<String>,
 }
 
 /// Verify a step-up proof: a compact HS256 JWT whose payload carries
 /// `fof_step_up` (the boolean `true`), `sub` (non-empty string), `iat` and
-/// `exp` (numbers, Unix seconds), and optionally `acr` and `fof_challenge`
-/// (strings).
+/// `exp` (numbers, Unix seconds), and optionally `acr`, `fof_challenge` and
+/// `fof_action` (strings).
 ///
 /// Checked here: the header and signature exactly as [`verify_hs256_jwt`]
 /// checks them, that `fof_step_up` is `true` (so a token issued for another
@@ -554,6 +565,7 @@ pub fn verify_step_up_proof(
         exp,
         acr: text("acr"),
         challenge: text(STEP_UP_CHALLENGE_CLAIM),
+        action: text(STEP_UP_ACTION_CLAIM),
     })
 }
 
@@ -815,6 +827,7 @@ mod tests {
                 exp: 1060,
                 acr: Some("uv".to_string()),
                 challenge: Some("abc".to_string()),
+                action: None,
             }
         );
         let bare = verify(

@@ -781,22 +781,51 @@ struct StepUpSubject<'a> {
 fn step_up_action(req: &RequestView<'_>) -> (String, String) {
     let method = req.method.trim().to_ascii_uppercase();
     let path = PolicyConfig::canonicalize_route_path(req.path).to_ascii_lowercase();
+    let digest = action_digest(&method, &path, req.query_params, req.body);
+    (format!("{method} {path}"), digest)
+}
+
+/// The digest that identifies one action for a step-up: the method, the
+/// route, the query string and the exact body bytes.
+///
+/// A login service computes this from the request it shows the person and
+/// puts it in the proof's `fof_action` claim
+/// ([`crate::jwt::STEP_UP_ACTION_CLAIM`]). The engine then accepts that proof
+/// only on a request with the same digest, so the person approves what they
+/// saw and nothing else. `raw_query` is the query string without the `?`.
+///
+/// It is `sha256_hex("{METHOD}\n{path}\n{q}\n{b}")`, where the path is
+/// canonical and lower-case, `b` is the hex SHA-256 of the body and `q` the
+/// hex SHA-256 of each decoded query key and value in order, each preceded by
+/// its length as eight big-endian bytes. With no query, `q` is the SHA-256 of
+/// nothing.
+pub fn step_up_action_digest(method: &str, path: &str, raw_query: &str, body: &[u8]) -> String {
+    let method = method.trim().to_ascii_uppercase();
+    let path = PolicyConfig::canonicalize_route_path(path).to_ascii_lowercase();
+    action_digest(&method, &path, &parse_query_params(raw_query), body)
+}
+
+fn action_digest(
+    method: &str,
+    path: &str,
+    query_params: &[(String, String)],
+    body: &[u8],
+) -> String {
     let mut query = Vec::new();
-    for (key, value) in req.query_params {
+    for (key, value) in query_params {
         for part in [key, value] {
             query.extend_from_slice(&(part.len() as u64).to_be_bytes());
             query.extend_from_slice(part.as_bytes());
         }
     }
-    let digest = sha256_hex(
+    sha256_hex(
         format!(
             "{method}\n{path}\n{}\n{}",
             sha256_hex(&query),
-            sha256_hex(req.body)
+            sha256_hex(body)
         )
         .as_bytes(),
-    );
-    (format!("{method} {path}"), digest)
+    )
 }
 
 /// A layer's detection, before the engine decides whether to enforce it.
@@ -1231,18 +1260,30 @@ impl Engine {
         let policy = self.policy.read().unwrap_or_else(PoisonError::into_inner);
         let env = policy
             .effective_envelope(who.role, who.actor_class)
-            .filter(|env| env.enabled && env.step_up_threshold > 0)?;
-        let high_impact = policy.is_command_route(req.path);
+            .filter(|env| env.enabled)?;
+        // An approval route is held whatever the score: a valid credential
+        // following the allowed workflow gives the scorer nothing to see.
+        let always = env.requires_approval(req.path);
+        if !always && env.step_up_threshold <= 0 {
+            return None;
+        }
+        let high_impact = always || policy.is_command_route(req.path);
         let now = self.clock.now_unix_secs();
-        let score = self
-            .scorer
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .step_up_due(who.session_hash, env, who.enforce, high_impact, Some(now))?;
+        let score = {
+            let mut scorer = self.scorer.lock().unwrap_or_else(PoisonError::into_inner);
+            if always {
+                scorer.approval_due(who.session_hash, who.enforce, Some(now))
+            } else {
+                scorer.step_up_due(who.session_hash, env, who.enforce, high_impact, Some(now))
+            }
+        }?;
 
         // Only a request that is due pays for the signature check and digest.
-        let proof = self.verified_step_up_proof(&policy, env, who.principal_id, req, now);
         let (action, digest) = step_up_action(req);
+        // A proof that names an action is proof for that action alone.
+        let proof = self
+            .verified_step_up_proof(&policy, env, who.principal_id, req, now)
+            .filter(|proof| proof.action.as_deref().is_none_or(|named| named == digest));
         let resolution = self
             .scorer
             .lock()
@@ -2359,19 +2400,37 @@ impl Engine {
         sha256_hex(sig_input.as_bytes())[..16].to_string()
     }
 
-    /// Response-side behavioural scoring: error oracles and 404 sweeps.
+    /// The policy-wide envelope's limit on distinct `404` paths and its
+    /// window in seconds; `(0, _)` when it is off.
+    fn unknown_id_limits(&self) -> (usize, f64) {
+        let policy = self.policy.read().unwrap_or_else(PoisonError::into_inner);
+        policy
+            .behavioral_envelope
+            .as_ref()
+            .filter(|env| env.enabled)
+            .map_or((0, 300.0), |env| {
+                (
+                    env.max_distinct_not_found,
+                    env.not_found_window_seconds as f64,
+                )
+            })
+    }
+
+    /// Response-side behavioural scoring: error oracles, 404 sweeps and
+    /// identifier guessing.
     fn score_response(&self, ctx: &RequestContext, req: &RequestView<'_>, status_code: u16) -> i32 {
-        self.scorer
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .record_response(
-                &ctx.session_hash,
-                req.path,
-                status_code,
-                &Self::payload_signature(req),
-                ctx.is_verified_friendly(),
-                None,
-            )
+        let (threshold, window) = self.unknown_id_limits();
+        let mut scorer = self.scorer.lock().unwrap_or_else(PoisonError::into_inner);
+        scorer.unknown_id_threshold = threshold;
+        scorer.unknown_id_window = window;
+        scorer.record_response(
+            &ctx.session_hash,
+            req.path,
+            status_code,
+            &Self::payload_signature(req),
+            ctx.is_verified_friendly(),
+            None,
+        )
     }
 
     /// Response-side behavioural scoring when observing: the same detection,
@@ -2385,8 +2444,11 @@ impl Engine {
         status_code: u16,
         shadow: &mut Vec<Finding>,
     ) {
+        let (threshold, window) = self.unknown_id_limits();
         let (was_flagged, verdict) = {
             let mut scorer = self.scorer.lock().unwrap_or_else(PoisonError::into_inner);
+            scorer.unknown_id_threshold = threshold;
+            scorer.unknown_id_window = window;
             let now = Some(self.clock.now_unix_secs());
             (
                 scorer.would_shunt(&ctx.session_hash, now),
@@ -3782,6 +3844,109 @@ mod tests {
         assert_eq!(refused.reason, "step_up_unavailable");
     }
 
+    /// An engine whose only step-up rule is an approval route: no score
+    /// threshold, and nothing has scored.
+    fn approval_engine(route: &str) -> (Engine, Arc<ManualClock>, SessionHash) {
+        let (engine, clock) = clocked_engine(|p| {
+            step_up_policy(p);
+            let envelope = p.behavioral_envelope.as_mut().expect("envelope");
+            envelope.step_up_threshold = 0;
+            envelope.approval_routes = vec![route.to_string()];
+        });
+        engine.set_step_up_secret(STEP_UP_KEY);
+        let session = session_of(&engine, &AMBER);
+        (engine, clock, session)
+    }
+
+    #[test]
+    fn an_approval_route_is_held_at_any_score_and_each_write_needs_its_own_proof() {
+        let (engine, clock, session) = approval_engine("/api/notes");
+        assert_eq!(engine.scorer().get_score(&session, None), 0);
+        let notes = |body: &[u8], proof: Option<&str>| {
+            write(&engine, Mode::Enforce, "/api/notes", body, proof)
+        };
+
+        // A quiet session is held all the same, with a challenge to answer.
+        let held = notes(b"{\"n\":1}", None);
+        assert_eq!(held.as_ref().map(|f| f.score), Some(0));
+        let id = challenge_in(held);
+        // Presence alone, or a proof for another action, does not pass.
+        assert!(is_step_up(&notes(b"{\"n\":1}", Some(&mint(&clock, "")))));
+        assert!(is_step_up(&notes(
+            b"{\"n\":2}",
+            Some(&bound_to(&clock, &id))
+        )));
+        // The proof bound to this action passes it once.
+        let id = challenge_in(notes(b"{\"n\":1}", None));
+        let proof = bound_to(&clock, &id);
+        assert!(notes(b"{\"n\":1}", Some(&proof)).is_none());
+        assert!(is_step_up(&notes(b"{\"n\":1}", Some(&proof))), "good once");
+        assert!(is_step_up(&notes(b"{\"n\":1}", None)), "no grace window");
+        // Nothing was charged for being asked.
+        assert_eq!(engine.scorer().get_score(&session, None), 0);
+
+        // Other routes and reads are untouched with the threshold off.
+        assert!(write(&engine, Mode::Enforce, "/api/other", b"", None).is_none());
+        let headers = headers(&AMBER);
+        let read = view_with("GET", "/api/notes", &headers);
+        let ctx = engine.begin(&read, None, Mode::Enforce);
+        assert!(engine.screen(&ctx, &read).blocking.is_none());
+    }
+
+    #[test]
+    fn a_proof_that_names_an_action_passes_only_the_request_the_person_saw() {
+        let (engine, clock, _session) = approval_engine("/api/notes");
+        let notes = |body: &[u8], proof: Option<&str>| {
+            write(&engine, Mode::Enforce, "/api/notes", body, proof)
+        };
+        let shown = b"{\"mission\":\"M-1\"}";
+        let other = b"{\"mission\":\"M-2\"}";
+        let seen = step_up_action_digest("post", "/api/notes", "", shown);
+        // The digest is a fixed, documented format a login service can compute.
+        let inner = format!(
+            "POST\n/api/notes\n{}\n{}",
+            sha256_hex(b""),
+            sha256_hex(shown)
+        );
+        assert_eq!(seen, sha256_hex(inner.as_bytes()));
+
+        // A console hands the login service the challenge of another request
+        // while showing the person this one: the proof does not fit.
+        let swapped = challenge_in(notes(other, None));
+        let claims = |id: &str| format!(r#","fof_challenge":"{id}","fof_action":"{seen}""#);
+        assert!(is_step_up(&notes(
+            other,
+            Some(&mint(&clock, &claims(&swapped)))
+        )));
+        // On the request the person saw, it passes.
+        let id = challenge_in(notes(shown, None));
+        assert!(notes(shown, Some(&mint(&clock, &claims(&id)))).is_none());
+    }
+
+    #[test]
+    fn an_approval_route_spares_agents_refuses_unpromptable_clients_and_is_observed() {
+        let (engine, _clock, _session) = approval_engine("/api/notes");
+        let send = |pairs: &[(&str, &str)]| {
+            let headers = headers(pairs);
+            let req = view_with("POST", "/api/notes", &headers);
+            let ctx = engine.begin(&req, None, Mode::Enforce);
+            engine.screen(&ctx, &req).blocking
+        };
+        // An authorized agent has nobody to ask: exempt, as from any step-up.
+        assert!(send(&AGENT).is_none());
+        // A caller that cannot be prompted is refused outright.
+        let mut pairs = AMBER.to_vec();
+        pairs.push((CLASS_HEADER, "non_browser"));
+        let refused = send(&pairs).expect("refused");
+        assert_eq!(refused.disposition, Disposition::Deny);
+        assert_eq!(refused.reason, "step_up_unavailable");
+
+        // Observing reports the hold enforcing would make.
+        let (engine, _clock, _session) = approval_engine("/api/notes");
+        let seen = write(&engine, Mode::Observe, "/api/notes", b"", None);
+        assert!(is_step_up(&seen));
+    }
+
     #[test]
     fn an_upgrade_is_refused_while_a_step_up_is_due() {
         let (engine, clock, session) = step_up_engine(Mode::Enforce, |_| {});
@@ -3963,5 +4128,32 @@ mod tests {
             .shadow
             .iter()
             .all(|f| f.disposition != Disposition::StepUp));
+    }
+
+    #[test]
+    fn the_envelope_turns_on_unknown_id_guessing_for_a_signed_in_caller() {
+        let run = |limit: usize| {
+            let (engine, _clock) = clocked_engine(|p| {
+                step_up_policy(p);
+                let envelope = p.behavioral_envelope.as_mut().expect("envelope");
+                envelope.step_up_threshold = 0;
+                envelope.max_distinct_not_found = limit;
+            });
+            let session = session_of(&engine, &AMBER);
+            let headers = headers(&AMBER);
+            for id in 1..=4 {
+                let path = format!("/api/v1/missions/M-{id}");
+                let req = view_with("GET", &path, &headers);
+                let ctx = engine.begin(&req, None, Mode::Enforce);
+                assert!(engine.screen(&ctx, &req).blocking.is_none());
+                let eval = engine.evaluate_response(&ctx, &req, 404, b"{}");
+                assert!(eval.blocking.is_none());
+            }
+            let shunted = engine.scorer().is_shunted(&session, None);
+            shunted
+        };
+        assert!(!run(0), "off unless the policy sets a limit");
+        assert!(!run(4), "four distinct misses are within a limit of four");
+        assert!(run(3), "the fourth distinct miss is over a limit of three");
     }
 }

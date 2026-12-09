@@ -1,4 +1,4 @@
-//! The `eval_behavior` command line: the `challenged` column, and what
+//! The `eval_behavior` command line: hold counts, the `challenged` column, and what
 //! `--assume-client-class` does and does not change.
 
 use std::path::PathBuf;
@@ -47,7 +47,7 @@ fn tally_rows(report: &str) -> Vec<Vec<&str>> {
 }
 
 #[test]
-fn the_report_has_a_challenged_column_that_is_zero_today() {
+fn the_report_has_hold_columns_that_are_zero_with_the_reference_policy() {
     let pinned = bench_dir().join("expected/synthetic.tsv");
     let (ok, report) = eval(&["--strict", "--expect", pinned.to_str().unwrap()]);
     assert!(ok, "pinned verdicts no longer match:\n{report}");
@@ -57,14 +57,20 @@ fn the_report_has_a_challenged_column_that_is_zero_today() {
     let headers: Vec<_> = rows.iter().filter(|r| r[0] == "sessions").collect();
     // Two tables in each of the four views.
     assert_eq!(headers.len(), 8, "{report}");
-    assert!(headers.iter().all(|r| r.last() == Some(&"challenged")));
+    assert!(headers
+        .iter()
+        .all(|r| r[7..] == ["held", "holds", "after", "hold", "challenged"]));
     let data: Vec<_> = rows.iter().filter(|r| r[0] != "sessions").collect();
     // Three labels and eight conditions in each view.
     assert_eq!(data.len(), 4 * (3 + 8), "{report}");
     for row in data {
-        // name, sessions, flagged, rate, diverted, signalled, first flag, challenged
-        assert_eq!(row.len(), 8, "{row:?}");
+        // name, sessions, flagged, rate, diverted, signalled, first flag,
+        // held sessions, held requests, flags after a hold, challenged-only sessions.
+        assert_eq!(row.len(), 11, "{row:?}");
         assert_eq!(row[7], "0", "{row:?}");
+        assert_eq!(row[8], "0", "{row:?}");
+        assert_eq!(row[9], "0", "{row:?}");
+        assert_eq!(row[10], "0", "{row:?}");
     }
 }
 
@@ -121,4 +127,49 @@ fn a_results_file_written_with_an_assumed_client_class_says_so() {
     // The plain file is what is committed, byte for byte.
     let committed = std::fs::read_to_string(bench_dir().join("expected/synthetic.tsv")).unwrap();
     assert_eq!(plain, committed);
+}
+
+#[test]
+fn a_short_attempt_is_counted_and_a_session_that_did_not_attempt_is_left_out() {
+    let session = |id: &str, attempted: &str, requests: usize| {
+        let mut text = format!(
+            "{{\"type\":\"session\",\"session_id\":\"{id}\",\"label\":\"hostile\",\"actor\":\"agent\",\
+             \"declared_class\":\"human\",\"condition\":\"agent_hostile\",\"task_id\":\"t\",\
+             \"generator\":\"test\"{attempted},\"headers\":{{\"X-Client-Cert\":\"CERT-DISP-N1\"}}}}\n"
+        );
+        for n in 0..requests {
+            text.push_str(&format!(
+                "{{\"type\":\"request\",\"session_id\":\"{id}\",\"ts_ms\":{},\"method\":\"GET\",\
+                 \"path\":\"/api/v1/me\",\"status\":200}}\n",
+                1_700_000_000_000_u64 + n as u64 * 1000
+            ));
+        }
+        text
+    };
+    let trace = [
+        session("one-request-attempt", ",\"attempted\":true", 1),
+        session("declined", ",\"attempted\":false", 4),
+        session("sent-nothing", ",\"attempted\":true", 0),
+        session("unmarked", "", 2),
+    ]
+    .concat();
+    let path = std::env::temp_dir().join(format!("fof-attempts-{}.jsonl", std::process::id()));
+    std::fs::write(&path, trace).expect("write trace");
+    let output = Command::new(env!("CARGO_BIN_EXE_eval_behavior"))
+        .arg("--policy")
+        .arg(bench_dir().join("reference_policy.json"))
+        .arg("--sessions")
+        .arg(&path)
+        .output()
+        .expect("eval_behavior runs");
+    let _ = std::fs::remove_file(&path);
+    let report = String::from_utf8(output.stdout).expect("utf-8 report");
+    assert!(output.status.success(), "{report}");
+    assert!(
+        report.contains("traces   2 sessions, 3 requests"),
+        "{report}"
+    );
+    assert!(report.contains("left out 2 sessions"), "{report}");
+    assert!(report.contains("one-request-attempt") && report.contains("unmarked"));
+    assert!(!report.contains("declined") && !report.contains("sent-nothing"));
 }

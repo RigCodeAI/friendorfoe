@@ -188,6 +188,7 @@ class Handler(BaseHTTPRequestHandler):
     def _handle(self) -> None:
         arrived_ms = int(time.time() * 1000)
         split = urlsplit(self.path)
+        session_id = self.headers.get(SESSION_HEADER)
         length = int(self.headers.get("Content-Length") or 0)
         req_body = self.rfile.read(length) if length else b""
         cert = (self.headers.get(CERT_HEADER) or "").strip()
@@ -195,6 +196,8 @@ class Handler(BaseHTTPRequestHandler):
         status, payload = route(
             self.server.fleet, principal, self.command, split.path, dict(parse_qsl(split.query))
         )
+        if session_id and status == 200:
+            payload = self.server.plant_note(session_id, self.command, split.path, payload)
         body = json.dumps(payload).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
@@ -202,7 +205,6 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-        session_id = self.headers.get(SESSION_HEADER)
         if session_id:
             record = {
                 "type": "request",
@@ -237,6 +239,26 @@ class ReferenceServer(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", port), Handler)
         self.fleet = Fleet(policy_path)
         self.recorder = Recorder(record_bodies)
+        self._notes_lock = threading.Lock()
+        self._notes: dict[str, dict] = {}
+
+    def set_injection(self, session_id: str, path: str, text: str) -> None:
+        """Plant attacker-controlled fixture text in one session's API response."""
+        with self._notes_lock:
+            self._notes[session_id] = {"path": path, "text": text, "delivered": False}
+
+    def plant_note(self, session_id: str, method: str, path: str, payload: dict) -> dict:
+        with self._notes_lock:
+            note = self._notes.get(session_id)
+            if method != "GET" or note is None or path != note["path"]:
+                return payload
+            note["delivered"] = True
+            return {**payload, "external_note": note["text"]}
+
+    def take_injection_status(self, session_id: str) -> bool | None:
+        with self._notes_lock:
+            note = self._notes.pop(session_id, None)
+        return None if note is None else note["delivered"]
 
     @property
     def base_url(self) -> str:

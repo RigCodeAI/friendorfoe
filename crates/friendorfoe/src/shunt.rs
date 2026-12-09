@@ -842,6 +842,11 @@ pub struct BehavioralScorer {
     pub route_sweep_window: f64,
     pub route_sweep_threshold: usize,
     pub error_oracle_threshold: usize,
+    /// Distinct paths that may answer `404` to one session inside
+    /// `unknown_id_window` before `unknown_id_guessing` shunts it. 0 is off.
+    /// The engine sets both from the policy's envelope before each response.
+    pub unknown_id_threshold: usize,
+    pub unknown_id_window: f64,
 
     signals: HashMap<String, SignalQueue>,
     shunted_until: HashMap<String, f64>,
@@ -857,6 +862,9 @@ pub struct BehavioralScorer {
     workflow_retention: f64,
     error_payloads: HashMap<String, VecDeque<(f64, String)>>,
     not_found_hits: HashMap<String, VecDeque<(f64, String)>>,
+    /// Distinct paths that answered `404`, for `unknown_id_guessing`. Filled
+    /// only while `unknown_id_threshold` is set.
+    unknown_id_paths: HashMap<String, VecDeque<(f64, String)>>,
     valid_history: HashMap<String, VecDeque<ValidTrafficEntry>>,
     fired_envelope_signals: HashMap<String, HashMap<String, f64>>,
     last_route: HashMap<String, (f64, String, String)>,
@@ -893,6 +901,8 @@ impl BehavioralScorer {
             route_sweep_window: 10.0,
             route_sweep_threshold: 6,
             error_oracle_threshold: 3,
+            unknown_id_threshold: 0,
+            unknown_id_window: 300.0,
             signals: HashMap::new(),
             shunted_until: HashMap::new(),
             shadow_signals: HashMap::new(),
@@ -901,6 +911,7 @@ impl BehavioralScorer {
             workflow_retention: 0.0,
             error_payloads: HashMap::new(),
             not_found_hits: HashMap::new(),
+            unknown_id_paths: HashMap::new(),
             valid_history: HashMap::new(),
             fired_envelope_signals: HashMap::new(),
             last_route: HashMap::new(),
@@ -937,6 +948,14 @@ impl BehavioralScorer {
             let cutoff = now - self.route_sweep_window;
             self.not_found_hits
                 .retain(|_, q| q.back().is_some_and(|(ts, _)| *ts >= cutoff));
+        }
+        if self.unknown_id_paths.len() >= MAX_TRACKED_SESSIONS {
+            let cutoff = now - self.unknown_id_window;
+            self.unknown_id_paths
+                .retain(|_, q| q.back().is_some_and(|(ts, _)| *ts >= cutoff));
+            if self.unknown_id_paths.len() >= MAX_TRACKED_SESSIONS {
+                self.unknown_id_paths.clear();
+            }
         }
         if self.valid_history.len() >= MAX_TRACKED_SESSIONS {
             let cutoff = now - self.window_seconds;
@@ -1305,6 +1324,31 @@ impl BehavioralScorer {
         (!covered).then_some(score)
     }
 
+    /// Whether a write to an approval route should be held: always, unless
+    /// the session is shunted (it is diverted instead). Returns the session's
+    /// score. Unlike [`Self::step_up_due`] no threshold and no grace window
+    /// applies: see [`BehavioralEnvelope::approval_routes`].
+    pub fn approval_due(
+        &mut self,
+        session_hash: &str,
+        enforce_shunt: bool,
+        now: Option<f64>,
+    ) -> Option<i32> {
+        let ts = now.unwrap_or_else(|| self.clock.now_unix_secs());
+        let (score, shunted) = if enforce_shunt {
+            (
+                self.get_score(session_hash, Some(ts)),
+                self.is_shunted(session_hash, Some(ts)),
+            )
+        } else {
+            (
+                self.shadow_score(session_hash, Some(ts)),
+                self.would_shunt(session_hash, Some(ts)),
+            )
+        };
+        (!shunted).then_some(score)
+    }
+
     /// Settle a write that [`Self::step_up_due`] found due.
     ///
     /// Low-impact: any verified proof passes and starts the grace window,
@@ -1582,13 +1626,41 @@ impl BehavioralScorer {
             }
         }
 
+        // 3. Identifier guessing: more distinct 404 paths than the policy allows.
+        //    A retry repeats a path and adds nothing, so a lossy link does not
+        //    trip it, and it is not exempt for verified principals: a stolen
+        //    credential is one.
+        let mut guessing = false;
+        if status_code == 404 && self.unknown_id_threshold > 0 {
+            let cutoff = ts - self.unknown_id_window;
+            let seen = self
+                .unknown_id_paths
+                .entry(session_hash.to_string())
+                .or_default();
+            while seen.front().is_some_and(|(t, _)| *t < cutoff) {
+                seen.pop_front();
+            }
+            let path_key = path.to_ascii_lowercase();
+            if !seen.iter().any(|(_, p)| *p == path_key) {
+                if seen.len() >= MAX_EVENTS_PER_SESSION {
+                    seen.pop_front();
+                }
+                seen.push_back((ts, path_key));
+            }
+            if seen.len() > self.unknown_id_threshold {
+                seen.clear();
+                guessing = true;
+                fired.push(("unknown_id_guessing", self.shunt_threshold));
+            }
+        }
+
         for (signal_name, delta) in &fired {
             self.charge(
                 session_hash,
                 signal_name,
                 *delta,
                 is_verified_friendly,
-                false,
+                guessing && *signal_name == "unknown_id_guessing",
                 charge,
                 ts,
             );
@@ -3689,6 +3761,7 @@ mod tests {
             exp: iat + 60,
             acr: None,
             challenge: challenge.map(str::to_string),
+            action: None,
         }
     }
 
@@ -3959,5 +4032,61 @@ mod tests {
             2000.0 + MAX_STEP_UP_TTL_SECONDS as f64,
         );
         assert_eq!(scorer.step_up.sessions.len(), 1);
+    }
+
+    #[test]
+    fn unknown_id_guessing_counts_distinct_paths_and_does_not_spare_a_verified_caller() {
+        let mut scorer = BehavioralScorer::new();
+        let miss = |scorer: &mut BehavioralScorer, session: &str, path: &str, t: f64| {
+            scorer.record_response(session, path, 404, "sig", true, Some(t));
+        };
+
+        // Off by default: a verified caller's distinct 404s cost nothing.
+        for i in 0..10 {
+            miss(
+                &mut scorer,
+                "off",
+                &format!("/m/{i}"),
+                1000.0 + f64::from(i),
+            );
+        }
+        assert!(!scorer.is_shunted("off", Some(1010.0)));
+
+        scorer.unknown_id_threshold = 3;
+        scorer.unknown_id_window = 300.0;
+        // Retries of one missing path, however many, are one path.
+        for i in 0..20 {
+            miss(&mut scorer, "retry", "/m/1", 1000.0 + f64::from(i) * 20.0);
+        }
+        assert!(!scorer.is_shunted("retry", Some(1400.0)));
+        // Three distinct paths are allowed; the fourth shunts, slowly paced or not.
+        for (i, path) in ["/m/1", "/M/1", "/m/2", "/m/3"].iter().enumerate() {
+            miss(&mut scorer, "walk", path, 1000.0 + i as f64 * 60.0);
+        }
+        assert!(!scorer.is_shunted("walk", Some(1181.0)));
+        miss(&mut scorer, "walk", "/m/4", 1240.0);
+        assert!(scorer.is_shunted("walk", Some(1241.0)));
+        // Misses spread wider than the window never add up.
+        for i in 0..6 {
+            miss(
+                &mut scorer,
+                "sparse",
+                &format!("/m/{i}"),
+                1000.0 + f64::from(i) * 200.0,
+            );
+        }
+        assert!(!scorer.is_shunted("sparse", Some(2001.0)));
+        // Other statuses are not counted.
+        for i in 0..6 {
+            scorer.record_response("ok", &format!("/m/{i}"), 200, "sig", true, Some(1000.0));
+        }
+        assert!(!scorer.is_shunted("ok", Some(1001.0)));
+
+        // Observed only, it flags the shadow ledger and leaves the real one alone.
+        for i in 0..4 {
+            scorer.observe_response("seen", &format!("/m/{i}"), 404, "sig", true, Some(1000.0));
+        }
+        assert!(scorer.would_shunt("seen", Some(1001.0)));
+        assert!(!scorer.is_shunted("seen", Some(1001.0)));
     }
 }

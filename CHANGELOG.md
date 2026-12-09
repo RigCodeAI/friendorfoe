@@ -26,6 +26,46 @@ them keep their digest.
 - `workflow_lookback_seconds` on a behavioural envelope gives workflow
   prerequisites their own reach, separate from `window_seconds`, so a person
   who reads, thinks, then acts is not reported as out of order.
+- `scope_route_suffixes` on a policy lists further suffixes for the resource
+  scope rule, under the same `scope_route_prefix`, so one rule can cover
+  `/units/{id}/status` as well as `/units/{id}/position`. `PolicyConfig` gains
+  a public field of that name; code that builds one with a struct literal must
+  set it.
+- `scope_resource_fields` and `scope_value_fields` on a policy extend the
+  resource scope rule to query parameters and top-level JSON body fields. Each
+  maps an exact route to field names: a resource field holds an id looked up
+  in `resource_scopes`, a value field holds a scope name that must be the
+  caller's own. They apply on any method and are off until set. `PolicyConfig`
+  gains two public fields of those names; code that builds one with a struct
+  literal must set them.
+- `behavioral_envelope.max_distinct_not_found` shunts a session that gets
+  `404` on more distinct paths than that inside `not_found_window_seconds`
+  (default 300), as `unknown_id_guessing`. Unlike `route_sweep` it is not
+  waived for a verified principal, so it catches a stolen credential walking
+  unknown identifiers; a retry repeats a path and does not count. It applies
+  to authorized agents too and is read from the policy-wide envelope.
+  `BehavioralEnvelope` gains both fields, and `BehavioralScorer` gains
+  `unknown_id_threshold` and `unknown_id_window`.
+- Approval routes. `behavioral_envelope.approval_routes` names routes whose
+  writes are always held for a step-up bound to that exact action, whatever
+  the session's score and with `step_up_threshold` at 0. A caller with a valid
+  credential who follows the allowed workflow gives the scorer nothing to
+  see, so a score cannot guard an action that must not happen without the
+  person. Each write needs its own single-use proof and there is no grace
+  window. Authorized agents are exempt, a client that cannot be prompted is
+  refused (`step_up_unavailable`), and a WebSocket upgrade to such a route is
+  refused. Off (empty) by default and left out of the canonical policy JSON
+  when empty.
+- A step-up proof may name the action the person was shown, in the optional
+  claim `fof_action` (`jwt::STEP_UP_ACTION_CLAIM`, `StepUpProof::action`).
+  When present, the proof is accepted only on a request whose
+  `engine::step_up_action_digest` equals it. A challenge id is opaque to a
+  login service, so without this a compromised console could have a person
+  approve one request and spend the proof on another. Proofs without the
+  claim behave as before.
+- `integrations/envoy/example/approval`: a runnable approval flow (console,
+  approval service, application) with an end-to-end check through Envoy that
+  no approval-route write reaches the application before a person approves it.
 - A graduated response. Once a session's score reaches `step_up_threshold`,
   `Disposition::StepUp` holds a write until it is retried with a step-up
   proof: a short-lived HS256 token the deployment's login service signs after

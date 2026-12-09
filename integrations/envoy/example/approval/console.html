@@ -1,0 +1,79 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Dispatch console (stand-in)</title>
+<style>
+  body { font: 16px system-ui; max-width: 40rem; margin: 3rem auto; padding: 0 1rem; }
+  label { display: block; margin: .5rem 0; }
+  input, select, button { font: inherit; padding: .4rem .6rem; }
+  iframe { width: 100%; height: 20rem; border: 1px solid #999; border-radius: 6px; margin-bottom: 1rem; }
+  #log { white-space: pre-wrap; background: #f3f3f3; padding: 1rem; border-radius: 6px; min-height: 6rem; }
+</style>
+<h1>Dispatch console (stand-in)</h1>
+<label>Signed in as
+  <select id="who">
+    <option value="CERT-DISP-1">DISP-1 (dispatcher)</option>
+    <option value="CERT-DISP-2">DISP-2 (dispatcher)</option>
+    <option value="CERT-AGENT-1">AGENT-1 (declared agent)</option>
+  </select>
+</label>
+<label>Mission <input id="mission" value="M-105"></label>
+<label>Unit <input id="unit" value="BIRCH-1"></label>
+<p>
+  <button data-path="/api/v1/dispatch/assign">Assign</button>
+  <button data-path="/api/v1/dispatch/confirm">Confirm dispatch</button>
+</p>
+<iframe id="approval" title="Approval service" hidden></iframe>
+<div id="log" role="log" aria-live="polite"></div>
+<script>
+const log = (line) => { document.getElementById('log').textContent += line + '\n'; };
+const who = () => document.getElementById('who').value;
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+
+// Send a write. If it is held, have the approval service show the person
+// the action and resend the very same bytes with the proof it signs.
+async function send(path) {
+  const body = JSON.stringify({
+    mission_id: document.getElementById('mission').value,
+    unit_id: document.getElementById('unit').value,
+  });
+  const post = (proof) => fetch(path, {
+    method: 'POST',
+    headers: Object.assign({ 'Content-Type': 'application/json', 'X-Client-Cert': who() },
+      proof ? { 'X-Step-Up-Proof': proof } : {}),
+    body,
+  });
+  let reply = await post();
+  if (reply.status !== 401) return log(`${path}: ${reply.status}`);
+  const challenge = reply.headers.get('x-step-up-challenge');
+  log(`${path}: held for approval`);
+
+  const opened = await fetch('/approval/requests', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Client-Cert': who() },
+    body: JSON.stringify({ challenge, method: 'POST', path, body }),
+  });
+  if (!opened.ok) return log(`approval service refused: ${(await opened.json()).error}`);
+  const request = await opened.json();
+  // The approval service shows the action on its own page, framed here. A
+  // real one would be on another origin, reached by a redirect or a popup.
+  const frame = document.getElementById('approval');
+  frame.src = request.url;
+  frame.hidden = false;
+  const done = (line) => { frame.hidden = true; frame.src = 'about:blank'; log(line); };
+  log(`waiting for approval of: ${request.summary}`);
+
+  for (let tries = 0; tries < 120; tries += 1) {
+    await sleep(1000);
+    const got = await fetch(`${request.url}/proof`, { method: 'POST', headers: { 'X-Client-Cert': who() } });
+    if (got.status === 409) continue;
+    if (!got.ok) return done('approval was not given');
+    reply = await post((await got.json()).proof);
+    return done(`${path}: ${reply.status} after approval`);
+  }
+  done('approval timed out');
+}
+
+document.querySelectorAll('button[data-path]').forEach((button) => {
+  button.onclick = () => send(button.dataset.path);
+});
+</script>

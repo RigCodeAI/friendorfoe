@@ -87,6 +87,11 @@ pub const MAX_STEP_UP_TTL_SECONDS: u64 = 86_400;
 /// A step-up proof stands for a person who is at the device now, so it is
 /// never allowed to live long.
 pub const MAX_STEP_UP_PROOF_MAX_AGE_SECONDS: u64 = 600;
+/// Upper bound on `max_distinct_not_found`: the scorer remembers at most this
+/// many distinct paths per session.
+pub const MAX_DISTINCT_NOT_FOUND: u64 = 128;
+/// Upper bound on `not_found_window_seconds`.
+pub const MAX_NOT_FOUND_WINDOW_SECONDS: u64 = 3600;
 
 /// Largest distinct-resource budget a policy may set. It sits under the number
 /// of resources remembered per principal, so a full record is always over budget.
@@ -331,6 +336,31 @@ pub struct BehavioralEnvelope {
     /// after user *verification* (a PIN or biometric), to refuse a proof that
     /// follows a bare touch. Written to the bundle only when non-empty.
     pub step_up_acr_values: Vec<String>,
+    /// Routes whose writes always need a person's approval, whatever the
+    /// session's score. Empty turns this off.
+    ///
+    /// A caller holding a valid credential who follows the allowed workflow
+    /// gives the scorer nothing to object to, so a score threshold cannot
+    /// protect an action that must not happen without the person. A write to
+    /// one of these routes is held for a step-up bound to that exact action,
+    /// as a `command_routes` write is, and each needs its own proof. It works
+    /// with `step_up_threshold` at 0. Authorized agents are exempt, as they
+    /// are from every step-up, and a caller that cannot be prompted is
+    /// refused. Nobody can pass until a proof header and key are configured.
+    pub approval_routes: Vec<String>,
+    /// How many distinct paths may answer `404` to one session inside
+    /// `not_found_window_seconds` before it is shunted for guessing
+    /// identifiers (`unknown_id_guessing`). 0, the default, turns this off.
+    ///
+    /// The older `route_sweep` signal exempts verified principals, so that a
+    /// unit on a lossy link is not penalised for its retries. A stolen
+    /// credential is a verified principal too, and walks unknown identifiers
+    /// unseen. This counts distinct paths, which a retry does not add to, and
+    /// applies to every caller, authorized agents included. It is read from
+    /// the policy-wide envelope only.
+    pub max_distinct_not_found: usize,
+    /// The window for `max_distinct_not_found`, 1 to 3600 seconds.
+    pub not_found_window_seconds: u64,
     pub breadcrumb_canaries: Vec<String>,
     pub breadcrumb_canaries_upper: Vec<String>,
     pub breadcrumb_inject_routes: Vec<String>,
@@ -365,11 +395,26 @@ impl Default for BehavioralEnvelope {
             step_up_ttl_seconds: 300,
             step_up_proof_max_age_seconds: 120,
             step_up_acr_values: Vec::new(),
+            approval_routes: Vec::new(),
+            max_distinct_not_found: 0,
+            not_found_window_seconds: 300,
             breadcrumb_canaries: Vec::new(),
             breadcrumb_canaries_upper: Vec::new(),
             breadcrumb_inject_routes: Vec::new(),
             long_horizon: LongHorizon::default(),
         }
+    }
+}
+
+impl BehavioralEnvelope {
+    /// True when a write to `norm_path` always needs a person's approval:
+    /// see [`BehavioralEnvelope::approval_routes`].
+    pub fn requires_approval(&self, norm_path: &str) -> bool {
+        if self.approval_routes.is_empty() {
+            return false;
+        }
+        let canon = PolicyConfig::canonicalize_route_path(norm_path).to_ascii_lowercase();
+        self.approval_routes.contains(&canon)
     }
 }
 
@@ -487,6 +532,19 @@ pub struct PolicyConfig {
     pub version: String,
     pub scope_route_prefix: String,
     pub scope_route_suffix: String,
+    /// Further suffixes checked exactly as `scope_route_suffix` is, under the
+    /// same prefix, so one scope rule can cover every per-resource route
+    /// (`/position` and `/status`, say). Empty by default, and written to the
+    /// bundle only when set.
+    pub scope_route_suffixes: Vec<String>,
+    /// `route -> [field]`: on that exact route, a query parameter or
+    /// top-level JSON body field with one of these names holds a resource
+    /// id, checked against `resource_scopes` as a scoped path id is, on any
+    /// method. Empty by default.
+    pub scope_resource_fields: HashMap<String, Vec<String>>,
+    /// `route -> [field]`: as `scope_resource_fields`, but the field holds a
+    /// scope name itself, which must be the caller's own. Empty by default.
+    pub scope_value_fields: HashMap<String, Vec<String>>,
     pub principals: HashMap<String, PolicyPrincipal>,
     pub resource_scopes: HashMap<String, String>,
     pub(crate) canary_markers: Vec<String>,
@@ -580,6 +638,9 @@ impl PolicyConfig {
             version: "0.0.0".to_string(),
             scope_route_prefix: String::new(),
             scope_route_suffix: String::new(),
+            scope_route_suffixes: Vec::new(),
+            scope_resource_fields: HashMap::new(),
+            scope_value_fields: HashMap::new(),
             principals: HashMap::new(),
             resource_scopes: HashMap::new(),
             canary_markers: Vec::new(),
@@ -659,7 +720,13 @@ impl PolicyConfig {
             version: str_field(root, "version", "1.0.0"),
             scope_route_prefix: str_field(root, "scope_route_prefix", ""),
             scope_route_suffix: str_field(root, "scope_route_suffix", ""),
+            scope_route_suffixes: string_list(root, "scope_route_suffixes", |s| {
+                let suffix = s.trim();
+                (!suffix.is_empty()).then(|| suffix.to_string())
+            }),
             principals: parse_principals(root)?,
+            scope_resource_fields: route_field_map(root, "scope_resource_fields", false),
+            scope_value_fields: route_field_map(root, "scope_value_fields", false),
             resource_scopes: parse_resource_scopes(root)?,
             canary_markers,
             canary_markers_upper,
@@ -779,6 +846,14 @@ impl PolicyConfig {
                 let acr = s.trim();
                 (!acr.is_empty()).then(|| acr.to_string())
             }),
+            approval_routes: string_list(be_val, "approval_routes", |s| {
+                let route = PolicyConfig::canonicalize_route_path(s.trim()).to_ascii_lowercase();
+                (!route.is_empty() && route != "/").then_some(route)
+            }),
+            max_distinct_not_found: uint("max_distinct_not_found", 0).min(MAX_DISTINCT_NOT_FOUND)
+                as usize,
+            not_found_window_seconds: uint("not_found_window_seconds", 300)
+                .clamp(1, MAX_NOT_FOUND_WINDOW_SECONDS),
             breadcrumb_canaries,
             breadcrumb_canaries_upper,
             breadcrumb_inject_routes: string_list(
@@ -874,6 +949,24 @@ impl PolicyConfig {
         self.resource_scopes.get(resource_id).map(|s| s.as_str())
     }
 
+    /// The field names on `norm_path` that hold a resource id and those that
+    /// hold a scope name: see [`PolicyConfig::scope_resource_fields`]. The
+    /// route is matched exactly once canonicalised, ignoring case.
+    pub fn scoped_fields_for(&self, norm_path: &str) -> (&[String], &[String]) {
+        if self.scope_resource_fields.is_empty() && self.scope_value_fields.is_empty() {
+            return (&[], &[]);
+        }
+        let canon = Self::canonicalize_route_path(norm_path).to_ascii_lowercase();
+        (
+            self.scope_resource_fields
+                .get(&canon)
+                .map_or(&[], Vec::as_slice),
+            self.scope_value_fields
+                .get(&canon)
+                .map_or(&[], Vec::as_slice),
+        )
+    }
+
     /// Canonicalize a URL path for parser-differential-free matching:
     /// collapses repeated slashes (`//` -> `/`), drops `.` segments (`/./`),
     /// strips per-segment matrix parameters (`;foo`), and trims trailing `/`.
@@ -915,21 +1008,22 @@ impl PolicyConfig {
         let rest_orig = &canon[pref_lower.len()..];
         let rest_lower = &canon_lower[pref_lower.len()..];
 
-        let resource_id = if self.scope_route_suffix.is_empty() {
-            rest_orig
-        } else {
-            let suf_canon = Self::canonicalize_route_path(&self.scope_route_suffix);
-            let suf_lower = suf_canon.to_ascii_lowercase();
-            if !rest_lower.ends_with(&suf_lower) || rest_orig.len() <= suf_lower.len() {
-                return None;
-            }
-            &rest_orig[..rest_orig.len() - suf_lower.len()]
-        };
-        if !resource_id.is_empty() && !resource_id.contains('/') {
-            Some(resource_id.to_string())
-        } else {
-            None
-        }
+        std::iter::once(&self.scope_route_suffix)
+            .chain(&self.scope_route_suffixes)
+            .find_map(|suffix| {
+                let resource_id = if suffix.is_empty() {
+                    rest_orig
+                } else {
+                    let suf_canon = Self::canonicalize_route_path(suffix);
+                    let suf_lower = suf_canon.to_ascii_lowercase();
+                    if !rest_lower.ends_with(&suf_lower) || rest_orig.len() <= suf_lower.len() {
+                        return None;
+                    }
+                    &rest_orig[..rest_orig.len() - suf_lower.len()]
+                };
+                (!resource_id.is_empty() && !resource_id.contains('/'))
+                    .then(|| resource_id.to_string())
+            })
     }
 
     /// Return true if `norm_path` matches any configured command-execution route
@@ -1343,6 +1437,16 @@ impl PolicyConfig {
                 env.step_up_proof_max_age_seconds,
                 defaults.step_up_proof_max_age_seconds,
             ),
+            (
+                "max_distinct_not_found",
+                env.max_distinct_not_found as u64,
+                defaults.max_distinct_not_found as u64,
+            ),
+            (
+                "not_found_window_seconds",
+                env.not_found_window_seconds,
+                defaults.not_found_window_seconds,
+            ),
         ];
         for (key, value, default) in optional {
             if value != default {
@@ -1359,6 +1463,12 @@ impl PolicyConfig {
             fields.push((
                 "step_up_acr_values".to_string(),
                 json_strings(&env.step_up_acr_values),
+            ));
+        }
+        if !env.approval_routes.is_empty() {
+            fields.push((
+                "approval_routes".to_string(),
+                json_strings(&env.approval_routes),
             ));
         }
         fields.sort_by(|a, b| a.0.cmp(&b.0));
@@ -1439,6 +1549,7 @@ impl PolicyConfig {
         let string_lists = [
             ("restricted_prefixes", &self.restricted_prefixes),
             ("immutable_fields", &self.immutable_fields),
+            ("scope_route_suffixes", &self.scope_route_suffixes),
         ];
         for (key, list) in string_lists {
             if !list.is_empty() {
@@ -1485,11 +1596,14 @@ impl PolicyConfig {
                 ),
             ));
         }
-        if !self.raw_text_fields.is_empty() {
-            root_fields.push(field(
-                "raw_text_fields",
-                string_list_map(&self.raw_text_fields),
-            ));
+        for (key, map) in [
+            ("raw_text_fields", &self.raw_text_fields),
+            ("scope_resource_fields", &self.scope_resource_fields),
+            ("scope_value_fields", &self.scope_value_fields),
+        ] {
+            if !map.is_empty() {
+                root_fields.push(field(key, string_list_map(map)));
+            }
         }
         if self.per_session_canaries {
             root_fields.push(field("per_session_canaries", JsonValue::Bool(true)));
@@ -2608,7 +2722,10 @@ mod tests {
     const SAMPLE_POLICY_DEFAULT_ENVELOPE_DIGEST: &str =
         "fa00cd518b5f0479c3699991e4cdbea0a79687aa5e39134666777363a69888a0";
 
-    const NEW_ENVELOPE_KEYS: [&str; 6] = [
+    const NEW_ENVELOPE_KEYS: [&str; 9] = [
+        "approval_routes",
+        "max_distinct_not_found",
+        "not_found_window_seconds",
         "console_only_roles",
         "non_console_client_score",
         "step_up_threshold",
@@ -2626,6 +2743,9 @@ mod tests {
         assert_eq!(defaults.step_up_ttl_seconds, 300);
         assert_eq!(defaults.step_up_proof_max_age_seconds, 120);
         assert!(defaults.step_up_acr_values.is_empty());
+        assert!(defaults.approval_routes.is_empty());
+        assert_eq!(defaults.max_distinct_not_found, 0);
+        assert_eq!(defaults.not_found_window_seconds, 300);
         assert!(IdentityHeaders::default().client_class.is_empty());
         assert!(IdentityHeaders::default().step_up_proof.is_empty());
 
@@ -2798,5 +2918,75 @@ mod tests {
             IdentityHeaders::default().client_class_of(&headers),
             ClientClass::Unknown
         );
+    }
+
+    #[test]
+    fn scoped_field_maps_parse_canonicalise_and_are_unsigned_when_unset() {
+        let mut policy = crate::testing::sample_policy();
+        let before = policy.canonical_unsigned_json();
+        assert!(!before.contains("scope_resource_fields"));
+        assert!(!before.contains("scope_value_fields"));
+        assert_eq!(policy.scoped_fields_for("/api/assign"), (&[][..], &[][..]));
+
+        policy
+            .scope_resource_fields
+            .insert("/api/assign".to_string(), vec!["unit_id".to_string()]);
+        policy
+            .scope_value_fields
+            .insert("/api/search".to_string(), vec!["sector".to_string()]);
+        let after = policy.canonical_unsigned_json();
+        assert!(after.contains(r#""scope_resource_fields":{"/api/assign":["unit_id"]}"#));
+        assert!(after.contains(r#""scope_value_fields":{"/api/search":["sector"]}"#));
+
+        let root =
+            parse_json(r#"{"scope_resource_fields":{"/API//Assign/":["Unit_Id"]}}"#).unwrap();
+        policy.scope_resource_fields = route_field_map(&root, "scope_resource_fields", false);
+        let (resources, scopes) = policy.scoped_fields_for("/api/./assign");
+        assert_eq!(resources, ["unit_id".to_string()]);
+        assert!(scopes.is_empty());
+        assert_eq!(
+            policy.scoped_fields_for("/api/assign/1"),
+            (&[][..], &[][..])
+        );
+    }
+
+    #[test]
+    fn extra_scope_suffixes_cover_more_routes_and_are_unsigned_when_unset() {
+        let mut policy = crate::testing::sample_policy();
+        let before = policy.canonical_unsigned_json();
+        assert!(!before.contains("scope_route_suffixes"));
+        assert_eq!(
+            policy.extract_scoped_resource("/api/v1/units/BIRCH-1/position"),
+            Some("BIRCH-1".to_string())
+        );
+        assert_eq!(
+            policy.extract_scoped_resource("/api/v1/units/BIRCH-1/status"),
+            None
+        );
+
+        policy.scope_route_suffixes = vec!["/status".to_string()];
+        for path in [
+            "/api/v1/units/BIRCH-1/position",
+            "/api/v1/units/BIRCH-1/status",
+            "/API/v1/Units//BIRCH-1/STATUS",
+        ] {
+            assert_eq!(
+                policy.extract_scoped_resource(path),
+                Some("BIRCH-1".to_string()),
+                "{path}"
+            );
+        }
+        // Another route under the prefix, or a longer path, is still not covered.
+        assert_eq!(
+            policy.extract_scoped_resource("/api/v1/units/BIRCH-1/history"),
+            None
+        );
+        assert_eq!(
+            policy.extract_scoped_resource("/api/v1/units/BIRCH-1/x/status"),
+            None
+        );
+        let after = policy.canonical_unsigned_json();
+        assert!(after.contains("\"scope_route_suffixes\":[\"/status\"]"));
+        assert_ne!(before, after);
     }
 }
