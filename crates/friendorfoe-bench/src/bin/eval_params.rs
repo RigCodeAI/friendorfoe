@@ -69,8 +69,6 @@ fn main() -> ExitCode {
     };
     let text = String::from_utf8_lossy(&bytes);
 
-    // An empty policy: only the built-in payload invariants can fire.
-    let engine = Engine::new(PolicyConfig::empty(), Arc::new(TestCrypto));
     let headers: Vec<(String, String)> = Vec::new();
     let mut by_class: BTreeMap<String, Tally> = BTreeMap::new();
 
@@ -88,7 +86,11 @@ fn main() -> ExitCode {
             body: b"",
             client_ip: "192.0.2.1",
         };
-        // Observe mode: record what would fire without building session state.
+        // An empty policy: only the built-in payload invariants can fire. Each
+        // value gets an engine of its own, because observing keeps a shadow
+        // score per session and one flagged value would otherwise mark every
+        // value after it as coming from a session already being diverted.
+        let engine = Engine::new(PolicyConfig::empty(), Arc::new(TestCrypto));
         let ctx = engine.begin(&req, None, Mode::Observe);
         let screening = engine.screen(&ctx, &req);
         let tally = by_class.entry(attack_type.clone()).or_default();
