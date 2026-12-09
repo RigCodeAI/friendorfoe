@@ -74,6 +74,25 @@ pub struct TwinRouteSpec {
     pub response_template: JsonValue,
 }
 
+/// Longest `workflow_lookback_seconds` a policy may ask for: one day.
+pub const MAX_WORKFLOW_LOOKBACK_SECONDS: u64 = 86_400;
+
+/// Largest value a score or score threshold in a policy may take.
+const MAX_SCORE_SETTING: u64 = 1_000_000;
+
+/// Longest `step_up_ttl_seconds` a policy may ask for: one day.
+pub const MAX_STEP_UP_TTL_SECONDS: u64 = 86_400;
+
+/// Longest `step_up_proof_max_age_seconds` a policy may ask for: ten minutes.
+/// A step-up proof stands for a person who is at the device now, so it is
+/// never allowed to live long.
+pub const MAX_STEP_UP_PROOF_MAX_AGE_SECONDS: u64 = 600;
+/// Upper bound on `max_distinct_not_found`: the scorer remembers at most this
+/// many distinct paths per session.
+pub const MAX_DISTINCT_NOT_FOUND: u64 = 128;
+/// Upper bound on `not_found_window_seconds`.
+pub const MAX_NOT_FOUND_WINDOW_SECONDS: u64 = 3600;
+
 /// Largest distinct-resource budget a policy may set. It sits under the number
 /// of resources remembered per principal, so a full record is always over budget.
 pub const MAX_LONG_HORIZON_RESOURCES: usize = 4000;
@@ -260,9 +279,88 @@ pub struct BehavioralEnvelope {
     pub min_requests_for_write_ratio: usize,
     pub workflow_prerequisites: HashMap<String, Vec<String>>,
     pub role_workflow_prerequisites: HashMap<String, HashMap<String, Vec<String>>>,
+    /// How long ago, in seconds, a workflow prerequisite may have been visited
+    /// and still count. `0` means `window_seconds`. Set it longer than the
+    /// window so a person who reads, thinks, then acts is not flagged.
+    ///
+    /// Prerequisites are checked against the policy-wide `behavioral_envelope`,
+    /// so the engine reads this from there; a value on a role envelope is ignored.
+    pub workflow_lookback_seconds: u64,
     pub llm_chain_min_ms: u64,
     pub llm_chain_max_ms: u64,
     pub llm_chain_min_routes: usize,
+    /// The most requests the human client sends in one burst, such as a page
+    /// load. A longer run scores `oversized_request_burst`. `0` turns it off.
+    pub max_burst_requests: usize,
+    /// Largest gap between two requests of the same burst.
+    pub burst_gap_ms: u64,
+    /// A write sent sooner than this after the request before it counts as
+    /// fast. `0` turns `write_without_dwell` off.
+    pub min_write_dwell_ms: u64,
+    /// How many fast writes in the window it takes to score.
+    pub fast_write_count: usize,
+    /// Principal roles whose credentials are only ever used from the browser
+    /// console (trimmed, lowercase). A request from one of them that the
+    /// ingress classed as `non_browser` (see [`IdentityHeaders::client_class`])
+    /// scores `non_console_client`. Empty turns the signal off.
+    ///
+    /// When the envelope that scores a request is a role envelope with an
+    /// empty list, the engine uses the policy-wide `behavioral_envelope`'s
+    /// list, so the roles need naming only once.
+    pub console_only_roles: Vec<String>,
+    /// Score of the `non_console_client` signal.
+    pub non_console_client_score: i32,
+    /// Session score at or above which a write is held for a presence check
+    /// ([`crate::engine::Disposition::StepUp`]) instead of being forwarded.
+    /// `0` turns step-up off. Set it below the shunt threshold: a session that
+    /// reaches that is diverted, not challenged.
+    pub step_up_threshold: i32,
+    /// How long a verified step-up proof lets the session's low-impact writes
+    /// through, in seconds, counted from the proof's `iat`. At most
+    /// [`MAX_STEP_UP_TTL_SECONDS`].
+    ///
+    /// It never covers a high-impact write (one to a `command_routes` route):
+    /// each of those needs a proof of its own, bound to that one action, so
+    /// a person's approval of one action cannot be spent on another by an
+    /// agent that shares the session.
+    pub step_up_ttl_seconds: u64,
+    /// Longest a step-up proof may live, in seconds: its `exp` may be at most
+    /// this far past its `iat`, and at most this far past now. Also how long
+    /// an issued challenge stays answerable. Default 120, at most
+    /// [`MAX_STEP_UP_PROOF_MAX_AGE_SECONDS`]; written to the bundle only when
+    /// it differs from the default.
+    pub step_up_proof_max_age_seconds: u64,
+    /// The `acr` values (authentication context class references) a step-up
+    /// proof may carry, compared exactly. Empty accepts any proof, with or
+    /// without an `acr`. Name here the value the login service issues only
+    /// after user *verification* (a PIN or biometric), to refuse a proof that
+    /// follows a bare touch. Written to the bundle only when non-empty.
+    pub step_up_acr_values: Vec<String>,
+    /// Routes whose writes always need a person's approval, whatever the
+    /// session's score. Empty turns this off.
+    ///
+    /// A caller holding a valid credential who follows the allowed workflow
+    /// gives the scorer nothing to object to, so a score threshold cannot
+    /// protect an action that must not happen without the person. A write to
+    /// one of these routes is held for a step-up bound to that exact action,
+    /// as a `command_routes` write is, and each needs its own proof. It works
+    /// with `step_up_threshold` at 0. Authorized agents are exempt, as they
+    /// are from every step-up, and a caller that cannot be prompted is
+    /// refused. Nobody can pass until a proof header and key are configured.
+    pub approval_routes: Vec<String>,
+    /// How many distinct paths may answer `404` to one session inside
+    /// `not_found_window_seconds` before it is shunted for guessing
+    /// identifiers (`unknown_id_guessing`). 0, the default, turns this off.
+    ///
+    /// The older `route_sweep` signal exempts verified principals, so that a
+    /// unit on a lossy link is not penalised for its retries. A stolen
+    /// credential is a verified principal too, and walks unknown identifiers
+    /// unseen. This counts distinct paths, which a retry does not add to, and
+    /// applies to every caller, authorized agents included. It is read from
+    /// the policy-wide envelope only.
+    pub max_distinct_not_found: usize,
+    /// The window for `max_distinct_not_found`, 1 to 3600 seconds.
+    pub not_found_window_seconds: u64,
     pub breadcrumb_canaries: Vec<String>,
     pub breadcrumb_canaries_upper: Vec<String>,
     pub breadcrumb_inject_routes: Vec<String>,
@@ -283,14 +381,40 @@ impl Default for BehavioralEnvelope {
             min_requests_for_write_ratio: 6,
             workflow_prerequisites: HashMap::new(),
             role_workflow_prerequisites: HashMap::new(),
+            workflow_lookback_seconds: 0,
             llm_chain_min_ms: 400,
             llm_chain_max_ms: 3500,
             llm_chain_min_routes: 4,
+            max_burst_requests: 0,
+            burst_gap_ms: 100,
+            min_write_dwell_ms: 0,
+            fast_write_count: 1,
+            console_only_roles: Vec::new(),
+            non_console_client_score: 35,
+            step_up_threshold: 0,
+            step_up_ttl_seconds: 300,
+            step_up_proof_max_age_seconds: 120,
+            step_up_acr_values: Vec::new(),
+            approval_routes: Vec::new(),
+            max_distinct_not_found: 0,
+            not_found_window_seconds: 300,
             breadcrumb_canaries: Vec::new(),
             breadcrumb_canaries_upper: Vec::new(),
             breadcrumb_inject_routes: Vec::new(),
             long_horizon: LongHorizon::default(),
         }
+    }
+}
+
+impl BehavioralEnvelope {
+    /// True when a write to `norm_path` always needs a person's approval:
+    /// see [`BehavioralEnvelope::approval_routes`].
+    pub fn requires_approval(&self, norm_path: &str) -> bool {
+        if self.approval_routes.is_empty() {
+            return false;
+        }
+        let canon = PolicyConfig::canonicalize_route_path(norm_path).to_ascii_lowercase();
+        self.approval_routes.contains(&canon)
     }
 }
 
@@ -305,6 +429,26 @@ pub type BehavioralEnvelopeConfig = BehavioralEnvelope;
 pub struct IdentityHeaders {
     pub cert: Vec<String>,
     pub session: Vec<String>,
+    /// Headers in which the ingress reports what kind of client is calling,
+    /// as it judged from the TLS and HTTP fingerprints: `browser` or
+    /// `non_browser`, in any case. The first one present and non-blank
+    /// decides; any other value, or none, is [`ClientClass::Unknown`].
+    ///
+    /// Trusted exactly like the `cert` headers: the ingress must set the
+    /// header on every request and strip any copy the client sent, or a
+    /// client can claim to be a browser. Empty by default, which leaves every
+    /// caller unknown; written to the bundle only when non-empty.
+    pub client_class: Vec<String>,
+    /// Headers in which a retried request carries its step-up proof: the
+    /// signed, short-lived token the login service issues after a
+    /// user-verification ceremony (see [`crate::jwt::verify_step_up_proof`]).
+    /// The first one present and non-blank is the proof.
+    ///
+    /// Unlike the other identity headers this one may come straight from the
+    /// client: the engine trusts the token's signature, never the header.
+    /// Empty by default, which means no step-up can be satisfied; written to
+    /// the bundle only when non-empty.
+    pub step_up_proof: Vec<String>,
 }
 
 impl Default for IdentityHeaders {
@@ -312,6 +456,33 @@ impl Default for IdentityHeaders {
         Self {
             cert: vec!["X-Client-Cert".to_string(), "X-Principal-Cert".to_string()],
             session: vec!["Cookie".to_string(), "X-Session-ID".to_string()],
+            client_class: Vec::new(),
+            step_up_proof: Vec::new(),
+        }
+    }
+}
+
+/// What kind of client sent a request, as the ingress classified it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ClientClass {
+    /// The ingress did not say, or said something unrecognised.
+    #[default]
+    Unknown,
+    Browser,
+    NonBrowser,
+}
+
+impl ClientClass {
+    /// Read a header value: `browser` or `non_browser`, in any case, ignoring
+    /// surrounding whitespace. Anything else is [`ClientClass::Unknown`].
+    pub fn from_header_value(value: &str) -> Self {
+        let value = value.trim();
+        if value.eq_ignore_ascii_case("browser") {
+            ClientClass::Browser
+        } else if value.eq_ignore_ascii_case("non_browser") {
+            ClientClass::NonBrowser
+        } else {
+            ClientClass::Unknown
         }
     }
 }
@@ -320,6 +491,26 @@ impl IdentityHeaders {
     /// The value of the first certificate header present and non-blank.
     pub fn cert_value<'a>(&self, headers: &'a [(String, String)]) -> Option<&'a str> {
         self.cert
+            .iter()
+            .filter_map(|name| header_ci(headers, name))
+            .map(str::trim)
+            .find(|value| !value.is_empty())
+    }
+
+    /// The client class the ingress reported: the value of the first
+    /// `client_class` header present and non-blank.
+    pub fn client_class_of(&self, headers: &[(String, String)]) -> ClientClass {
+        self.client_class
+            .iter()
+            .filter_map(|name| header_ci(headers, name))
+            .find(|value| !value.trim().is_empty())
+            .map_or(ClientClass::Unknown, ClientClass::from_header_value)
+    }
+
+    /// The step-up proof token the request carries: the trimmed value of the
+    /// first `step_up_proof` header present and non-blank.
+    pub fn step_up_proof_of<'a>(&self, headers: &'a [(String, String)]) -> Option<&'a str> {
+        self.step_up_proof
             .iter()
             .filter_map(|name| header_ci(headers, name))
             .map(str::trim)
@@ -341,6 +532,19 @@ pub struct PolicyConfig {
     pub version: String,
     pub scope_route_prefix: String,
     pub scope_route_suffix: String,
+    /// Further suffixes checked exactly as `scope_route_suffix` is, under the
+    /// same prefix, so one scope rule can cover every per-resource route
+    /// (`/position` and `/status`, say). Empty by default, and written to the
+    /// bundle only when set.
+    pub scope_route_suffixes: Vec<String>,
+    /// `route -> [field]`: on that exact route, a query parameter or
+    /// top-level JSON body field with one of these names holds a resource
+    /// id, checked against `resource_scopes` as a scoped path id is, on any
+    /// method. Empty by default.
+    pub scope_resource_fields: HashMap<String, Vec<String>>,
+    /// `route -> [field]`: as `scope_resource_fields`, but the field holds a
+    /// scope name itself, which must be the caller's own. Empty by default.
+    pub scope_value_fields: HashMap<String, Vec<String>>,
     pub principals: HashMap<String, PolicyPrincipal>,
     pub resource_scopes: HashMap<String, String>,
     pub(crate) canary_markers: Vec<String>,
@@ -434,6 +638,9 @@ impl PolicyConfig {
             version: "0.0.0".to_string(),
             scope_route_prefix: String::new(),
             scope_route_suffix: String::new(),
+            scope_route_suffixes: Vec::new(),
+            scope_resource_fields: HashMap::new(),
+            scope_value_fields: HashMap::new(),
             principals: HashMap::new(),
             resource_scopes: HashMap::new(),
             canary_markers: Vec::new(),
@@ -513,7 +720,13 @@ impl PolicyConfig {
             version: str_field(root, "version", "1.0.0"),
             scope_route_prefix: str_field(root, "scope_route_prefix", ""),
             scope_route_suffix: str_field(root, "scope_route_suffix", ""),
+            scope_route_suffixes: string_list(root, "scope_route_suffixes", |s| {
+                let suffix = s.trim();
+                (!suffix.is_empty()).then(|| suffix.to_string())
+            }),
             principals: parse_principals(root)?,
+            scope_resource_fields: route_field_map(root, "scope_resource_fields", false),
+            scope_value_fields: route_field_map(root, "scope_value_fields", false),
             resource_scopes: parse_resource_scopes(root)?,
             canary_markers,
             canary_markers_upper,
@@ -557,6 +770,7 @@ impl PolicyConfig {
         be_val.as_object()?;
         let uint =
             |key: &str, default: u64| be_val.get(key).and_then(|v| v.as_u64()).unwrap_or(default);
+        let score = |key: &str, default: u64| uint(key, default).min(MAX_SCORE_SETTING) as i32;
         let canonical_route = |s: &str| {
             let canon = Self::canonicalize_route_path(s).to_ascii_lowercase();
             (canon != "/").then_some(canon)
@@ -610,9 +824,36 @@ impl PolicyConfig {
             min_requests_for_write_ratio: uint("min_requests_for_write_ratio", 6) as usize,
             workflow_prerequisites,
             role_workflow_prerequisites,
+            workflow_lookback_seconds: uint("workflow_lookback_seconds", 0)
+                .min(MAX_WORKFLOW_LOOKBACK_SECONDS),
             llm_chain_min_ms: uint("llm_chain_min_ms", 400),
             llm_chain_max_ms: uint("llm_chain_max_ms", 3500),
             llm_chain_min_routes: uint("llm_chain_min_routes", 4) as usize,
+            max_burst_requests: uint("max_burst_requests", 0) as usize,
+            burst_gap_ms: uint("burst_gap_ms", 100),
+            min_write_dwell_ms: uint("min_write_dwell_ms", 0),
+            fast_write_count: uint("fast_write_count", 1).max(1) as usize,
+            console_only_roles: string_list(be_val, "console_only_roles", |s| {
+                let role = s.trim().to_ascii_lowercase();
+                (!role.is_empty()).then_some(role)
+            }),
+            non_console_client_score: score("non_console_client_score", 35),
+            step_up_threshold: score("step_up_threshold", 0),
+            step_up_ttl_seconds: uint("step_up_ttl_seconds", 300).min(MAX_STEP_UP_TTL_SECONDS),
+            step_up_proof_max_age_seconds: uint("step_up_proof_max_age_seconds", 120)
+                .clamp(1, MAX_STEP_UP_PROOF_MAX_AGE_SECONDS),
+            step_up_acr_values: string_list(be_val, "step_up_acr_values", |s| {
+                let acr = s.trim();
+                (!acr.is_empty()).then(|| acr.to_string())
+            }),
+            approval_routes: string_list(be_val, "approval_routes", |s| {
+                let route = PolicyConfig::canonicalize_route_path(s.trim()).to_ascii_lowercase();
+                (!route.is_empty() && route != "/").then_some(route)
+            }),
+            max_distinct_not_found: uint("max_distinct_not_found", 0).min(MAX_DISTINCT_NOT_FOUND)
+                as usize,
+            not_found_window_seconds: uint("not_found_window_seconds", 300)
+                .clamp(1, MAX_NOT_FOUND_WINDOW_SECONDS),
             breadcrumb_canaries,
             breadcrumb_canaries_upper,
             breadcrumb_inject_routes: string_list(
@@ -708,6 +949,24 @@ impl PolicyConfig {
         self.resource_scopes.get(resource_id).map(|s| s.as_str())
     }
 
+    /// The field names on `norm_path` that hold a resource id and those that
+    /// hold a scope name: see [`PolicyConfig::scope_resource_fields`]. The
+    /// route is matched exactly once canonicalised, ignoring case.
+    pub fn scoped_fields_for(&self, norm_path: &str) -> (&[String], &[String]) {
+        if self.scope_resource_fields.is_empty() && self.scope_value_fields.is_empty() {
+            return (&[], &[]);
+        }
+        let canon = Self::canonicalize_route_path(norm_path).to_ascii_lowercase();
+        (
+            self.scope_resource_fields
+                .get(&canon)
+                .map_or(&[], Vec::as_slice),
+            self.scope_value_fields
+                .get(&canon)
+                .map_or(&[], Vec::as_slice),
+        )
+    }
+
     /// Canonicalize a URL path for parser-differential-free matching:
     /// collapses repeated slashes (`//` -> `/`), drops `.` segments (`/./`),
     /// strips per-segment matrix parameters (`;foo`), and trims trailing `/`.
@@ -749,21 +1008,22 @@ impl PolicyConfig {
         let rest_orig = &canon[pref_lower.len()..];
         let rest_lower = &canon_lower[pref_lower.len()..];
 
-        let resource_id = if self.scope_route_suffix.is_empty() {
-            rest_orig
-        } else {
-            let suf_canon = Self::canonicalize_route_path(&self.scope_route_suffix);
-            let suf_lower = suf_canon.to_ascii_lowercase();
-            if !rest_lower.ends_with(&suf_lower) || rest_orig.len() <= suf_lower.len() {
-                return None;
-            }
-            &rest_orig[..rest_orig.len() - suf_lower.len()]
-        };
-        if !resource_id.is_empty() && !resource_id.contains('/') {
-            Some(resource_id.to_string())
-        } else {
-            None
-        }
+        std::iter::once(&self.scope_route_suffix)
+            .chain(&self.scope_route_suffixes)
+            .find_map(|suffix| {
+                let resource_id = if suffix.is_empty() {
+                    rest_orig
+                } else {
+                    let suf_canon = Self::canonicalize_route_path(suffix);
+                    let suf_lower = suf_canon.to_ascii_lowercase();
+                    if !rest_lower.ends_with(&suf_lower) || rest_orig.len() <= suf_lower.len() {
+                        return None;
+                    }
+                    &rest_orig[..rest_orig.len() - suf_lower.len()]
+                };
+                (!resource_id.is_empty() && !resource_id.contains('/'))
+                    .then(|| resource_id.to_string())
+            })
     }
 
     /// Return true if `norm_path` matches any configured command-execution route
@@ -1131,6 +1391,87 @@ impl PolicyConfig {
                 JsonValue::Object(wf_entries),
             ),
         ];
+        // The burst, dwell, workflow-lookback, client-class and step-up settings
+        // are written only when they differ from their defaults, so policies
+        // signed before they existed keep their digest.
+        let defaults = BehavioralEnvelope::default();
+        let optional = [
+            ("burst_gap_ms", env.burst_gap_ms, defaults.burst_gap_ms),
+            (
+                "fast_write_count",
+                env.fast_write_count as u64,
+                defaults.fast_write_count as u64,
+            ),
+            (
+                "max_burst_requests",
+                env.max_burst_requests as u64,
+                defaults.max_burst_requests as u64,
+            ),
+            (
+                "min_write_dwell_ms",
+                env.min_write_dwell_ms,
+                defaults.min_write_dwell_ms,
+            ),
+            (
+                "workflow_lookback_seconds",
+                env.workflow_lookback_seconds,
+                defaults.workflow_lookback_seconds,
+            ),
+            (
+                "non_console_client_score",
+                env.non_console_client_score.max(0) as u64,
+                defaults.non_console_client_score as u64,
+            ),
+            (
+                "step_up_threshold",
+                env.step_up_threshold.max(0) as u64,
+                defaults.step_up_threshold as u64,
+            ),
+            (
+                "step_up_ttl_seconds",
+                env.step_up_ttl_seconds,
+                defaults.step_up_ttl_seconds,
+            ),
+            (
+                "step_up_proof_max_age_seconds",
+                env.step_up_proof_max_age_seconds,
+                defaults.step_up_proof_max_age_seconds,
+            ),
+            (
+                "max_distinct_not_found",
+                env.max_distinct_not_found as u64,
+                defaults.max_distinct_not_found as u64,
+            ),
+            (
+                "not_found_window_seconds",
+                env.not_found_window_seconds,
+                defaults.not_found_window_seconds,
+            ),
+        ];
+        for (key, value, default) in optional {
+            if value != default {
+                fields.push((key.to_string(), JsonValue::Number(value as f64)));
+            }
+        }
+        if !env.console_only_roles.is_empty() {
+            fields.push((
+                "console_only_roles".to_string(),
+                json_strings(&env.console_only_roles),
+            ));
+        }
+        if !env.step_up_acr_values.is_empty() {
+            fields.push((
+                "step_up_acr_values".to_string(),
+                json_strings(&env.step_up_acr_values),
+            ));
+        }
+        if !env.approval_routes.is_empty() {
+            fields.push((
+                "approval_routes".to_string(),
+                json_strings(&env.approval_routes),
+            ));
+        }
+        fields.sort_by(|a, b| a.0.cmp(&b.0));
         // Written only when set, and in key order, so envelopes without it
         // keep their digest.
         if env.long_horizon.is_enabled() {
@@ -1208,6 +1549,7 @@ impl PolicyConfig {
         let string_lists = [
             ("restricted_prefixes", &self.restricted_prefixes),
             ("immutable_fields", &self.immutable_fields),
+            ("scope_route_suffixes", &self.scope_route_suffixes),
         ];
         for (key, list) in string_lists {
             if !list.is_empty() {
@@ -1254,23 +1596,41 @@ impl PolicyConfig {
                 ),
             ));
         }
-        if !self.raw_text_fields.is_empty() {
-            root_fields.push(field(
-                "raw_text_fields",
-                string_list_map(&self.raw_text_fields),
-            ));
+        for (key, map) in [
+            ("raw_text_fields", &self.raw_text_fields),
+            ("scope_resource_fields", &self.scope_resource_fields),
+            ("scope_value_fields", &self.scope_value_fields),
+        ] {
+            if !map.is_empty() {
+                root_fields.push(field(key, string_list_map(map)));
+            }
         }
         if self.per_session_canaries {
             root_fields.push(field("per_session_canaries", JsonValue::Bool(true)));
         }
         if self.identity_headers != IdentityHeaders::default() {
-            root_fields.push(field(
-                "identity_headers",
-                JsonValue::Object(vec![
-                    field("cert", json_strings(&self.identity_headers.cert)),
-                    field("session", json_strings(&self.identity_headers.session)),
-                ]),
-            ));
+            let mut headers = vec![
+                field("cert", json_strings(&self.identity_headers.cert)),
+                field("session", json_strings(&self.identity_headers.session)),
+            ];
+            // Omitted when empty, so a policy signed before it existed keeps
+            // its digest.
+            if !self.identity_headers.client_class.is_empty() {
+                headers.insert(
+                    1,
+                    field(
+                        "client_class",
+                        json_strings(&self.identity_headers.client_class),
+                    ),
+                );
+            }
+            if !self.identity_headers.step_up_proof.is_empty() {
+                headers.push(field(
+                    "step_up_proof",
+                    json_strings(&self.identity_headers.step_up_proof),
+                ));
+            }
+            root_fields.push(field("identity_headers", JsonValue::Object(headers)));
         }
         if self.token_rules != TokenRules::default() {
             root_fields.push(field("token_rules", self.token_rules.to_json()));
@@ -1587,6 +1947,8 @@ fn parse_identity_headers(root: &JsonValue) -> IdentityHeaders {
     IdentityHeaders {
         cert: names("cert"),
         session: names("session"),
+        client_class: names("client_class"),
+        step_up_proof: names("step_up_proof"),
     }
 }
 
@@ -2255,5 +2617,376 @@ mod tests {
         assert!(policy
             .canonical_unsigned_json()
             .contains("identity_headers"));
+    }
+
+    #[test]
+    fn burst_and_dwell_settings_are_off_and_unsigned_by_default() {
+        let mut policy = crate::testing::sample_policy();
+        policy.behavioral_envelope = Some(BehavioralEnvelope {
+            enabled: true,
+            ..BehavioralEnvelope::default()
+        });
+        let before = policy.canonical_unsigned_json();
+        for key in [
+            "max_burst_requests",
+            "burst_gap_ms",
+            "min_write_dwell_ms",
+            "fast_write_count",
+        ] {
+            assert!(
+                !before.contains(key),
+                "{key} must be omitted at its default"
+            );
+        }
+
+        let envelope = policy.behavioral_envelope.as_mut().expect("envelope");
+        envelope.max_burst_requests = 3;
+        envelope.min_write_dwell_ms = 1500;
+        let after = policy.canonical_unsigned_json();
+        assert!(after.contains("\"max_burst_requests\":3"));
+        assert!(after.contains("\"min_write_dwell_ms\":1500"));
+        assert_ne!(before, after, "a set value must be covered by the digest");
+    }
+
+    #[test]
+    fn burst_and_dwell_settings_load_from_a_policy() {
+        let signed = bundle_with_digest(
+            r#"{"policy_name":"burst","principals":{},
+                "behavioral_envelope":{"max_burst_requests":3,"burst_gap_ms":150,
+                "min_write_dwell_ms":1500,"fast_write_count":2}}"#,
+        );
+        let policy = PolicyConfig::from_json_str_with_keys(&signed, None, None, &TestCrypto)
+            .expect("policy loads");
+        let envelope = policy.behavioral_envelope.expect("envelope");
+        assert_eq!(envelope.max_burst_requests, 3);
+        assert_eq!(envelope.burst_gap_ms, 150);
+        assert_eq!(envelope.min_write_dwell_ms, 1500);
+        assert_eq!(envelope.fast_write_count, 2);
+    }
+
+    #[test]
+    fn workflow_lookback_is_off_and_unsigned_by_default() {
+        let mut policy = crate::testing::sample_policy();
+        policy.behavioral_envelope = Some(BehavioralEnvelope {
+            enabled: true,
+            ..BehavioralEnvelope::default()
+        });
+        let before = policy.canonical_unsigned_json();
+        assert!(
+            !before.contains("workflow_lookback_seconds"),
+            "the lookback must be omitted when unset"
+        );
+        let digest_before = sha256_hex(before.as_bytes());
+
+        let envelope = policy.behavioral_envelope.as_mut().expect("envelope");
+        assert_eq!(envelope.workflow_lookback_seconds, 0);
+        envelope.workflow_lookback_seconds = 0;
+        assert_eq!(
+            sha256_hex(policy.canonical_unsigned_json().as_bytes()),
+            digest_before,
+            "an unset lookback must leave the digest alone"
+        );
+
+        let envelope = policy.behavioral_envelope.as_mut().expect("envelope");
+        envelope.workflow_lookback_seconds = 600;
+        let after = policy.canonical_unsigned_json();
+        assert!(after.contains("\"workflow_lookback_seconds\":600"));
+        assert_ne!(before, after, "a set value must be covered by the digest");
+    }
+
+    #[test]
+    fn workflow_lookback_loads_from_a_policy_and_is_capped() {
+        let load = |envelope: &str| {
+            let signed = bundle_with_digest(&format!(
+                r#"{{"policy_name":"lookback","principals":{{}},"behavioral_envelope":{envelope}}}"#
+            ));
+            PolicyConfig::from_json_str_with_keys(&signed, None, None, &TestCrypto)
+                .expect("policy loads")
+                .behavioral_envelope
+                .expect("envelope")
+        };
+        assert_eq!(load("{}").workflow_lookback_seconds, 0);
+        assert_eq!(
+            load(r#"{"workflow_lookback_seconds":600}"#).workflow_lookback_seconds,
+            600
+        );
+        assert_eq!(
+            load(r#"{"workflow_lookback_seconds":999999999}"#).workflow_lookback_seconds,
+            MAX_WORKFLOW_LOOKBACK_SECONDS
+        );
+    }
+
+    /// SHA-256 of the canonical JSON of [`crate::testing::sample_policy`] with
+    /// an enabled, otherwise default envelope, as computed by the code
+    /// before the client-class and step-up settings existed.
+    const SAMPLE_POLICY_DEFAULT_ENVELOPE_DIGEST: &str =
+        "fa00cd518b5f0479c3699991e4cdbea0a79687aa5e39134666777363a69888a0";
+
+    const NEW_ENVELOPE_KEYS: [&str; 9] = [
+        "approval_routes",
+        "max_distinct_not_found",
+        "not_found_window_seconds",
+        "console_only_roles",
+        "non_console_client_score",
+        "step_up_threshold",
+        "step_up_ttl_seconds",
+        "step_up_proof_max_age_seconds",
+        "step_up_acr_values",
+    ];
+
+    #[test]
+    fn client_class_and_step_up_settings_are_off_and_unsigned_by_default() {
+        let defaults = BehavioralEnvelope::default();
+        assert!(defaults.console_only_roles.is_empty());
+        assert_eq!(defaults.non_console_client_score, 35);
+        assert_eq!(defaults.step_up_threshold, 0);
+        assert_eq!(defaults.step_up_ttl_seconds, 300);
+        assert_eq!(defaults.step_up_proof_max_age_seconds, 120);
+        assert!(defaults.step_up_acr_values.is_empty());
+        assert!(defaults.approval_routes.is_empty());
+        assert_eq!(defaults.max_distinct_not_found, 0);
+        assert_eq!(defaults.not_found_window_seconds, 300);
+        assert!(IdentityHeaders::default().client_class.is_empty());
+        assert!(IdentityHeaders::default().step_up_proof.is_empty());
+
+        let mut policy = crate::testing::sample_policy();
+        policy.behavioral_envelope = Some(BehavioralEnvelope {
+            enabled: true,
+            ..BehavioralEnvelope::default()
+        });
+        policy
+            .role_envelopes
+            .insert("operator".to_string(), BehavioralEnvelope::default());
+        let before = policy.canonical_unsigned_json();
+        for key in
+            NEW_ENVELOPE_KEYS
+                .iter()
+                .chain(&["client_class", "step_up_proof", "identity_headers"])
+        {
+            assert!(
+                !before.contains(key),
+                "{key} must be omitted at its default"
+            );
+        }
+        // The digest of the sample policy with a default envelope and no role
+        // envelope, as it was before these settings existed.
+        policy.role_envelopes.clear();
+        assert_eq!(
+            sha256_hex(policy.canonical_unsigned_json().as_bytes()),
+            SAMPLE_POLICY_DEFAULT_ENVELOPE_DIGEST
+        );
+
+        let envelope = policy.behavioral_envelope.as_mut().expect("envelope");
+        envelope.console_only_roles = vec!["dispatcher".to_string()];
+        envelope.non_console_client_score = 50;
+        envelope.step_up_threshold = 30;
+        envelope.step_up_ttl_seconds = 120;
+        envelope.step_up_proof_max_age_seconds = 60;
+        envelope.step_up_acr_values = vec!["urn:example:uv".to_string()];
+        policy.identity_headers.client_class = vec!["X-Client-Class".to_string()];
+        policy.identity_headers.step_up_proof = vec!["X-Step-Up-Proof".to_string()];
+        let after = policy.canonical_unsigned_json();
+        assert!(after.contains("\"step_up_proof_max_age_seconds\":60"));
+        assert!(after.contains("\"step_up_acr_values\":[\"urn:example:uv\"]"));
+        assert!(after.contains("\"step_up_proof\":[\"X-Step-Up-Proof\"]"));
+        assert!(after.contains("\"console_only_roles\":[\"dispatcher\"]"));
+        assert!(after.contains("\"non_console_client_score\":50"));
+        assert!(after.contains("\"step_up_threshold\":30"));
+        assert!(after.contains("\"step_up_ttl_seconds\":120"));
+        assert!(after.contains("\"client_class\":[\"X-Client-Class\"]"));
+    }
+
+    #[test]
+    fn identity_headers_without_a_client_class_serialise_as_before() {
+        let mut policy = PolicyConfig::empty();
+        policy.identity_headers.cert = vec!["X-Edge-Cert".to_string()];
+        policy.identity_headers.session = vec!["X-Device".to_string()];
+        assert!(policy.canonical_unsigned_json().contains(
+            "\"identity_headers\":{\"cert\":[\"X-Edge-Cert\"],\"session\":[\"X-Device\"]}"
+        ));
+    }
+
+    #[test]
+    fn client_class_and_step_up_settings_load_from_a_policy() {
+        let signed = bundle_with_digest(
+            r#"{"policy_name":"console","principals":{},
+                "identity_headers":{"cert":["X-Client-Cert"],"session":[],
+                "client_class":[" X-Client-Class "],
+                "step_up_proof":[" X-Step-Up-Proof ",""]},
+                "behavioral_envelope":{"console_only_roles":[" Dispatcher ",""],
+                "non_console_client_score":50,"step_up_threshold":30,
+                "step_up_ttl_seconds":999999999,
+                "step_up_proof_max_age_seconds":999999999,
+                "step_up_acr_values":[" urn:example:UV ",""]}}"#,
+        );
+        let policy = PolicyConfig::from_json_str_with_keys(&signed, None, None, &TestCrypto)
+            .expect("policy loads");
+        assert_eq!(policy.identity_headers.client_class, ["X-Client-Class"]);
+        assert_eq!(policy.identity_headers.step_up_proof, ["X-Step-Up-Proof"]);
+        let headers = vec![("x-step-up-proof".to_string(), " tok ".to_string())];
+        assert_eq!(
+            policy.identity_headers.step_up_proof_of(&headers),
+            Some("tok")
+        );
+        assert_eq!(policy.identity_headers.step_up_proof_of(&[]), None);
+        let envelope = policy.behavioral_envelope.as_ref().expect("envelope");
+        assert_eq!(
+            envelope.step_up_proof_max_age_seconds,
+            MAX_STEP_UP_PROOF_MAX_AGE_SECONDS
+        );
+        // Compared exactly, so only trimmed: the case is kept.
+        assert_eq!(envelope.step_up_acr_values, ["urn:example:UV"]);
+        assert_eq!(envelope.console_only_roles, ["dispatcher"]);
+        assert_eq!(envelope.non_console_client_score, 50);
+        assert_eq!(envelope.step_up_threshold, 30);
+        assert_eq!(envelope.step_up_ttl_seconds, MAX_STEP_UP_TTL_SECONDS);
+
+        // What was loaded is what gets signed again.
+        let reloaded = PolicyConfig::from_json_str_with_keys(
+            &bundle_with_digest(&policy.canonical_unsigned_json()),
+            None,
+            None,
+            &TestCrypto,
+        )
+        .expect("canonical form loads");
+        assert_eq!(reloaded.identity_headers, policy.identity_headers);
+        assert_eq!(reloaded.behavioral_envelope, policy.behavioral_envelope);
+
+        let plain = bundle_with_digest(
+            r#"{"policy_name":"plain","principals":{},"behavioral_envelope":{}}"#,
+        );
+        let policy = PolicyConfig::from_json_str_with_keys(&plain, None, None, &TestCrypto)
+            .expect("policy loads");
+        let envelope = policy.behavioral_envelope.expect("envelope");
+        assert!(envelope.console_only_roles.is_empty());
+        assert_eq!(envelope.non_console_client_score, 35);
+        assert_eq!(envelope.step_up_threshold, 0);
+        assert_eq!(envelope.step_up_ttl_seconds, 300);
+        assert_eq!(envelope.step_up_proof_max_age_seconds, 120);
+        assert!(envelope.step_up_acr_values.is_empty());
+        assert!(policy.identity_headers.client_class.is_empty());
+        assert!(policy.identity_headers.step_up_proof.is_empty());
+    }
+
+    #[test]
+    fn the_client_class_is_read_from_the_declared_header_only() {
+        let identity = IdentityHeaders {
+            client_class: vec!["X-Client-Class".to_string(), "X-Edge-Class".to_string()],
+            ..IdentityHeaders::default()
+        };
+        let class_of = |headers: &[(&str, &str)]| {
+            let headers: Vec<(String, String)> = headers
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect();
+            identity.client_class_of(&headers)
+        };
+        assert_eq!(
+            class_of(&[("x-client-class", "browser")]),
+            ClientClass::Browser
+        );
+        assert_eq!(
+            class_of(&[("X-Client-Class", " Browser ")]),
+            ClientClass::Browser
+        );
+        assert_eq!(
+            class_of(&[("X-Client-Class", "NON_BROWSER")]),
+            ClientClass::NonBrowser
+        );
+        assert_eq!(
+            class_of(&[("X-Client-Class", "curl/8")]),
+            ClientClass::Unknown
+        );
+        assert_eq!(
+            class_of(&[("X-Client-Class", "non-browser")]),
+            ClientClass::Unknown
+        );
+        assert_eq!(class_of(&[]), ClientClass::Unknown);
+        assert_eq!(class_of(&[("X-Other", "browser")]), ClientClass::Unknown);
+        // The first header present and non-blank decides.
+        assert_eq!(
+            class_of(&[("X-Client-Class", " "), ("X-Edge-Class", "non_browser")]),
+            ClientClass::NonBrowser
+        );
+        assert_eq!(
+            class_of(&[("X-Edge-Class", "non_browser"), ("X-Client-Class", "junk")]),
+            ClientClass::Unknown
+        );
+        // With no header declared, a client-sent one means nothing.
+        let headers = vec![("X-Client-Class".to_string(), "browser".to_string())];
+        assert_eq!(
+            IdentityHeaders::default().client_class_of(&headers),
+            ClientClass::Unknown
+        );
+    }
+
+    #[test]
+    fn scoped_field_maps_parse_canonicalise_and_are_unsigned_when_unset() {
+        let mut policy = crate::testing::sample_policy();
+        let before = policy.canonical_unsigned_json();
+        assert!(!before.contains("scope_resource_fields"));
+        assert!(!before.contains("scope_value_fields"));
+        assert_eq!(policy.scoped_fields_for("/api/assign"), (&[][..], &[][..]));
+
+        policy
+            .scope_resource_fields
+            .insert("/api/assign".to_string(), vec!["unit_id".to_string()]);
+        policy
+            .scope_value_fields
+            .insert("/api/search".to_string(), vec!["sector".to_string()]);
+        let after = policy.canonical_unsigned_json();
+        assert!(after.contains(r#""scope_resource_fields":{"/api/assign":["unit_id"]}"#));
+        assert!(after.contains(r#""scope_value_fields":{"/api/search":["sector"]}"#));
+
+        let root =
+            parse_json(r#"{"scope_resource_fields":{"/API//Assign/":["Unit_Id"]}}"#).unwrap();
+        policy.scope_resource_fields = route_field_map(&root, "scope_resource_fields", false);
+        let (resources, scopes) = policy.scoped_fields_for("/api/./assign");
+        assert_eq!(resources, ["unit_id".to_string()]);
+        assert!(scopes.is_empty());
+        assert_eq!(
+            policy.scoped_fields_for("/api/assign/1"),
+            (&[][..], &[][..])
+        );
+    }
+
+    #[test]
+    fn extra_scope_suffixes_cover_more_routes_and_are_unsigned_when_unset() {
+        let mut policy = crate::testing::sample_policy();
+        let before = policy.canonical_unsigned_json();
+        assert!(!before.contains("scope_route_suffixes"));
+        assert_eq!(
+            policy.extract_scoped_resource("/api/v1/units/BIRCH-1/position"),
+            Some("BIRCH-1".to_string())
+        );
+        assert_eq!(
+            policy.extract_scoped_resource("/api/v1/units/BIRCH-1/status"),
+            None
+        );
+
+        policy.scope_route_suffixes = vec!["/status".to_string()];
+        for path in [
+            "/api/v1/units/BIRCH-1/position",
+            "/api/v1/units/BIRCH-1/status",
+            "/API/v1/Units//BIRCH-1/STATUS",
+        ] {
+            assert_eq!(
+                policy.extract_scoped_resource(path),
+                Some("BIRCH-1".to_string()),
+                "{path}"
+            );
+        }
+        // Another route under the prefix, or a longer path, is still not covered.
+        assert_eq!(
+            policy.extract_scoped_resource("/api/v1/units/BIRCH-1/history"),
+            None
+        );
+        assert_eq!(
+            policy.extract_scoped_resource("/api/v1/units/BIRCH-1/x/status"),
+            None
+        );
+        let after = policy.canonical_unsigned_json();
+        assert!(after.contains("\"scope_route_suffixes\":[\"/status\"]"));
+        assert_ne!(before, after);
     }
 }

@@ -6,6 +6,126 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Changed
+
+- **Observe mode now reports what enforce mode would do.** Observing used to
+  count only the signals active on the current request, and ignored
+  error-driven signals, so it under-reported. It now keeps a separate shadow
+  score per session: signals accumulate across requests, a session that
+  crosses the threshold stays "would shunt" for the shunt TTL, and
+  `Finding::score` on an observed finding is that shadow score rather than 0.
+  Observing still blocks nothing and never changes a session's real score.
+  Expect more observed findings after upgrading; if you chose thresholds from
+  earlier observe-mode figures, run the observation period again.
+
+### Added
+
+All of these are off until a policy sets them, and policies that do not set
+them keep their digest.
+
+- `workflow_lookback_seconds` on a behavioural envelope gives workflow
+  prerequisites their own reach, separate from `window_seconds`, so a person
+  who reads, thinks, then acts is not reported as out of order.
+- `scope_route_suffixes` on a policy lists further suffixes for the resource
+  scope rule, under the same `scope_route_prefix`, so one rule can cover
+  `/units/{id}/status` as well as `/units/{id}/position`. `PolicyConfig` gains
+  a public field of that name; code that builds one with a struct literal must
+  set it.
+- `scope_resource_fields` and `scope_value_fields` on a policy extend the
+  resource scope rule to query parameters and top-level JSON body fields. Each
+  maps an exact route to field names: a resource field holds an id looked up
+  in `resource_scopes`, a value field holds a scope name that must be the
+  caller's own. They apply on any method and are off until set. `PolicyConfig`
+  gains two public fields of those names; code that builds one with a struct
+  literal must set them.
+- `behavioral_envelope.max_distinct_not_found` shunts a session that gets
+  `404` on more distinct paths than that inside `not_found_window_seconds`
+  (default 300), as `unknown_id_guessing`. Unlike `route_sweep` it is not
+  waived for a verified principal, so it catches a stolen credential walking
+  unknown identifiers; a retry repeats a path and does not count. It applies
+  to authorized agents too and is read from the policy-wide envelope.
+  `BehavioralEnvelope` gains both fields, and `BehavioralScorer` gains
+  `unknown_id_threshold` and `unknown_id_window`.
+- Approval routes. `behavioral_envelope.approval_routes` names routes whose
+  writes are always held for a step-up bound to that exact action, whatever
+  the session's score and with `step_up_threshold` at 0. A caller with a valid
+  credential who follows the allowed workflow gives the scorer nothing to
+  see, so a score cannot guard an action that must not happen without the
+  person. Each write needs its own single-use proof and there is no grace
+  window. Authorized agents are exempt, a client that cannot be prompted is
+  refused (`step_up_unavailable`), and a WebSocket upgrade to such a route is
+  refused. Off (empty) by default and left out of the canonical policy JSON
+  when empty.
+- A step-up proof may name the action the person was shown, in the optional
+  claim `fof_action` (`jwt::STEP_UP_ACTION_CLAIM`, `StepUpProof::action`).
+  When present, the proof is accepted only on a request whose
+  `engine::step_up_action_digest` equals it. A challenge id is opaque to a
+  login service, so without this a compromised console could have a person
+  approve one request and spend the proof on another. Proofs without the
+  claim behave as before.
+- `integrations/envoy/example/approval`: a runnable approval flow (console,
+  approval service, application) with an end-to-end check through Envoy that
+  no approval-route write reaches the application before a person approves it.
+- A graduated response. Once a session's score reaches `step_up_threshold`,
+  `Disposition::StepUp` holds a write until it is retried with a step-up
+  proof: a short-lived HS256 token the deployment's login service signs after
+  verifying the person, carried in a header named by
+  `identity_headers.step_up_proof` and checked by the library against the key
+  given to `Engine::set_step_up_secret`. A host cannot vouch for the person by
+  a call; only the signed proof counts.
+  - A proof's payload carries `fof_step_up: true`, `sub` (the caller's
+    principal id), `iat` and `exp`, and optionally `acr` and `fof_challenge`.
+    The purpose claim `fof_step_up` (`jwt::STEP_UP_PURPOSE_CLAIM`) is
+    required and must be the boolean `true`: a deployment that signs its
+    access tokens and its proofs with one key would otherwise let an access
+    token for the same `sub` pass as a proof. A token without it is rejected
+    with `JwtError::NotStepUpProof` (`jwt_not_step_up_proof`).
+  - A write to a `command_routes` route is high-impact. The finding carries a
+    challenge id for that one action (method, path, query and body), the
+    proof must name it in `fof_challenge`, and it is good once, so approving
+    one action never lets another through, or the same one twice.
+  - Any other write passes on any valid proof and for `step_up_ttl_seconds`
+    after it. That window never covers a high-impact write.
+  - `step_up_proof_max_age_seconds` (default 120) bounds a proof's lifetime,
+    and `step_up_acr_values` names the `acr` values accepted, which is how a
+    deployment demands user verification instead of a bare touch.
+  - A caller the ingress classed as `non_browser` cannot be prompted, so it
+    is refused with `step_up_unavailable` instead, and so is a WebSocket or
+    gRPC upgrade (`Engine::screen_upgrade`) while a step-up is due.
+  - Observe mode verifies and consumes proofs the same way, in a record of
+    its own.
+
+  The layers above the library report it:
+  - The facade's `Finding::disposition` is `step_up`, its layer is `step_up`,
+    and `Finding::step_up` carries the challenge id (if any), the action, the
+    accepted `acr` values and the proof's maximum age. `Options::step_up_secret`
+    sets the proof key. The `step_up_unavailable` refusal is a `deny` that
+    carries the same fields without a challenge. A disposition the facade
+    does not know is still reported as `deny`.
+  - The Python and Node bindings expose the same: `"step_up"` as a
+    disposition, `Finding.step_up` / `Finding.stepUp`, and the
+    `step_up_secret` / `stepUpSecret` option. Host code that refuses on every
+    blocking finding keeps failing closed; it must handle `"step_up"`
+    explicitly to offer the prompt. In TypeScript the `disposition` union has
+    a new member.
+  - The Envoy sidecar answers a held write as RFC 9470 describes: `401` with
+    `WWW-Authenticate: Bearer error="insufficient_user_authentication",
+    error_description="…", max_age="<seconds>"` (and `acr_values="…"` when
+    the policy lists any), `Cache-Control: no-store`, the challenge id in
+    `X-Step-Up-Challenge` when there is one, and a JSON body
+    `{"error":"step_up_required","challenge":…,"action":"POST /path","max_age":…,"acr_values":[…]}`.
+    `step_up_unavailable` is a `403` whose body says the client cannot be
+    prompted. The proof key is `FRIENDORFOE_STEP_UP_SECRET`. In observe mode
+    the write is forwarded and the finding reported.
+- A client-class signal. `identity_headers.client_class` names a header the
+  ingress sets to `browser` or `non_browser`; a non-browser client on a role
+  listed in `console_only_roles` scores `non_console_client`.
+- `max_burst_requests` and `min_write_dwell_ms` score a burst larger than any
+  page of the human client, and a write sent straight after the request
+  before it.
+- `BehavioralScorer::would_shunt` and `shadow_score` expose the observe-mode
+  state.
+
 ## [0.3.0] - 2026-12-07
 
 ### Added

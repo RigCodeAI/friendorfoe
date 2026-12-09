@@ -127,6 +127,17 @@ pub enum JwtError {
     InvalidNbf,
     /// `max_calls` is present but not a non-negative integer.
     InvalidMaxCalls,
+    /// A step-up proof has no `exp`.
+    MissingExp,
+    /// A step-up proof has no `iat`.
+    MissingIat,
+    /// `iat` is not a non-negative number, or is later than `exp`.
+    InvalidIat,
+    /// A step-up proof has no `sub`.
+    MissingSub,
+    /// A token offered as a step-up proof does not carry `fof_step_up: true`,
+    /// so it was issued for some other purpose.
+    NotStepUpProof,
 }
 
 impl JwtError {
@@ -150,6 +161,11 @@ impl JwtError {
             Self::NotYetValid => "jwt_not_yet_valid",
             Self::InvalidNbf => "jwt_invalid_nbf",
             Self::InvalidMaxCalls => "jwt_invalid_max_calls",
+            Self::MissingExp => "jwt_missing_exp",
+            Self::MissingIat => "jwt_missing_iat",
+            Self::InvalidIat => "jwt_invalid_iat",
+            Self::MissingSub => "jwt_missing_sub",
+            Self::NotStepUpProof => "jwt_not_step_up_proof",
         }
     }
 }

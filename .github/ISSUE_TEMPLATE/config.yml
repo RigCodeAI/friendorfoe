@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a vulnerability or a bypass privately
+    url: https://github.com/RigCodeAI/friendorfoe/security/advisories/new
+    about: A way past a detection, or a crash on untrusted input. Please do not open a public issue. See SECURITY.md.

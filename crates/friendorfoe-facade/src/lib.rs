@@ -90,6 +90,12 @@ pub struct Options {
     pub session_canary_key: Option<Vec<u8>>,
     /// Prefix of per-session canary identifiers.
     pub session_canary_prefix: String,
+    /// Key the deployment's login service signs step-up proofs with (HS256).
+    /// Without it no proof verifies, so a step-up can be asked for but never
+    /// satisfied. Keep it apart from [`Options::jwt_secret`] where you can;
+    /// a proof must carry `fof_step_up: true` either way, so an access token
+    /// signed with the same key is not a proof.
+    pub step_up_secret: Option<Vec<u8>>,
 }
 
 impl Default for Options {
@@ -101,6 +107,7 @@ impl Default for Options {
             jwt_secret: None,
             session_canary_key: None,
             session_canary_prefix: DEFAULT_SESSION_CANARY_PREFIX.to_string(),
+            step_up_secret: None,
         }
     }
 }
@@ -121,6 +128,7 @@ impl fmt::Debug for Options {
                 &set(self.session_canary_key.is_some()),
             )
             .field("session_canary_prefix", &self.session_canary_prefix)
+            .field("step_up_secret", &set(self.step_up_secret.is_some()))
             .finish()
     }
 }
@@ -179,13 +187,43 @@ pub enum DetailValue {
     List(Vec<String>),
 }
 
+/// What a host needs to ask a person to verify themselves and retry.
+///
+/// Show the person [`StepUp::action`], have the login service run a
+/// user-verification ceremony, and retry the identical request with the proof
+/// it signs in one of the policy's `identity_headers.step_up_proof` headers.
+/// The proof is an HS256 token carrying `fof_step_up: true`, `sub` (the
+/// caller's principal id), `iat` and `exp` no more than
+/// [`StepUp::max_age_seconds`] apart, an `acr` from [`StepUp::acr_values`]
+/// when any are listed, and `fof_challenge` set to [`StepUp::challenge`] when
+/// there is one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StepUp {
+    /// Id the proof must name in `fof_challenge`. It stands for this one
+    /// action and works once. `None` when any valid proof will do.
+    pub challenge: Option<String>,
+    /// The action being approved, as `METHOD /path`.
+    pub action: String,
+    /// The `acr` values the proof may carry; empty accepts any.
+    pub acr_values: Vec<String>,
+    /// Longest the proof may live, in seconds, and how long the challenge
+    /// stays answerable.
+    pub max_age_seconds: u64,
+}
+
 /// One detection result, with every field as plain data.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Finding {
     /// The layer that fired, in snake case: `invariant`, `egress`,
     /// `static_canary`, … A host-supplied layer reads `custom:<id>`.
     pub layer: String,
-    /// What the engine recommends: `deny`, `divert` or `conflict`.
+    /// What the engine recommends: `deny`, `divert`, `conflict` or `step_up`.
+    ///
+    /// `step_up` is not a refusal: the request is held until the person
+    /// proves they are present (see [`Finding::step_up`]). A host that treats
+    /// every blocking finding alike still fails closed, since the request is
+    /// not forwarded, but the person is never offered the prompt. A
+    /// disposition this crate does not know is reported as `deny`.
     pub disposition: String,
     /// Stable label for what was seen, such as `resource_scope_violation`.
     pub reason: String,
@@ -194,6 +232,10 @@ pub struct Finding {
     pub score: i32,
     /// Layer-specific evidence as `(name, value)` pairs. Often empty.
     pub detail: Vec<(String, DetailValue)>,
+    /// Set on a `step_up` finding, and on the `step_up_unavailable` deny a
+    /// caller gets when it cannot be prompted (there with no challenge, and
+    /// only to say what was wanted: a deny is still a deny).
+    pub step_up: Option<StepUp>,
 }
 
 impl Finding {
@@ -204,6 +246,7 @@ impl Finding {
             reason: finding.reason,
             cwe: finding.cwe,
             score: finding.score,
+            step_up: step_up_of(&finding.detail),
             detail: flatten_detail(finding.detail),
         }
     }
@@ -226,6 +269,7 @@ fn layer_name(layer: Layer) -> String {
         Layer::Egress => "egress",
         Layer::Envelope => "envelope",
         Layer::WebSocket => "websocket",
+        Layer::StepUp => "step_up",
         _ => "unknown",
     };
     name.to_string()
@@ -236,6 +280,9 @@ fn disposition_name(disposition: Disposition) -> &'static str {
         Disposition::Deny => "deny",
         Disposition::Divert => "divert",
         Disposition::Conflict => "conflict",
+        Disposition::StepUp => "step_up",
+        // A disposition added to the library after this crate was written.
+        // Refusing is the only safe reading of an answer nobody understands.
         _ => "deny",
     }
 }
@@ -255,9 +302,45 @@ fn flatten_detail(detail: Detail) -> Vec<(String, DetailValue)> {
         ],
         Detail::Payload { sample } => vec![("sample", Text(sample))],
         Detail::Race { actor } => vec![("actor", Text(actor))],
+        Detail::StepUp {
+            threshold,
+            ttl_seconds,
+            challenge,
+            action,
+            acr_values,
+            max_age_seconds,
+        } => {
+            let mut pairs = vec![
+                ("threshold", Number(threshold.max(0) as u64)),
+                ("ttl_seconds", Number(ttl_seconds)),
+                ("action", Text(action)),
+                ("acr_values", List(acr_values)),
+                ("max_age_seconds", Number(max_age_seconds)),
+            ];
+            pairs.extend(challenge.map(|id| ("challenge", Text(id))));
+            pairs
+        }
         _ => Vec::new(),
     };
     pairs.into_iter().map(|(k, v)| (k.to_string(), v)).collect()
+}
+
+fn step_up_of(detail: &Detail) -> Option<StepUp> {
+    match detail {
+        Detail::StepUp {
+            challenge,
+            action,
+            acr_values,
+            max_age_seconds,
+            ..
+        } => Some(StepUp {
+            challenge: challenge.clone(),
+            action: action.clone(),
+            acr_values: acr_values.clone(),
+            max_age_seconds: *max_age_seconds,
+        }),
+        _ => None,
+    }
 }
 
 fn flatten(findings: Vec<engine::Finding>) -> Vec<Finding> {
@@ -317,6 +400,15 @@ impl Detector {
             ));
         }
 
+        if let Some(secret) = options.step_up_secret {
+            if secret.is_empty() {
+                return Err(Error::InvalidOption(
+                    "step_up_secret must not be empty".to_string(),
+                ));
+            }
+            engine.set_step_up_secret(&secret);
+        }
+
         Ok(Self {
             inner: Arc::new(Inner {
                 engine,
@@ -358,9 +450,11 @@ impl Detector {
 
     /// Identify the caller and run every request-side layer.
     ///
-    /// If [`RequestCheck::blocking`] is set, refuse the request. Otherwise
-    /// forward it and pass the upstream response to
-    /// [`RequestCheck::check_response`].
+    /// If [`RequestCheck::blocking`] is set, do not forward the request:
+    /// refuse it, or, when the finding's disposition is `step_up`, ask the
+    /// person to verify themselves and have the client retry with the proof
+    /// (see [`StepUp`]). Otherwise forward it and pass the upstream response
+    /// to [`RequestCheck::check_response`].
     pub fn check_request(&self, request: Request) -> RequestCheck {
         let engine = &self.inner.engine;
         let view = request.view();
@@ -417,7 +511,8 @@ impl Drop for Pending {
 /// [`RequestCheck::check_response`], so keep it alive across the upstream call.
 #[must_use = "a blocking finding is lost if the check is ignored"]
 pub struct RequestCheck {
-    /// The finding that stops this request. Always `None` when observing.
+    /// The finding that stops this request, or holds it for a step-up.
+    /// Always `None` when observing.
     pub blocking: Option<Finding>,
     /// Findings that would have blocked had the detector been enforcing.
     pub observed: Vec<Finding>,

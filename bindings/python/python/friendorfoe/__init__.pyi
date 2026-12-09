@@ -9,6 +9,7 @@ __all__ = [
     "PolicyError",
     "RequestCheck",
     "ResponseCheck",
+    "StepUp",
     "__version__",
     "seal_policy",
 ]
@@ -20,6 +21,35 @@ class PolicyError(ValueError):
     """A policy bundle failed to parse or verify."""
 
 @final
+class StepUp:
+    """What to show the person, and what the proof must contain, when a
+    finding's disposition is ``"step_up"``.
+
+    Have your login service verify the person, then retry the identical
+    request with the proof it signs in the header the policy names in
+    ``identity_headers.step_up_proof``. The proof is an HS256 token with
+    ``fof_step_up: true``, ``sub`` (the caller's principal id), ``iat`` and
+    ``exp`` no more than :attr:`max_age_seconds` apart, an ``acr`` from
+    :attr:`acr_values` when any are listed, and ``fof_challenge`` set to
+    :attr:`challenge` when there is one.
+    """
+
+    @property
+    def challenge(self) -> Optional[str]:
+        """Id the proof must name in ``fof_challenge``. It stands for this one
+        action and works once. ``None`` when any valid proof will do."""
+    @property
+    def action(self) -> str:
+        """The action being approved, as ``"METHOD /path"``."""
+    @property
+    def acr_values(self) -> list[str]:
+        """The ``acr`` values the proof may carry; empty accepts any."""
+    @property
+    def max_age_seconds(self) -> int:
+        """Longest the proof may live, in seconds, and how long the challenge
+        stays answerable."""
+
+@final
 class Finding:
     """One detection result."""
 
@@ -27,7 +57,14 @@ class Finding:
     def layer(self) -> str:
         """The layer that fired, e.g. ``"invariant"`` or ``"egress"``."""
     @property
-    def disposition(self) -> Literal["deny", "divert", "conflict"]: ...
+    def disposition(self) -> Literal["deny", "divert", "conflict", "step_up"]:
+        """What the engine recommends.
+
+        ``"step_up"`` is not a refusal: hold the request, ask the person to
+        verify themselves (see :attr:`step_up`) and let the client retry with
+        the proof. Code that refuses on every blocking finding still fails
+        closed, but never offers the prompt; handle ``"step_up"`` explicitly.
+        """
     @property
     def reason(self) -> str:
         """Stable label for what was seen."""
@@ -39,6 +76,11 @@ class Finding:
     @property
     def detail(self) -> dict[str, Any]:
         """Layer-specific evidence. Often empty."""
+    @property
+    def step_up(self) -> Optional[StepUp]:
+        """Set on a ``"step_up"`` finding, and on the ``step_up_unavailable``
+        deny a caller gets when it cannot be prompted (there without a
+        challenge, and only to say what was wanted). Otherwise ``None``."""
 
 @final
 class ResponseCheck:
@@ -74,7 +116,9 @@ class RequestCheck:
     def allowed(self) -> bool:
         """True when the request may be forwarded."""
     @property
-    def blocking(self) -> Optional[Finding]: ...
+    def blocking(self) -> Optional[Finding]:
+        """The finding that stops this request, or holds it for a step-up
+        (``disposition == "step_up"``), or ``None``."""
     @property
     def observed(self) -> list[Finding]:
         """Findings that would have blocked had the detector been enforcing."""
@@ -118,7 +162,11 @@ class Detector:
         jwt_secret: Optional[_Text] = None,
         session_canary_key: Optional[_Text] = None,
         session_canary_prefix: str = "CANARY-SES-",
-    ) -> "Detector": ...
+        step_up_secret: Optional[_Text] = None,
+    ) -> "Detector":
+        """``step_up_secret`` is the key your login service signs step-up
+        proofs with (HS256). Without it no proof verifies, so a ``"step_up"``
+        can be asked for but never passed."""
     @property
     def mode(self) -> Literal["enforce", "observe"]: ...
     @property

@@ -33,7 +33,10 @@ export declare class Detector {
 export declare class RequestCheck {
   /** True when the request may be forwarded. */
   get allowed(): boolean
-  /** The finding that stops this request, if any. */
+  /**
+   * The finding that stops this request, or holds it for a step-up
+   * (`disposition === "step_up"`), if any.
+   */
   get blocking(): Finding | null
   /** Findings that would have blocked had the detector been enforcing. */
   get observed(): Array<Finding>
@@ -68,13 +71,24 @@ export interface DetectorOptions {
   sessionCanaryKey?: Uint8Array | string
   /** Prefix of per-session canary identifiers. Defaults to `CANARY-SES-`. */
   sessionCanaryPrefix?: string
+  /**
+   * Key your login service signs step-up proofs with (HS256). Without it
+   * no proof verifies, so a `"step_up"` can be asked for but never passed.
+   */
+  stepUpSecret?: Uint8Array | string
 }
 
 /** One detection result. */
 export interface Finding {
   /** The layer that fired, e.g. `"invariant"` or `"egress"`. */
   layer: string
-  disposition: 'deny' | 'divert' | 'conflict'
+  /**
+   * `"step_up"` is not a refusal: hold the request, ask the person to
+   * verify themselves (see `stepUp`) and let the client retry with the
+   * proof. Code that refuses on every blocking finding still fails closed,
+   * but never offers the prompt; handle `"step_up"` explicitly.
+   */
+  disposition: 'deny' | 'divert' | 'conflict' | 'step_up'
   /** Stable label for what was seen. */
   reason: string
   /** CWE identifier, when the layer names one. */
@@ -83,6 +97,12 @@ export interface Finding {
   score: number
   /** Layer-specific evidence. Often empty. */
   detail: Record<string, string | number | string[]>
+  /**
+   * Present on a `"step_up"` finding, and on the `step_up_unavailable`
+   * deny a caller gets when it cannot be prompted (there without a
+   * challenge, and only to say what was wanted).
+   */
+  stepUp?: StepUp
 }
 
 /** An inbound request. */
@@ -117,3 +137,31 @@ export interface ResponseCheck {
 
 /** Fill in a policy's `sha256` digest and, given a secret, its `hmac_sig`. */
 export declare function sealPolicy(policy: string, hmacSecret?: string | undefined | null): string
+
+/**
+ * What to show the person, and what the proof must contain, when a finding's
+ * disposition is `"step_up"`.
+ *
+ * Have your login service verify the person, then retry the identical
+ * request with the proof it signs in the header the policy names in
+ * `identity_headers.step_up_proof`. The proof is an HS256 token with
+ * `fof_step_up: true`, `sub` (the caller's principal id), `iat` and `exp` no
+ * more than `maxAgeSeconds` apart, an `acr` from `acrValues` when any are
+ * listed, and `fof_challenge` set to `challenge` when there is one.
+ */
+export interface StepUp {
+  /**
+   * Id the proof must name in `fof_challenge`. It stands for this one
+   * action and works once. Absent when any valid proof will do.
+   */
+  challenge?: string
+  /** The action being approved, as `METHOD /path`. */
+  action: string
+  /** The `acr` values the proof may carry; empty accepts any. */
+  acrValues: Array<string>
+  /**
+   * Longest the proof may live, in seconds, and how long the challenge
+   * stays answerable.
+   */
+  maxAgeSeconds: number
+}

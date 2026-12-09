@@ -1,6 +1,6 @@
 [package]
 name = "friendorfoe-bench"
-description = "Performance benchmarks for friendorfoe"
+description = "Benchmarks and evaluators for friendorfoe"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

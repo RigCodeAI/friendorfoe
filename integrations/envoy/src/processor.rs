@@ -24,9 +24,23 @@ use envoy_types::pb::envoy::service::ext_proc::v3::{
     HeaderMutation, HeadersResponse, HttpBody, HttpHeaders, ImmediateResponse, ProcessingRequest,
     ProcessingResponse, TrailersResponse,
 };
-use friendorfoe_facade::{Detector, Finding, Request, RequestCheck};
+use friendorfoe_facade::{Detector, Finding, Request, RequestCheck, StepUp};
 
-use crate::report::{Phase, Reporter, Subject};
+use crate::report::{quoted, Phase, Reporter, Subject};
+
+/// Response header carrying the challenge id of a step-up, when the held
+/// write has one. The proof must name it in its `fof_challenge` claim. The
+/// same id is in the response body.
+pub const STEP_UP_CHALLENGE_HEADER: &str = "x-step-up-challenge";
+
+/// The `error` of the `WWW-Authenticate` challenge a step-up is answered
+/// with, from RFC 9470 (OAuth 2.0 Step Up Authentication Challenge).
+pub const STEP_UP_AUTH_ERROR: &str = "insufficient_user_authentication";
+
+const STEP_UP_AUTH_DESCRIPTION: &str =
+    "A recent verification of the person is required for this action";
+
+const STEP_UP_UNAVAILABLE_BODY: &[u8] = br#"{"error":"step_up_unavailable","error_description":"This action needs the person to verify themselves first, and this client cannot be prompted. Retry it from the console."}"#;
 
 /// How the sidecar turns findings into HTTP.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -354,15 +368,86 @@ fn find<'h>(headers: &'h [(String, String)], name: &str) -> Option<&'h str> {
         .map(|(_, value)| value.as_str())
 }
 
+/// True when `value` can sit inside a quoted header parameter, or stand as a
+/// header value, exactly as it is: printable ASCII with no quote, backslash
+/// or space. Anything else (CR, LF, other control characters, non-ASCII)
+/// could end the parameter or the header early, and a space would split one
+/// `acr` value into two.
+fn is_header_token(value: &str) -> bool {
+    !value.is_empty()
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_graphic() && b != b'"' && b != b'\\')
+}
+
+/// The `WWW-Authenticate` value for a step-up, per RFC 9470.
+///
+/// The `acr` values come from the policy. One that is not a clean token is
+/// left out, never repaired: a changed value would name a different
+/// authentication context. The response body still carries every value,
+/// JSON-escaped, and a proof with the wrong `acr` is refused either way.
+fn step_up_challenge(step_up: &StepUp) -> String {
+    let mut value = format!(
+        "Bearer error=\"{STEP_UP_AUTH_ERROR}\", error_description=\"{STEP_UP_AUTH_DESCRIPTION}\", max_age=\"{}\"",
+        step_up.max_age_seconds
+    );
+    let acr_values: Vec<&str> = step_up
+        .acr_values
+        .iter()
+        .map(String::as_str)
+        .filter(|acr| is_header_token(acr))
+        .collect();
+    if !acr_values.is_empty() {
+        value.push_str(&format!(", acr_values=\"{}\"", acr_values.join(" ")));
+    }
+    value
+}
+
+/// The body of a step-up response: what the console shows the person and
+/// what it needs to retry.
+fn step_up_body(step_up: &StepUp) -> Vec<u8> {
+    let challenge = step_up
+        .challenge
+        .as_deref()
+        .map_or_else(|| "null".to_string(), quoted);
+    let acr_values: Vec<String> = step_up.acr_values.iter().map(|acr| quoted(acr)).collect();
+    format!(
+        "{{\"error\":\"step_up_required\",\"challenge\":{challenge},\"action\":{},\"max_age\":{},\"acr_values\":[{}]}}",
+        quoted(&step_up.action),
+        step_up.max_age_seconds,
+        acr_values.join(",")
+    )
+    .into_bytes()
+}
+
 fn refusal(finding: &Finding, behaviour: &Behaviour) -> Reply {
-    let (code, body): (i32, &[u8]) = match finding.disposition.as_str() {
-        "conflict" => (409, br#"{"error":"conflict"}"#),
-        _ => (403, br#"{"error":"forbidden"}"#),
+    let mut set_headers = vec![set_header("content-type", "application/json")];
+    let (code, body): (i32, Vec<u8>) = match (finding.disposition.as_str(), &finding.step_up) {
+        ("step_up", Some(step_up)) => {
+            set_headers.push(set_header("www-authenticate", &step_up_challenge(step_up)));
+            set_headers.push(set_header("cache-control", "no-store"));
+            if let Some(id) = step_up
+                .challenge
+                .as_deref()
+                .filter(|id| is_header_token(id))
+            {
+                set_headers.push(set_header(STEP_UP_CHALLENGE_HEADER, id));
+            }
+            (401, step_up_body(step_up))
+        }
+        ("conflict", _) => (409, br#"{"error":"conflict"}"#.to_vec()),
+        // A step-up was due, but the ingress says nobody can be asked.
+        ("deny", _) if finding.reason == "step_up_unavailable" => {
+            set_headers.push(set_header("cache-control", "no-store"));
+            (403, STEP_UP_UNAVAILABLE_BODY.to_vec())
+        }
+        // Everything else, a disposition this version does not know
+        // included, is refused.
+        _ => (403, br#"{"error":"forbidden"}"#.to_vec()),
     };
     let mut status = HttpStatus::default();
     status.code = code;
 
-    let mut set_headers = vec![set_header("content-type", "application/json")];
     if behaviour.expose_reason {
         set_headers.push(set_header("x-friendorfoe-reason", &finding.reason));
     }
@@ -372,7 +457,7 @@ fn refusal(finding: &Finding, behaviour: &Behaviour) -> Reply {
     let mut response = ImmediateResponse::default();
     response.status = Some(status);
     response.headers = Some(headers);
-    response.body = body.to_vec();
+    response.body = body;
     response.details = "friendorfoe".to_string();
     Reply::ImmediateResponse(response)
 }
@@ -385,4 +470,130 @@ fn set_header(name: &str, value: &str) -> HeaderValueOption {
     option.header = Some(header);
     option.set_append_action(HeaderAppendAction::OverwriteIfExistsOrAdd);
     option
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn held(step_up: StepUp) -> Finding {
+        Finding {
+            layer: "step_up".to_string(),
+            disposition: "step_up".to_string(),
+            reason: "step_up_required".to_string(),
+            cwe: None,
+            score: 0,
+            detail: Vec::new(),
+            step_up: Some(step_up),
+        }
+    }
+
+    fn immediate(reply: Reply) -> ImmediateResponse {
+        match reply {
+            Reply::ImmediateResponse(response) => response,
+            _ => panic!("expected an immediate response"),
+        }
+    }
+
+    fn header_of(response: &ImmediateResponse, name: &str) -> Option<String> {
+        response
+            .headers
+            .as_ref()?
+            .set_headers
+            .iter()
+            .filter_map(|option| option.header.as_ref())
+            .find(|header| header.key == name)
+            .map(|header| String::from_utf8_lossy(&header.raw_value).into_owned())
+    }
+
+    #[test]
+    fn only_clean_tokens_reach_a_header() {
+        for clean in [
+            "uv",
+            "urn:example:uv",
+            "https://idp.example/acr/2",
+            "a1-b2_c3",
+        ] {
+            assert!(is_header_token(clean), "{clean}");
+        }
+        for unsafe_value in [
+            "",
+            "two words",
+            "quo\"te",
+            "back\\slash",
+            "line\r\nx-injected: 1",
+            "nul\0",
+            "tab\t",
+            "del\u{7f}",
+            "n\u{e9}",
+            "\u{2028}",
+        ] {
+            assert!(!is_header_token(unsafe_value), "{unsafe_value:?}");
+        }
+    }
+
+    #[test]
+    fn nothing_from_a_finding_can_add_header_syntax() {
+        let response = immediate(refusal(
+            &held(StepUp {
+                challenge: Some("abc\r\nset-cookie: owned=1".to_string()),
+                action: "POST /api/notes\"},\r\n{\"x".to_string(),
+                acr_values: vec![
+                    "uv\", error=\"none".to_string(),
+                    "urn:example:uv".to_string(),
+                    "a\r\nwww-authenticate: Basic".to_string(),
+                ],
+                max_age_seconds: 120,
+            }),
+            &Behaviour::default(),
+        ));
+        assert_eq!(response.status.as_ref().map(|s| s.code), Some(401));
+        assert_eq!(
+            header_of(&response, "www-authenticate").as_deref(),
+            Some(
+                "Bearer error=\"insufficient_user_authentication\", \
+                 error_description=\"A recent verification of the person is required for this action\", \
+                 max_age=\"120\", acr_values=\"urn:example:uv\""
+            )
+        );
+        // An id that is not a clean token gets no header at all.
+        assert_eq!(header_of(&response, STEP_UP_CHALLENGE_HEADER), None);
+        for option in &response.headers.as_ref().unwrap().set_headers {
+            let header = option.header.as_ref().unwrap();
+            assert!(
+                header.raw_value.iter().all(|b| (0x20..0x7f).contains(b)),
+                "{}",
+                header.key
+            );
+        }
+        // The body keeps everything, escaped, on one line.
+        let body = String::from_utf8(response.body).unwrap();
+        assert!(!body.contains('\r') && !body.contains('\n'), "{body}");
+        assert!(
+            body.contains(r#""challenge":"abc\r\nset-cookie: owned=1""#),
+            "{body}"
+        );
+        assert!(
+            body.contains(r#""action":"POST /api/notes\"},\r\n{\"x""#),
+            "{body}"
+        );
+    }
+
+    #[test]
+    fn a_step_up_without_its_fields_is_refused_like_anything_unknown() {
+        let mut finding = held(StepUp {
+            challenge: None,
+            action: String::new(),
+            acr_values: Vec::new(),
+            max_age_seconds: 0,
+        });
+        finding.step_up = None;
+        let response = immediate(refusal(&finding, &Behaviour::default()));
+        assert_eq!(response.status.as_ref().map(|s| s.code), Some(403));
+        assert_eq!(response.body, br#"{"error":"forbidden"}"#);
+
+        finding.disposition = "something_new".to_string();
+        let response = immediate(refusal(&finding, &Behaviour::default()));
+        assert_eq!(response.status.as_ref().map(|s| s.code), Some(403));
+    }
 }

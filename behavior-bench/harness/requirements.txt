@@ -1,0 +1,2 @@
+# Only real collection runs need this; reference_api.py and --selftest use the standard library.
+anthropic

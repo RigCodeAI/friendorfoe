@@ -104,6 +104,10 @@ jobs:
       - run: scripts/fetch-eval-data.sh
       # Fails if any benign value is flagged.
       - run: cargo run --release -p friendorfoe-bench --bin eval_params -- eval-data/httpparams/payload_full.csv --strict
+      # The committed behavioural baselines must be what the generator writes.
+      - run: cargo run --release -p friendorfoe-bench --bin gen_baselines -- --policy behavior-bench/reference_policy.json --out behavior-bench/traces/synthetic --check
+      # Fails if the engine's verdict on any baseline session differs from the pinned one.
+      - run: cargo run --release -p friendorfoe-bench --bin eval_behavior -- --policy behavior-bench/reference_policy.json --strict --expect behavior-bench/expected/synthetic.tsv behavior-bench/traces/synthetic/*.jsonl
 
   fuzz:
     runs-on: ubuntu-latest

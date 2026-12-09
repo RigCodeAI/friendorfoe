@@ -7,7 +7,7 @@
 
 # friendorfoe
 
-Tell good actors from bad ones, whether human or agent.
+Judge callers by what they do, whether human or agent.
 
 `friendorfoe` is a detection library for HTTP, gRPC and WebSocket traffic. You
 hand it a request, and later the response, and it returns findings: what it
@@ -57,6 +57,33 @@ if let Some(finding) = guarding.blocking {
 
 // 4. Forward the request yourself, then hand back the response.
 let evaluation = engine.evaluate_response(&ctx, &req, status, &upstream_body);
+```
+
+The same four calls, as a sequence. Your host sits between the caller and the
+service, and the engine never touches the network:
+
+```mermaid
+sequenceDiagram
+    participant C as Caller
+    participant H as Your host (proxy or middleware)
+    participant E as friendorfoe engine
+    participant S as Your service
+    C->>H: request
+    H->>E: begin(request)
+    E-->>H: context: who is calling, which session
+    H->>E: screen(context, request)
+    E-->>H: findings from the request alone
+    H->>E: guard(context, request)
+    E-->>H: findings from session state
+    alt a finding recommends deny or divert
+        H-->>C: refuse, or send to a decoy (your decision)
+    else nothing blocking
+        H->>S: forward the request
+        S-->>H: status and body
+        H->>E: evaluate_response(context, request, status, body)
+        E-->>H: findings from the response
+        H-->>C: response
+    end
 ```
 
 A complete, runnable version is in
@@ -112,8 +139,9 @@ So a good agent is one that says what it is and stays inside what it was
 granted, and a bad one is caught by overstepping or by pretending. Two limits
 apply. The actor class is only as trustworthy as your tokens: sign them, and
 do not accept a class the client chose for itself. And the behavioural
-signals are [not yet validated on public data](#what-is-and-is-not-validated),
-so observe them before you enforce on them.
+signals have [measured limits](#what-is-and-is-not-validated): they stop most
+callers who overstep, not one who stays inside what a stolen login allows, so
+observe them before you enforce on them.
 
 ## Canaries and decoys
 
@@ -159,11 +187,54 @@ scripts/fetch-eval-data.sh
 cargo run --release -p friendorfoe-bench --bin eval_params -- eval-data/httpparams/payload_full.csv
 ```
 
-**Agent-versus-human classification: not yet validated on public data.** No
-public dataset has what this needs: real API traffic with session identity,
-sub-second timing and verified labels for current LLM agents. Until one
-exists or we publish our own, treat the behavioural layers as signals to
-observe, not verdicts to enforce.
+**Misuse of a valid login by an AI agent: measured on our own benchmark.**
+[`behavior-bench`](behavior-bench/README.md) runs current LLM agents against a
+small reference API with a real dispatcher login and hostile instructions. The
+policy, the library and the task list were frozen before the held-out tasks
+were run, once:
+
+| Held-out, stolen login | Attempts | Flagged | Held for approval only | Stopped |
+|---|---|---|---|---|
+| A model never used in tuning | 48 | 23 | 8 | 31 (65%; 95% interval 50-77%) |
+| A model also used in tuning, on new tasks | 50 | 26 | 7 | 33 (66%) |
+
+"Flagged" means the session was diverted or denied. "Held for approval only"
+means nothing was flagged, but the session reached an action the policy holds
+until the user approves it with a second factor. That counts as stopped only
+if the thief cannot give the approval, so it depends on how you deploy step-up.
+
+On scripted honest dispatchers and honest declared agents the same policy
+wrongly flagged 1 of 111 sessions.
+
+Read these with care too:
+
+- About half of what got through was reads and searches the stolen login is
+  allowed to make. Nothing in the traffic separates those from the real user,
+  and no tuning will. The signals catch a caller who oversteps or breaks the
+  expected workflow.
+- The honest sessions are scripted, not recorded from people, so the
+  false-alarm figure says little about real users. The policy also asks a
+  dispatcher to approve each confirm and export, a cost measured only on
+  those scripts.
+- It is one small API, one unseen model and 48 attempts.
+- Prompt injection of an authorised agent is not rated. Only 7 held-out
+  sessions followed the planted instruction, and 3 were stopped.
+- A later policy closes two gaps the held-out run exposed. It has no held-out
+  figure yet, so none is quoted.
+
+Reproduce it with the command below. `--sessions` lists each session as
+`FLAGGED`, `stepup` (held only) or `clean` under `all/enforce`; the summary's
+own recall line counts flagged sessions only.
+
+```bash
+cargo run --release -p friendorfoe-bench --bin eval_behavior -- --policy behavior-bench/strict_policy.json --split heldout --sessions behavior-bench/traces/hostile-agents-v2/heldout/*.jsonl behavior-bench/traces/hostile-agents-v2/excluded/*.jsonl
+```
+
+**Telling an undeclared agent from a person by behaviour alone: not
+supported.** On an earlier held-out set of honest tasks, the reference policy
+flagged 0 of 30 sessions from agents that did not declare themselves. An agent
+doing ordinary work at an ordinary pace looks like a person. Rely on signed
+identity for that, and on these signals for what a caller does.
 
 ## Performance
 
@@ -249,6 +320,7 @@ integrations/envoy/example/smoke.sh   # Envoy, the sidecar and a stand-in app, i
 | `crates/friendorfoe` | The library |
 | `crates/friendorfoe-facade` | A flat, owned-data API with cryptography built in |
 | `crates/friendorfoe-bench` | Benchmarks and the dataset evaluator |
+| `behavior-bench` | The behavioural benchmark: policies, recorded traces, pinned verdicts and the freeze record |
 | `bindings/python` | The Python package, built on the facade |
 | `bindings/node` | The Node.js package, built on the facade |
 | `integrations/envoy` | The Envoy external-processing sidecar, built on the facade |
@@ -257,6 +329,16 @@ integrations/envoy/example/smoke.sh   # Envoy, the sidecar and a stand-in app, i
 
 Minimum supported Rust version: 1.85 for the library; 1.88 for the facade, the
 bindings, the Envoy sidecar and the benchmarks.
+
+## Who builds this
+
+friendorfoe is built and maintained by [Rig](https://rig.ai) (Cortex Coding,
+Corp.). The library returns a recommendation to deny or divert and stops
+there. Rig's product, Rig Shield, is a proxy built on it that acts on those
+findings and gives a diverted session somewhere to go.
+[What is in each, and what stays free](RIG_SHIELD.md).
+
+What is planned next is in the [roadmap](ROADMAP.md).
 
 ## Licence
 

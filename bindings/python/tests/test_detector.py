@@ -1,7 +1,11 @@
 """The Python binding end to end, against the fleet fixture policy."""
 
+import base64
+import hashlib
+import hmac
 import json
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -193,3 +197,153 @@ def test_one_detector_serves_many_threads(detector):
 def test_module_metadata():
     assert friendorfoe.__version__
     assert set(friendorfoe.__all__) <= set(dir(friendorfoe))
+
+
+STEP_UP_KEY = b"python-test-step-up-key-32-bytes"
+STEP_UP_POLICY = {
+    "policy_name": "step-up",
+    "principals": {
+        "CERT-DISP-1": {"principal_id": "DISP-1", "scope": "N", "role": "dispatcher"}
+    },
+    "identity_headers": {
+        "cert": ["X-Client-Cert"],
+        "client_class": ["X-Client-Class"],
+        "step_up_proof": ["X-Step-Up-Proof"],
+    },
+    "command_routes": ["/api/pay"],
+    "behavioral_envelope": {
+        "enabled": True,
+        "console_only_roles": ["dispatcher"],
+        "non_console_client_score": 40,
+        "step_up_threshold": 30,
+        "step_up_acr_values": ["urn:example:uv"],
+        "step_up_proof_max_age_seconds": 90,
+    },
+}
+
+
+def _b64url(raw):
+    return base64.urlsafe_b64encode(raw).rstrip(b"=")
+
+
+def _token(key=STEP_UP_KEY, **claims):
+    """What a login service would sign for DISP-1 now, good for a minute."""
+    now = int(time.time())
+    payload = {"sub": "DISP-1", "acr": "urn:example:uv", "iat": now, "exp": now + 60, **claims}
+    signing_input = b".".join(
+        _b64url(json.dumps(part, separators=(",", ":")).encode())
+        for part in ({"alg": "HS256", "typ": "JWT"}, payload)
+    )
+    signature = hmac.new(key, signing_input, hashlib.sha256).digest()
+    return (signing_input + b"." + _b64url(signature)).decode()
+
+
+def _proof(key=STEP_UP_KEY, **claims):
+    return _token(key, fof_step_up=True, **claims)
+
+
+def _as_dispatcher(detector, method, path, client_class="browser", proof=None, body=b""):
+    headers = {"X-Client-Cert": "CERT-DISP-1", "X-Client-Class": client_class}
+    if proof is not None:
+        headers["X-Step-Up-Proof"] = proof
+    return detector.check_request(
+        method, path, headers=headers, body=body, client_ip="192.0.2.20"
+    )
+
+
+def _suspicious_session(**options):
+    """A detector in which DISP-1's session already scores 40."""
+    detector = Detector(seal_policy(json.dumps(STEP_UP_POLICY)), **options)
+    read = _as_dispatcher(detector, "GET", "/api/notes", client_class="non_browser")
+    assert read.allowed
+    read.check_response(200, b"{}")
+    return detector
+
+
+def test_a_step_up_surfaces_with_what_the_host_needs_to_prompt():
+    detector = _suspicious_session(step_up_secret=STEP_UP_KEY)
+
+    check = _as_dispatcher(detector, "POST", "/api/notes")
+    # Code that only looks at `allowed` still fails closed.
+    assert not check.allowed
+    finding = check.blocking
+    assert finding.layer == "step_up"
+    assert finding.disposition == "step_up"
+    assert finding.reason == "step_up_required"
+    assert finding.cwe is None
+    assert finding.step_up.challenge is None
+    assert finding.step_up.action == "POST /api/notes"
+    assert finding.step_up.acr_values == ["urn:example:uv"]
+    assert finding.step_up.max_age_seconds == 90
+    assert "POST /api/notes" in repr(finding.step_up)
+
+    pay = _as_dispatcher(detector, "POST", "/api/pay", body=b'{"amount":5}')
+    step_up = pay.blocking.step_up
+    assert pay.blocking.disposition == "step_up"
+    assert step_up.challenge
+    assert step_up.action == "POST /api/pay"
+    assert pay.blocking.detail["challenge"] == step_up.challenge
+
+    # An ordinary finding has no step-up fields.
+    fleet = Detector(FLEET_POLICY, policy_hmac_secret=FLEET_SECRET)
+    refused = fleet.check_request("GET", "/api/v1/units/BIRCH-1/position", headers=AMBER)
+    assert refused.blocking.step_up is None
+
+
+def test_a_retry_with_a_valid_proof_passes():
+    detector = _suspicious_session(step_up_secret=STEP_UP_KEY.decode())
+
+    def pay(proof=None):
+        return _as_dispatcher(detector, "POST", "/api/pay", proof=proof, body=b'{"amount":5}')
+
+    challenge = pay().blocking.step_up.challenge
+    refused = [
+        _proof(),  # names no challenge
+        _proof(b"some-other-key-some-other-key-32", fof_challenge=challenge),
+        _token(fof_challenge=challenge),  # an access token: no purpose claim
+    ]
+    for token in refused:
+        assert pay(token).blocking.disposition == "step_up"
+
+    bound = _proof(fof_challenge=challenge)
+    retried = pay(bound)
+    assert retried.allowed
+    assert retried.check_response(200, b"{}").allowed
+    # The approval was for one action, once.
+    assert not pay(bound).allowed
+
+
+def test_a_low_impact_write_passes_on_any_valid_proof():
+    detector = _suspicious_session(step_up_secret=STEP_UP_KEY)
+    assert not _as_dispatcher(detector, "POST", "/api/notes").allowed
+    assert _as_dispatcher(detector, "POST", "/api/notes", proof=_proof()).allowed
+
+
+def test_no_proof_passes_without_a_step_up_secret():
+    detector = _suspicious_session()
+    check = _as_dispatcher(detector, "POST", "/api/notes", proof=_proof())
+    assert check.blocking.disposition == "step_up"
+    with pytest.raises(ValueError, match="step_up_secret"):
+        Detector(FLEET_POLICY, step_up_secret=b"")
+    with pytest.raises(TypeError, match="step_up_secret"):
+        Detector(FLEET_POLICY, step_up_secret=42)
+
+
+def test_a_client_that_cannot_be_prompted_is_denied():
+    detector = _suspicious_session(step_up_secret=STEP_UP_KEY)
+    check = _as_dispatcher(detector, "POST", "/api/notes", client_class="non_browser")
+    finding = check.blocking
+    assert finding.layer == "step_up"
+    assert finding.disposition == "deny"
+    assert finding.reason == "step_up_unavailable"
+    assert finding.step_up.challenge is None
+    assert finding.step_up.action == "POST /api/notes"
+
+
+def test_observing_reports_a_step_up_and_holds_nothing():
+    detector = _suspicious_session(mode="observe", step_up_secret=STEP_UP_KEY)
+    check = _as_dispatcher(detector, "POST", "/api/notes")
+    assert check.allowed
+    held = [f for f in check.observed if f.disposition == "step_up"]
+    assert [f.reason for f in held] == ["step_up_required"]
+    assert held[0].step_up is not None

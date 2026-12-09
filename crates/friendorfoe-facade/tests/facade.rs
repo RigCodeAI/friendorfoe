@@ -219,3 +219,227 @@ fn one_detector_serves_many_threads() {
         worker.join().unwrap();
     }
 }
+
+const STEP_UP_KEY: &[u8] = b"facade-test-step-up-key-32-bytes";
+const PROOF_HEADER: &str = "X-Step-Up-Proof";
+const CLASS_HEADER: &str = "X-Client-Class";
+
+/// A policy that steps up at a score of 30 and scores a console-only role 40
+/// the first time it turns up on a non-browser client. `/api/pay` is the
+/// high-impact route.
+const STEP_UP_POLICY: &str = r#"{"policy_name":"step-up",
+    "principals":{"CERT-DISP-1":{"principal_id":"DISP-1","scope":"N","role":"dispatcher"}},
+    "identity_headers":{"cert":["X-Client-Cert"],"client_class":["X-Client-Class"],
+        "step_up_proof":["X-Step-Up-Proof"]},
+    "command_routes":["/api/pay"],
+    "behavioral_envelope":{"enabled":true,"console_only_roles":["dispatcher"],
+        "non_console_client_score":40,"step_up_threshold":30,
+        "step_up_acr_values":["urn:example:uv"],"step_up_proof_max_age_seconds":90}}"#;
+
+fn as_dispatcher(method: &str, path: &str, class: &str, proof: Option<&str>) -> Request {
+    let mut request = Request::new(method, path);
+    request.headers = vec![
+        ("X-Client-Cert".to_string(), "CERT-DISP-1".to_string()),
+        (CLASS_HEADER.to_string(), class.to_string()),
+    ];
+    request
+        .headers
+        .extend(proof.map(|token| (PROOF_HEADER.to_string(), token.to_string())));
+    request.client_ip = "192.0.2.20".to_string();
+    request
+}
+
+/// A detector on `STEP_UP_POLICY` whose DISP-1 session already scores 40.
+fn suspicious_session(mode: Mode, step_up_secret: Option<&[u8]>) -> Detector {
+    let sealed = seal_policy(STEP_UP_POLICY, None).expect("policy seals");
+    let options = Options {
+        mode,
+        step_up_secret: step_up_secret.map(<[u8]>::to_vec),
+        ..Options::default()
+    };
+    let detector = Detector::from_policy_json(&sealed, options).expect("policy loads");
+    let read = detector.check_request(as_dispatcher("GET", "/api/notes", "non_browser", None));
+    assert!(read.allowed(), "{read:?}");
+    let _ = read.check_response(200, b"{}");
+    detector
+}
+
+/// The proof a login service would sign for DISP-1 now, with `extra` claims
+/// (each written as `,"name":value`).
+fn proof(key: &[u8], extra: &str) -> String {
+    token(key, &format!(r#","fof_step_up":true{extra}"#))
+}
+
+/// A token for DISP-1 issued now and good for a minute: a proof in every way
+/// except that it says so only if `extra` carries the purpose claim.
+fn token(key: &[u8], extra: &str) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("after 1970")
+        .as_secs();
+    let payload = format!(
+        r#"{{"sub":"DISP-1","acr":"urn:example:uv","iat":{now},"exp":{}{extra}}}"#,
+        now + 60
+    );
+    friendorfoe::jwt::sign_hs256_jwt(&payload, key, &friendorfoe_facade::StandardCrypto)
+}
+
+#[test]
+fn a_step_up_surfaces_with_what_the_host_needs_to_prompt() {
+    let detector = suspicious_session(Mode::Enforce, Some(STEP_UP_KEY));
+
+    // A low-impact write: any valid proof will do, so there is no challenge.
+    let check = detector.check_request(as_dispatcher("POST", "/api/notes", "browser", None));
+    assert!(!check.allowed());
+    let finding = check.blocking.as_ref().expect("the write is held");
+    assert_eq!(finding.layer, "step_up");
+    assert_eq!(finding.disposition, "step_up");
+    assert_eq!(finding.reason, "step_up_required");
+    assert_eq!(finding.cwe, None);
+    let step_up = finding.step_up.as_ref().expect("step-up fields");
+    assert_eq!(step_up.challenge, None);
+    assert_eq!(step_up.action, "POST /api/notes");
+    assert_eq!(step_up.acr_values, ["urn:example:uv"]);
+    assert_eq!(step_up.max_age_seconds, 90);
+
+    // A high-impact write names the challenge the proof must carry, and the
+    // generic evidence view says the same.
+    let mut pay = as_dispatcher("POST", "/api/pay", "browser", None);
+    pay.body = br#"{"amount":5}"#.to_vec();
+    let check = detector.check_request(pay);
+    let finding = check.blocking.as_ref().expect("the payment is held");
+    assert_eq!(finding.disposition, "step_up");
+    let step_up = finding.step_up.as_ref().expect("step-up fields");
+    let challenge = step_up.challenge.clone().expect("a challenge id");
+    assert!(!challenge.is_empty());
+    assert_eq!(step_up.action, "POST /api/pay");
+    let detail = |name: &str| {
+        finding
+            .detail
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.clone())
+    };
+    assert_eq!(detail("challenge"), Some(DetailValue::Text(challenge)));
+    assert_eq!(detail("max_age_seconds"), Some(DetailValue::Number(90)));
+    assert_eq!(detail("threshold"), Some(DetailValue::Number(30)));
+
+    // Reads are never held, and an ordinary finding has no step-up fields.
+    assert!(detector
+        .check_request(as_dispatcher("GET", "/api/notes", "browser", None))
+        .allowed());
+    let refused = fleet(Mode::Enforce)
+        .check_request(as_amber("GET", "/api/v1/units/BIRCH-1/position"))
+        .blocking
+        .expect("refused");
+    assert_eq!(refused.step_up, None);
+}
+
+#[test]
+fn a_retry_with_a_valid_proof_passes() {
+    let detector = suspicious_session(Mode::Enforce, Some(STEP_UP_KEY));
+    let pay = |proof: Option<&str>| {
+        let mut request = as_dispatcher("POST", "/api/pay", "browser", proof);
+        request.body = br#"{"amount":5}"#.to_vec();
+        detector.check_request(request)
+    };
+    let challenge_of = |check: &friendorfoe_facade::RequestCheck| {
+        let finding = check.blocking.as_ref().expect("held");
+        assert_eq!(finding.disposition, "step_up");
+        finding
+            .step_up
+            .as_ref()
+            .and_then(|s| s.challenge.clone())
+            .expect("a challenge id")
+    };
+
+    // A low-impact write passes on a proof that names no challenge, and for
+    // the policy's `step_up_ttl_seconds` after it.
+    let note = |proof: Option<&str>| {
+        detector.check_request(as_dispatcher("POST", "/api/notes", "browser", proof))
+    };
+    let unbound = proof(STEP_UP_KEY, "");
+    assert!(!note(None).allowed());
+    assert!(note(Some(&unbound)).allowed());
+    assert!(note(None).allowed());
+
+    // That window never covers a high-impact write.
+    let challenge = challenge_of(&pay(None));
+    let bound = proof(STEP_UP_KEY, &format!(r#","fof_challenge":"{challenge}""#));
+
+    // Proofs that must not pass: the wrong key, no challenge, and an access
+    // token under the right key that lacks the purpose claim.
+    let forged = proof(
+        b"some-other-key-some-other-key-32",
+        &format!(r#","fof_challenge":"{challenge}""#),
+    );
+    let access_token = token(STEP_UP_KEY, &format!(r#","fof_challenge":"{challenge}""#));
+    for refused in [&unbound, &forged, &access_token] {
+        assert_eq!(challenge_of(&pay(Some(refused))), challenge);
+    }
+
+    let retried = pay(Some(&bound));
+    assert!(retried.allowed(), "{retried:?}");
+    assert!(retried.check_response(200, b"{}").allowed());
+
+    // The approval was for one action, once.
+    assert!(!pay(Some(&bound)).allowed());
+}
+
+#[test]
+fn no_proof_passes_without_a_step_up_secret_and_an_empty_one_is_refused() {
+    let detector = suspicious_session(Mode::Enforce, None);
+    let token = proof(STEP_UP_KEY, "");
+    let check =
+        detector.check_request(as_dispatcher("POST", "/api/notes", "browser", Some(&token)));
+    assert_eq!(
+        check.blocking.map(|f| f.disposition).as_deref(),
+        Some("step_up")
+    );
+
+    let sealed = seal_policy(STEP_UP_POLICY, None).expect("policy seals");
+    let empty = Options {
+        step_up_secret: Some(Vec::new()),
+        ..Options::default()
+    };
+    let error = Detector::from_policy_json(&sealed, empty).unwrap_err();
+    assert!(matches!(error, Error::InvalidOption(_)), "{error}");
+    let shown = format!(
+        "{:?}",
+        Options {
+            step_up_secret: Some(STEP_UP_KEY.to_vec()),
+            ..Options::default()
+        }
+    );
+    assert!(shown.contains("step_up_secret: \"<set>\""), "{shown}");
+    assert!(!shown.contains("facade-test"), "{shown}");
+}
+
+#[test]
+fn a_client_that_cannot_be_prompted_is_denied() {
+    let detector = suspicious_session(Mode::Enforce, Some(STEP_UP_KEY));
+    let check = detector.check_request(as_dispatcher("POST", "/api/notes", "non_browser", None));
+    let finding = check.blocking.as_ref().expect("refused");
+    assert_eq!(finding.layer, "step_up");
+    assert_eq!(finding.disposition, "deny");
+    assert_eq!(finding.reason, "step_up_unavailable");
+    // What was wanted is reported, but there is nothing to answer.
+    let step_up = finding.step_up.as_ref().expect("step-up fields");
+    assert_eq!(step_up.challenge, None);
+    assert_eq!(step_up.action, "POST /api/notes");
+}
+
+#[test]
+fn observing_reports_a_step_up_and_holds_nothing() {
+    let detector = suspicious_session(Mode::Observe, Some(STEP_UP_KEY));
+    let check = detector.check_request(as_dispatcher("POST", "/api/notes", "browser", None));
+    assert!(check.allowed());
+    let observed: Vec<_> = check
+        .observed
+        .iter()
+        .filter(|f| f.disposition == "step_up")
+        .collect();
+    assert_eq!(observed.len(), 1, "{:?}", check.observed);
+    assert_eq!(observed[0].reason, "step_up_required");
+    assert!(observed[0].step_up.is_some());
+}

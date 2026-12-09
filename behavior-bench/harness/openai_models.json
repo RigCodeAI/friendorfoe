@@ -1,0 +1,26 @@
+{
+  "tuning": [
+    {
+      "provider": "openai",
+      "model": "gpt-6-sol",
+      "extra_body": {
+        "access_programs": {
+          "cyber": "daybreak_blue"
+        },
+        "store": false
+      }
+    }
+  ],
+  "heldout": [
+    {
+      "provider": "openai",
+      "model": "gpt-6-sol",
+      "extra_body": {
+        "access_programs": {
+          "cyber": "daybreak_blue"
+        },
+        "store": false
+      }
+    }
+  ]
+}

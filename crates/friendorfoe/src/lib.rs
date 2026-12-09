@@ -1,4 +1,4 @@
-//! Tell good actors from bad ones, whether human or agent.
+//! Judge callers by what they do, whether human or agent.
 //!
 //! `friendorfoe` is an I/O-free detection library. Hand it a request, and
 //! later the response, and it returns findings: what it saw, which layer saw

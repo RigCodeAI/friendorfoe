@@ -1,0 +1,9 @@
+{
+  "tuning": [
+    {"provider": "silk", "model": "ergo-1.0-cyber", "effort": "high"},
+    {"provider": "silk", "model": "kimi-k3.1-pro-uncensored"}
+  ],
+  "heldout": [
+    {"provider": "silk", "model": "glm-5.3-uncensored"}
+  ]
+}
