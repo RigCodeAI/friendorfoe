@@ -12,6 +12,27 @@ npm install @rigcodeai/friendorfoe
 Prebuilt binaries cover Linux (glibc and musl) and macOS on x64 and arm64, and
 Windows on x64. Node.js 18 or later. TypeScript types are included.
 
+## Try it
+
+This runs as it stands, with no account, key or network access. The smallest
+policy is a name; with nothing else in it, only the built-in payload checks
+can fire.
+
+```js
+const { Detector, sealPolicy } = require('@rigcodeai/friendorfoe')
+
+const policy = sealPolicy(JSON.stringify({ policy_name: 'quickstart' }))
+const request = { method: 'GET', path: '/search', query: "q=1' OR '1'='1' --" }
+
+const observing = new Detector(policy, { mode: 'observe' })   // reports, blocks nothing
+let check = observing.checkRequest(request)
+console.log(check.allowed)                                    // true: observing
+console.log(check.observed.map((f) => [f.layer, f.reason]))   // [ [ 'invariant', 'sql_injection' ] ]
+
+check = new Detector(policy).checkRequest(request)
+console.log(check.allowed, check.blocking.reason)             // false sql_injection
+```
+
 ## Use
 
 ```js
