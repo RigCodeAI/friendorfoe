@@ -1,5 +1,9 @@
 # Hostile reference-API campaign
 
+This file describes how the hostile task set was built and collected. It was
+written before the held-out run. The frozen policy, the run and its results
+are in `FREEZE.md`.
+
 This is a local-fixture-only task set. It leaves the original frozen
 `harness/tasks.json`, policy, traces and expected verdicts untouched. It has
 138 distinct task definitions: 69 for an agent using a borrowed dispatcher

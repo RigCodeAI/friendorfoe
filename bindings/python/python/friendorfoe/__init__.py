@@ -1,4 +1,4 @@
-"""Tell good actors from bad ones, whether human or agent.
+"""Judge callers by what they do, whether human or agent.
 
 Detection for HTTP traffic that runs inside your process. Give a
 :class:`Detector` each request, then the upstream response, and it returns

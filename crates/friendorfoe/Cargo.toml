@@ -1,6 +1,6 @@
 [package]
 name = "friendorfoe"
-description = "Tell good actors from bad ones, human or agent: an I/O-free detection engine for HTTP, gRPC and WebSocket traffic"
+description = "Source-available, I/O-free detection engine for HTTP, gRPC and WebSocket traffic that judges callers by what they do"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

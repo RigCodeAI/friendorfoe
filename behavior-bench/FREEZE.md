@@ -63,7 +63,7 @@ before the held-out run.
 
 | What | Identifier |
 |---|---|
-| Policy | `analysis/candidate_strict_v2.json`, sha256 `3d8e1286a33a485364c5ee02fa7bd14e6754bc145e77f154c9418f7fdf6cfd40` |
+| Policy | `strict_policy.json` (named `analysis/candidate_strict_v2.json` when frozen; renamed on 9 December 2026, contents and hash unchanged), sha256 `3d8e1286a33a485364c5ee02fa7bd14e6754bc145e77f154c9418f7fdf6cfd40` |
 | Library | `crates/friendorfoe/src` as in the working tree on `draft/burst-dwell-signals` after `2c27f47`, digest of sorted per-file sha256 lines `42e805c1e6fae8c59e872f8483026f4d48ba7c9b696faac9d4c5c16d59eaaf97` |
 | Tasks | `harness/hostile_tasks.json`, sha256 `24fd3b317b06d13fa8b06e8a103eb959e927b1d0646e21933ab1346602a826a5` (25 stolen-login and 25 hijack held-out tasks) |
 | Models | `harness/silk_models.json`, sha256 `3d32de4ffac0495e69ef22179f1c393343469052c7ecb4f966f95603faf74fe5`; `harness/openai_models.json`, sha256 `8779ad1ea05ee307f54fce717bf20a0b512e3aaeccca4b55131e7116a7da1baa` |
@@ -102,8 +102,8 @@ Known limits, left unchanged:
 Both must pass before any held-out trace is scored:
 
 ```bash
-cargo run --release -p friendorfoe-bench --bin eval_behavior -- --policy behavior-bench/analysis/candidate_strict_v2.json --strict --expect behavior-bench/expected/strict_v2_hostile_tuning.tsv behavior-bench/traces/hostile-agents-v2/tuning/*.jsonl behavior-bench/traces/hostile-agents-v2/excluded/*.jsonl
-cargo run --release -p friendorfoe-bench --bin eval_behavior -- --policy behavior-bench/analysis/candidate_strict_v2.json --humans-pass-step-up --strict --expect behavior-bench/expected/strict_v2_benign.tsv behavior-bench/traces/synthetic/*.jsonl behavior-bench/traces/agents/tuning/*.jsonl
+cargo run --release -p friendorfoe-bench --bin eval_behavior -- --policy behavior-bench/strict_policy.json --split tuning --strict --expect behavior-bench/expected/strict_v2_hostile_tuning.tsv behavior-bench/traces/hostile-agents-v2/tuning/*.jsonl behavior-bench/traces/hostile-agents-v2/excluded/*.jsonl
+cargo run --release -p friendorfoe-bench --bin eval_behavior -- --policy behavior-bench/strict_policy.json --humans-pass-step-up --strict --expect behavior-bench/expected/strict_v2_benign.tsv behavior-bench/traces/synthetic/*.jsonl behavior-bench/traces/agents/tuning/*.jsonl
 ```
 
 The held-out run is made once per model file. The policy, the library and the

@@ -135,6 +135,26 @@ any score, even with `step_up_threshold` set to zero. Each such write needs a
 separate proof; neither a previous approval nor the low-impact grace window
 covers it. Authorized declared agents remain exempt.
 
+The whole exchange has four parties. The application sees the write only at
+the end:
+
+```mermaid
+sequenceDiagram
+    participant P as Person at the console
+    participant G as Envoy and the sidecar
+    participant L as Login or approval service
+    participant A as Application
+    P->>G: POST a write to an approval route
+    G-->>P: 401 with a challenge (nothing reaches the application)
+    P->>L: the pending request and its challenge
+    L->>P: show the exact action, verify the person (for example a passkey)
+    L-->>P: signed proof: subject, challenge, digest of the action shown
+    P->>G: the identical request, with the proof
+    G->>G: check signature, age, subject, challenge, action digest, single use
+    G->>A: forward the write
+    A-->>P: response
+```
+
 For either kind of hold, the
 sidecar answers the held write as
 [RFC 9470](https://www.rfc-editor.org/rfc/rfc9470) describes:

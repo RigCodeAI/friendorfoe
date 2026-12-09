@@ -1,6 +1,6 @@
 # friendorfoe for Python
 
-Tell good actors from bad ones, whether human or agent. This package runs the
+Judge callers by what they do, whether human or agent. This package runs the
 [friendorfoe](https://github.com/RigCodeAI/friendorfoe) detection engine inside
 your Python process: you show it each request and the response that came back,
 and it returns findings. It performs no I/O of its own.

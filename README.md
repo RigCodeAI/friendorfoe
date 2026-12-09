@@ -7,7 +7,7 @@
 
 # friendorfoe
 
-Tell good actors from bad ones, whether human or agent.
+Judge callers by what they do, whether human or agent.
 
 `friendorfoe` is a detection library for HTTP, gRPC and WebSocket traffic. You
 hand it a request, and later the response, and it returns findings: what it
@@ -57,6 +57,33 @@ if let Some(finding) = guarding.blocking {
 
 // 4. Forward the request yourself, then hand back the response.
 let evaluation = engine.evaluate_response(&ctx, &req, status, &upstream_body);
+```
+
+The same four calls, as a sequence. Your host sits between the caller and the
+service, and the engine never touches the network:
+
+```mermaid
+sequenceDiagram
+    participant C as Caller
+    participant H as Your host (proxy or middleware)
+    participant E as friendorfoe engine
+    participant S as Your service
+    C->>H: request
+    H->>E: begin(request)
+    E-->>H: context: who is calling, which session
+    H->>E: screen(context, request)
+    E-->>H: findings from the request alone
+    H->>E: guard(context, request)
+    E-->>H: findings from session state
+    alt a finding recommends deny or divert
+        H-->>C: refuse, or send to a decoy (your decision)
+    else nothing blocking
+        H->>S: forward the request
+        S-->>H: status and body
+        H->>E: evaluate_response(context, request, status, body)
+        E-->>H: findings from the response
+        H-->>C: response
+    end
 ```
 
 A complete, runnable version is in
@@ -200,7 +227,7 @@ Reproduce it with the command below. `--sessions` lists each session as
 own recall line counts flagged sessions only.
 
 ```bash
-cargo run --release -p friendorfoe-bench --bin eval_behavior -- --policy behavior-bench/analysis/candidate_strict_v2.json --split heldout --sessions behavior-bench/traces/hostile-agents-v2/heldout/*.jsonl behavior-bench/traces/hostile-agents-v2/excluded/*.jsonl
+cargo run --release -p friendorfoe-bench --bin eval_behavior -- --policy behavior-bench/strict_policy.json --split heldout --sessions behavior-bench/traces/hostile-agents-v2/heldout/*.jsonl behavior-bench/traces/hostile-agents-v2/excluded/*.jsonl
 ```
 
 **Telling an undeclared agent from a person by behaviour alone: not
@@ -293,6 +320,7 @@ integrations/envoy/example/smoke.sh   # Envoy, the sidecar and a stand-in app, i
 | `crates/friendorfoe` | The library |
 | `crates/friendorfoe-facade` | A flat, owned-data API with cryptography built in |
 | `crates/friendorfoe-bench` | Benchmarks and the dataset evaluator |
+| `behavior-bench` | The behavioural benchmark: policies, recorded traces, pinned verdicts and the freeze record |
 | `bindings/python` | The Python package, built on the facade |
 | `bindings/node` | The Node.js package, built on the facade |
 | `integrations/envoy` | The Envoy external-processing sidecar, built on the facade |
@@ -301,6 +329,16 @@ integrations/envoy/example/smoke.sh   # Envoy, the sidecar and a stand-in app, i
 
 Minimum supported Rust version: 1.85 for the library; 1.88 for the facade, the
 bindings, the Envoy sidecar and the benchmarks.
+
+## Who builds this
+
+friendorfoe is built and maintained by [Rig](https://rig.ai) (Cortex Coding,
+Corp.). The library returns a recommendation to deny or divert and stops
+there. Rig's product, Rig Shield, is a proxy built on it that acts on those
+findings and gives a diverted session somewhere to go.
+[What is in each, and what stays free](RIG_SHIELD.md).
+
+What is planned next is in the [roadmap](ROADMAP.md).
 
 ## Licence
 

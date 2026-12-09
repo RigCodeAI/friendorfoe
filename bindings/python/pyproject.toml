@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "friendorfoe-detect"
-description = "Tell good actors from bad ones, human or agent: detection for HTTP traffic, in-process"
+description = "Source-available, in-process detection for HTTP traffic: reports what a caller did and whether to deny or divert it"
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "PolyForm-Shield-1.0.0" }
