@@ -1,6 +1,6 @@
 {
   "name": "@rigcodeai/friendorfoe",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Source-available, in-process detection for HTTP traffic: reports what a caller did and whether to deny or divert it",
   "license": "SEE LICENSE IN LICENSE.md",
   "repository": {

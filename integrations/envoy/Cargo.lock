@@ -241,11 +241,11 @@ checksum = "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
 
 [[package]]
 name = "friendorfoe"
-version = "0.4.0"
+version = "0.4.1"
 
 [[package]]
 name = "friendorfoe-envoy"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "envoy-types",
  "friendorfoe",
@@ -258,7 +258,7 @@ dependencies = [
 
 [[package]]
 name = "friendorfoe-facade"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "ed25519-dalek",
  "friendorfoe",
