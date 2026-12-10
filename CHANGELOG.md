@@ -6,6 +6,27 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Fixed
+
+- **Envoy sidecar examples: bodies over 1 MiB failed.** The example
+  configurations used `BUFFERED`, under which Envoy answers `413` to a larger
+  upload and `500` to a larger download itself, even while the sidecar only
+  observes. They now use `BUFFERED_PARTIAL`, which lets a larger body through
+  and judges the part that fit. Anything after the limit is not inspected,
+  and no decoy is added to a response over it. Envoy also forwards request
+  bodies chunked, with no `Content-Length`, in this mode. The guide sets out
+  both modes.
+  The sidecar itself is unchanged.
+- **The Envoy demonstration enforced by default** while its own comment said
+  it observed. It now observes unless started with `FRIENDORFOE_MODE=enforce`,
+  which `smoke.sh` sets.
+
+### Added
+
+- `integrations/envoy/example/starter-policy.json` and a section of the Envoy
+  guide on putting the sidecar in front of your own application.
+- The Envoy demonstration checks a 2 MiB upload and a 2 MiB download.
+
 ## [0.4.0] - 2026-12-09
 
 This release adds a way to hold a sensitive action until the user approves

@@ -18,12 +18,16 @@ integrations/envoy/example/smoke.sh
 ```
 
 This builds the sidecar, starts it with Envoy and a stand-in application that
-checks nothing itself, and sends seven requests through. To explore by hand,
+checks nothing itself, and sends nine requests through. To explore by hand,
 start the same three containers and leave them up:
 
 ```bash
-docker compose -f integrations/envoy/example/docker-compose.yaml up --build
+FRIENDORFOE_MODE=enforce docker compose -f integrations/envoy/example/docker-compose.yaml up --build
 ```
+
+`FRIENDORFOE_MODE=enforce` is what makes the demonstration refuse anything.
+Without it the sidecar observes: every request below is answered by the
+application, and the finding appears only in the log.
 
 ```console
 $ curl -i -H 'X-Client-Cert: CERT-AMBER-1' localhost:8080/api/v1/units/BIRCH-1/position
@@ -38,6 +42,59 @@ The sidecar's log names what it saw, one JSON object per line:
 ```json
 {"ts_ms":1796696967818,"event":"finding","phase":"request","enforced":true,"layer":"invariant","disposition":"deny","reason":"resource_scope_violation","cwe":"CWE-732","score":40,"method":"GET","path":"/api/v1/units/BIRCH-1/position","client_ip":"192.168.65.1","principal":"AMBER-2","actor_class":"human","session":"1aff6b68…"}
 ```
+
+## In front of your own application
+
+If your application already sits behind a web server such as NGINX, leave
+that as it is and put Envoy in front of it:
+
+```
+before:  client → NGINX → application
+after:   client → Envoy → NGINX → application
+                    ↕
+               friendorfoe
+```
+
+Envoy asks the sidecar about each request and response. Nothing passes
+through the sidecar, and nothing in the application or in NGINX changes.
+
+1. **Start from the demonstration.** Copy
+   [`example/docker-compose.yaml`](example/docker-compose.yaml) and
+   [`example/envoy.yaml`](example/envoy.yaml), and remove the `upstream`
+   service.
+
+2. **Point Envoy at your server.** In `envoy.yaml`, the `upstream` cluster
+   names the address traffic is forwarded to. Replace `upstream` and `8000`
+   with your web server's host and port.
+
+3. **Give it a first policy.**
+   [`example/starter-policy.json`](example/starter-policy.json) is the
+   smallest one that loads: a name and a version. Seal it, and mount the
+   sealed file in place of the demonstration's policy:
+
+   ```bash
+   docker run --rm -v "$PWD:/work" friendorfoe-envoy seal /work/starter-policy.json > policy.sealed.json
+   ```
+
+   With this policy the sidecar knows nothing about your application. Only
+   the checks that need no policy can fire, such as SQL injection and path
+   traversal in a request. It does not yet know who your callers are or what
+   each may reach. That comes from describing them in the policy, as
+   [`example/policy.json`](example/policy.json) does for the demonstration:
+   `principals` and `resource_scopes` say which caller may read which
+   resource, `sensitive_egress_values` lists values that must not reach
+   another caller, and `per_session_canaries` turns on decoys.
+
+4. **Leave it observing.** The copied `docker-compose.yaml` observes unless
+   `FRIENDORFOE_MODE=enforce` is set. Remove the demonstration's canary keys
+   and `FRIENDORFOE_EXPOSE_REASON`.
+
+5. **Check that the application still works**, including its largest uploads
+   and downloads. Observing means the sidecar refuses nothing; Envoy is still
+   a new hop, with limits of its own. See
+   [What you need to get right in Envoy](#what-you-need-to-get-right-in-envoy).
+
+Then read the findings against real traffic before you enforce anything.
 
 ## Add it to your Envoy
 
@@ -66,11 +123,15 @@ The sidecar's log names what it saw, one JSON object per line:
          processing_mode:
            request_header_mode: SEND
            response_header_mode: SEND
-           request_body_mode: BUFFERED
-           response_body_mode: BUFFERED
+           request_body_mode: BUFFERED_PARTIAL
+           response_body_mode: BUFFERED_PARTIAL
    ```
 
-Start in observe mode, which is the default. The sidecar then reports what it
+   `BUFFERED_PARTIAL` lets a body larger than Envoy's buffer through, judged
+   on the part that fit. [Bodies and their limit](#bodies-and-their-limit)
+   has the trade-off.
+
+Start in observe mode, which is the sidecar's default. The sidecar then reports what it
 would have refused and refuses nothing. Read the findings against your real
 traffic, adjust the policy, and only then set `FRIENDORFOE_MODE=enforce`.
 
@@ -264,14 +325,32 @@ metadata can be imitated.
 on the connection manager (and `xff_num_trusted_hops` if Envoy sits behind
 another proxy). The address is part of how anonymous callers are told apart.
 
-**Buffer the bodies.** With `BUFFERED`, Envoy holds each body until the
-sidecar has judged it, so a refusal arrives before anything is forwarded and a
-decoy can be added. Envoy answers `413` or `500` itself for a body larger than
-its buffer limit (1 MiB unless you raise `per_connection_buffer_limit_bytes`).
-`BUFFERED_PARTIAL` lets larger bodies through instead, judged on the part that
-fit and without decoys. With `STREAMED`, only the first chunk is inspected and
-a refusal comes too late to stop the rest; with `NONE`, bodies are not
-inspected at all and a request is judged on its headers.
+<a id="bodies-and-their-limit"></a>
+**Bodies and their limit.** Envoy holds each body until the sidecar has
+judged it, so a refusal arrives before anything is forwarded and a decoy can
+be added. It holds at most its buffer limit: 1 MiB unless you raise
+`per_connection_buffer_limit_bytes`. What happens to a larger body is the
+choice between two modes:
+
+| Mode | A body over the limit | What you give up |
+| --- | --- | --- |
+| `BUFFERED_PARTIAL` (the examples) | Passes. The sidecar judges the part that fit. | Anything after the limit is not inspected, so a payload can be hidden behind padding, and no decoy is added to that response. Request bodies reach the application chunked (below). |
+| `BUFFERED` | Envoy answers `413` to the request or `500` to the response, itself, in either mode. | Any upload or download over the limit fails, even while the sidecar only observes. |
+
+Findings that come from who the caller is and what they ask for, which is
+everything behavioural, do not depend on the body and are the same in both.
+If every body must be inspected in full, use `BUFFERED` and raise the limit
+above your largest legitimate body; each one is then held in memory.
+
+With `STREAMED`, only the first chunk is inspected and a refusal comes too
+late to stop the rest; with `NONE`, bodies are not inspected at all and a
+request is judged on its headers.
+
+**With `BUFFERED_PARTIAL`, the application must accept chunked requests.**
+Envoy then forwards a request body with `Transfer-Encoding: chunked` and no
+`Content-Length`. NGINX and most servers accept this. One that reads only
+`Content-Length` sees an empty body, as the stand-in applications here did
+until they were changed. `BUFFERED` keeps `Content-Length`.
 
 **Place the filter where bodies are plain.** The sidecar cannot read a
 compressed body. Put `ext_proc` after any decompression on the request path

@@ -32,8 +32,23 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.send(200, b'{"ok": true}')
 
+    def read_body(self):
+        """Envoy sends a body it has shown to the sidecar in chunks, with no
+        Content-Length."""
+        if "chunked" not in (self.headers.get("Transfer-Encoding") or "").lower():
+            return self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        body = b""
+        while True:
+            size = int(self.rfile.readline().split(b";")[0].strip() or b"0", 16)
+            if size == 0:
+                while self.rfile.readline().strip():
+                    pass
+                return body
+            body += self.rfile.read(size)
+            self.rfile.readline()
+
     def do_POST(self):
-        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        body = self.read_body()
         path = self.path.split("?")[0]
         if path == "/debug/reset":
             WRITES.clear()

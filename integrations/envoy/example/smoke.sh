@@ -5,6 +5,8 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 export FRIENDORFOE_DEMO_PORT="${FRIENDORFOE_DEMO_PORT:-18080}"
+# The demonstration observes unless told otherwise; these checks need refusals.
+export FRIENDORFOE_MODE=enforce
 base="http://127.0.0.1:${FRIENDORFOE_DEMO_PORT}"
 compose=(docker compose -p friendorfoe-envoy-smoke -f docker-compose.yaml)
 failures=0
@@ -72,6 +74,23 @@ expect "a decoy is added to a listing" 200 "" 'ORD-1.*order_id.*ORD-|ORD-.*order
 decoy=$(curl -s "$base/api/v1/orders" | grep -oE 'ORD-[A-Z0-9]{8,}' | head -1 || true)
 expect "asking for the decoy gives the caller away" 403 per_session_canary_tripwire forbidden -- \
   "$base/api/v1/orders/${decoy:-no-decoy-was-planted}"
+
+# Bodies larger than Envoy's 1 MiB buffer must still get through.
+big=$(mktemp)
+head -c 2097152 /dev/zero > "$big"
+expect "a 2 MiB upload passes" 200 "" '"received": 2097152' -- \
+  -H 'X-Client-Cert: CERT-AMBER-1' -H 'Content-Type: application/octet-stream' \
+  -H 'Expect:' --data-binary "@$big" "$base/api/v1/files"
+rm -f "$big"
+
+got=$(curl -s -o /dev/null -w '%{http_code} %{size_download}' \
+  -H 'X-Client-Cert: CERT-AMBER-1' "$base/api/v1/files/big")
+if [ "$got" = "200 2097152" ]; then
+  echo "ok    a 2 MiB download passes"
+else
+  echo "FAIL  a 2 MiB download passes: got '$got' (want '200 2097152')"
+  failures=$((failures + 1))
+fi
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures scenario(s) failed"
