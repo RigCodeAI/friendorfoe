@@ -1,8 +1,9 @@
 # A runnable demonstration: Envoy, the sidecar, and a stand-in upstream.
 #
-#   docker compose -f integrations/envoy/example/docker-compose.yaml up --build
+#   FRIENDORFOE_MODE=enforce docker compose -f integrations/envoy/example/docker-compose.yaml up --build
 #
 # then send requests to http://localhost:8080. smoke.sh does this for you.
+# Without FRIENDORFOE_MODE=enforce the sidecar reports and refuses nothing.
 
 services:
   envoy:
@@ -20,8 +21,8 @@ services:
       dockerfile: integrations/envoy/Dockerfile
     environment:
       FRIENDORFOE_POLICY: /etc/friendorfoe/policy.json
-      # The sidecar observes unless told to enforce.
-      FRIENDORFOE_MODE: ${FRIENDORFOE_MODE:-enforce}
+      # Observes unless you start it with FRIENDORFOE_MODE=enforce.
+      FRIENDORFOE_MODE: ${FRIENDORFOE_MODE:-observe}
       # Demonstration values. Real keys come from your secret store.
       FRIENDORFOE_SESSION_CANARY_KEY: demo-only-session-canary-key-0001
       FRIENDORFOE_SESSION_CANARY_PREFIX: ORD-

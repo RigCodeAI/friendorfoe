@@ -26,6 +26,10 @@ decision.
 - **Observe before you enforce.** `Mode::Observe` records what would have been
   blocked without blocking anything.
 
+Embedding it in your own code? Start at the [quick start](#quick-start).
+Putting it in front of an application you would rather not change? Start at
+[the Envoy sidecar](#in-front-of-a-service-you-cannot-change).
+
 > **Status: early (0.x).** Released and usable, but the API, the policy format
 > and finding labels may change in any minor release; the
 > [changelog](CHANGELOG.md) records each one. See
@@ -309,9 +313,18 @@ language without touching the service's code. It refuses what the policy
 forbids, adds decoys to responses, and reports every finding as a JSON line.
 It observes by default and enforces when told to.
 
+```
+client → Envoy → your web server → application
+           ↕
+      friendorfoe
+```
+
 ```bash
 integrations/envoy/example/smoke.sh   # Envoy, the sidecar and a stand-in app, in Docker
 ```
+
+[In front of your own application](integrations/envoy/README.md#in-front-of-your-own-application)
+has the steps and a first policy.
 
 ## Workspace layout
 

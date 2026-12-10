@@ -45,10 +45,16 @@ static_resources:
                       processing_mode:
                         request_header_mode: SEND
                         response_header_mode: SEND
-                        # Buffered, so a body is judged before any of it is
-                        # forwarded and a refusal can still replace it.
-                        request_body_mode: BUFFERED
-                        response_body_mode: BUFFERED
+                        # A body is held and judged before any of it is
+                        # forwarded, so a refusal can still replace it. A body
+                        # larger than Envoy's buffer (1 MiB unless you raise
+                        # per_connection_buffer_limit_bytes) is let through,
+                        # judged on the part that fit. BUFFERED would inspect
+                        # every byte, and have Envoy answer 413 or 500 to
+                        # anything larger, even while the sidecar only
+                        # observes.
+                        request_body_mode: BUFFERED_PARTIAL
+                        response_body_mode: BUFFERED_PARTIAL
                         request_trailer_mode: SKIP
                         response_trailer_mode: SKIP
                   - name: envoy.filters.http.router
