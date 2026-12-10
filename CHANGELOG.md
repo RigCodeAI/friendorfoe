@@ -6,6 +6,12 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## [0.4.1] - 2026-12-10
+
+Fixes the Envoy sidecar's examples, which failed on any upload or download
+over 1 MiB. The library and its Python and Node.js packages are unchanged
+from 0.4.0 apart from the version.
+
 ### Fixed
 
 - **Envoy sidecar examples: bodies over 1 MiB failed.** The example
