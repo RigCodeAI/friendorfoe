@@ -138,6 +138,8 @@ pub fn sample_policy() -> PolicyConfig {
         scope_route_suffixes: Vec::new(),
         scope_resource_fields: HashMap::new(),
         scope_value_fields: HashMap::new(),
+        scope_resource_paths: HashMap::new(),
+        scope_value_paths: HashMap::new(),
         principals,
         resource_scopes,
         canary_markers,

@@ -278,3 +278,29 @@ That totals 34 of 174 legitimate sessions (19.5%). Another 63 legitimate
 sessions encounter a hold first. The replay assumes humans pass approvals.
 This mixes scripted sessions with tuning data and cannot estimate production
 accuracy.
+
+### Scope-only comparison
+
+[`analysis/candidate_scope_only.json`](analysis/candidate_scope_only.json)
+adds just the assignment resource field and search sector field to the
+frozen strict policy. It leaves approvals and behavioral thresholds untouched.
+Run the paired comparison from the repository root with
+
+```bash
+cargo test -p friendorfoe-bench --test semantic_scope
+```
+
+In isolated full-pipeline enforcement on the 251 hostile tuning attempts,
+both policies flagged 178 sessions. The candidate flagged 11 earlier and
+none later. Among the 11, the median gain was four requests. No approval
+counts changed. All 174 legitimate session outcomes were identical,
+including the 34 false flags. The legitimate replay assumes successful human
+approvals.
+
+This is a tuning diagnostic. The original field choices were informed by
+the previous held-out run, so independent validation requires new data.
+The timing gain comes from enabling the existing flat fields. Separate
+synthetic tests exercise the new nested selectors on six out-of-scope
+body shapes and ordinary controls for both human and agent credentials.
+The reference API has no batch route, so the candidate leaves those
+selectors unset.

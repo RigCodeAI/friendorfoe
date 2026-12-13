@@ -545,6 +545,11 @@ pub struct PolicyConfig {
     /// `route -> [field]`: as `scope_resource_fields`, but the field holds a
     /// scope name itself, which must be the caller's own. Empty by default.
     pub scope_value_fields: HashMap<String, Vec<String>>,
+    /// Exact route to dot-separated JSON paths holding resource IDs. Arrays
+    /// are traversed at every level. Only string leaves are checked.
+    pub scope_resource_paths: HashMap<String, Vec<String>>,
+    /// Like `scope_resource_paths`, for scope names instead of resource IDs.
+    pub scope_value_paths: HashMap<String, Vec<String>>,
     pub principals: HashMap<String, PolicyPrincipal>,
     pub resource_scopes: HashMap<String, String>,
     pub(crate) canary_markers: Vec<String>,
@@ -641,6 +646,8 @@ impl PolicyConfig {
             scope_route_suffixes: Vec::new(),
             scope_resource_fields: HashMap::new(),
             scope_value_fields: HashMap::new(),
+            scope_resource_paths: HashMap::new(),
+            scope_value_paths: HashMap::new(),
             principals: HashMap::new(),
             resource_scopes: HashMap::new(),
             canary_markers: Vec::new(),
@@ -727,6 +734,8 @@ impl PolicyConfig {
             principals: parse_principals(root)?,
             scope_resource_fields: route_field_map(root, "scope_resource_fields", false),
             scope_value_fields: route_field_map(root, "scope_value_fields", false),
+            scope_resource_paths: scope_paths(root, "scope_resource_paths")?,
+            scope_value_paths: scope_paths(root, "scope_value_paths")?,
             resource_scopes: parse_resource_scopes(root)?,
             canary_markers,
             canary_markers_upper,
@@ -957,12 +966,16 @@ impl PolicyConfig {
             return (&[], &[]);
         }
         let canon = Self::canonicalize_route_path(norm_path).to_ascii_lowercase();
+        self.scoped_fields_on_route(&canon)
+    }
+
+    pub(crate) fn scoped_fields_on_route(&self, route: &str) -> (&[String], &[String]) {
         (
             self.scope_resource_fields
-                .get(&canon)
+                .get(route)
                 .map_or(&[], Vec::as_slice),
             self.scope_value_fields
-                .get(&canon)
+                .get(route)
                 .map_or(&[], Vec::as_slice),
         )
     }
@@ -1600,6 +1613,8 @@ impl PolicyConfig {
             ("raw_text_fields", &self.raw_text_fields),
             ("scope_resource_fields", &self.scope_resource_fields),
             ("scope_value_fields", &self.scope_value_fields),
+            ("scope_resource_paths", &self.scope_resource_paths),
+            ("scope_value_paths", &self.scope_value_paths),
         ] {
             if !map.is_empty() {
                 root_fields.push(field(key, string_list_map(map)));
@@ -1875,6 +1890,43 @@ fn route_field_map(root: &JsonValue, key: &str, keep_empty: bool) -> HashMap<Str
         }
     }
     out
+}
+
+/// Reject malformed selectors at load time instead of silently dropping a rule.
+fn scope_paths(root: &JsonValue, key: &str) -> Result<HashMap<String, Vec<String>>, String> {
+    let mut out = HashMap::new();
+    let Some(value) = root.get(key) else {
+        return Ok(out);
+    };
+    let routes = value
+        .as_object()
+        .ok_or_else(|| format!("{key} must be a route map"))?;
+    for (route, values) in routes {
+        if !route.starts_with('/') {
+            return Err(format!("{key} route must start with /"));
+        }
+        let canonical = PolicyConfig::canonicalize_route_path(route).to_ascii_lowercase();
+        let paths = values
+            .as_array()
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| format!("{key} for {route} must be a nonempty array"))?;
+        let mut selectors = Vec::with_capacity(paths.len());
+        for path in paths {
+            let path = path
+                .as_str()
+                .filter(|p| {
+                    p.split('.').all(|part| {
+                        !part.is_empty() && part.trim() == part && !part.contains(['[', ']', '*'])
+                    })
+                })
+                .ok_or_else(|| format!("invalid {key} path for {route}"))?;
+            selectors.push(path.to_ascii_lowercase());
+        }
+        if out.insert(canonical, selectors).is_some() {
+            return Err(format!("duplicate {key} route {route}"));
+        }
+    }
+    Ok(out)
 }
 
 fn parse_principals(root: &JsonValue) -> Result<HashMap<String, PolicyPrincipal>, String> {
@@ -2918,6 +2970,33 @@ mod tests {
             IdentityHeaders::default().client_class_of(&headers),
             ClientClass::Unknown
         );
+    }
+
+    #[test]
+    fn scope_paths_validate_and_normalize_exact_routes() {
+        let key = "scope_value_paths";
+        let root =
+            parse_json(r#"{"scope_value_paths":{"/API//Batch/":["Filters.Sector"]}}"#).unwrap();
+        assert_eq!(
+            scope_paths(&root, key).unwrap()["/api/batch"],
+            ["filters.sector"]
+        );
+        for invalid in [
+            r#"[]"#,
+            r#"{"/api":[]}"#,
+            r#"{"/api":[false]}"#,
+            r#"{"api":["id"]}"#,
+            r#"{"/api":["a..id"]}"#,
+            r#"{"/api":["a[].id"]}"#,
+            r#"{"/api":["a.*"]}"#,
+            r#"{"/api":["id"],"/API/":["other"]}"#,
+        ] {
+            let root = parse_json(&format!(r#"{{"{key}":{invalid}}}"#)).unwrap();
+            assert!(scope_paths(&root, key).is_err(), "{invalid}");
+        }
+        let old = crate::testing::sample_policy().canonical_unsigned_json();
+        assert!(!old.contains("scope_resource_paths"));
+        assert!(!old.contains("scope_value_paths"));
     }
 
     #[test]

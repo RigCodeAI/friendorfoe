@@ -1025,9 +1025,32 @@ fn check_restricted_prefix(req: &InvariantInput<'_>) -> Option<InvariantResult> 
         .then(|| InvariantResult::deny("CWE-548", "restricted_prefix_access", 80, Action::Divert))
 }
 
+/// Follow only named object fields. Arrays consume no path component, so
+/// the same selector works for a single record, a batch, or a list of IDs.
+/// Visit every matching key, including duplicates. No per-item allocation.
+fn any_scoped_value(
+    value: &JsonValue,
+    path: Option<&str>,
+    foreign: &impl Fn(&str) -> bool,
+) -> bool {
+    match (value, path) {
+        (JsonValue::Array(items), _) => items.iter().any(|v| any_scoped_value(v, path, foreign)),
+        (JsonValue::Object(fields), Some(path)) => {
+            let (name, rest) = path
+                .split_once('.')
+                .map_or((path, None), |(head, tail)| (head, Some(tail)));
+            fields
+                .iter()
+                .any(|(k, v)| k.eq_ignore_ascii_case(name) && any_scoped_value(v, rest, foreign))
+        }
+        (JsonValue::String(s), None) => foreign(s),
+        _ => false,
+    }
+}
+
 /// CWE-732 scope check on `GET <scope_route_prefix>{id}<scope_route_suffix>`,
 /// and, on any method, on the query and body fields the policy names in
-/// `scope_resource_fields` and `scope_value_fields`.
+/// `scope_resource_fields`, `scope_value_fields` and the two JSON path maps.
 fn check_resource_scope(req: &InvariantInput<'_>) -> Option<InvariantResult> {
     let deny = || InvariantResult::deny("CWE-732", "resource_scope_violation", 40, Action::Deny);
     let foreign_resource =
@@ -1045,11 +1068,36 @@ fn check_resource_scope(req: &InvariantInput<'_>) -> Option<InvariantResult> {
         return Some(deny());
     }
 
-    let (resource_fields, scope_fields) = req.policy.scoped_fields_for(req.norm_path);
+    let foreign_scope = |scope: &str| req.principal.is_none_or(|p| p.scope != scope);
+    let policy = req.policy;
+    let check_paths = req.body_json.is_some()
+        && (!policy.scope_resource_paths.is_empty() || !policy.scope_value_paths.is_empty());
+    if !check_paths
+        && policy.scope_resource_fields.is_empty()
+        && policy.scope_value_fields.is_empty()
+    {
+        return None;
+    }
+    let route = PolicyConfig::canonicalize_route_path(req.norm_path).to_ascii_lowercase();
+    if let Some(body) = req.body_json.filter(|_| check_paths) {
+        let resources = policy.scope_resource_paths.get(&route);
+        let scopes = policy.scope_value_paths.get(&route);
+        if resources
+            .into_iter()
+            .flatten()
+            .any(|p| any_scoped_value(body, Some(p), &foreign_resource))
+            || scopes
+                .into_iter()
+                .flatten()
+                .any(|p| any_scoped_value(body, Some(p), &foreign_scope))
+        {
+            return Some(deny());
+        }
+    }
+    let (resource_fields, scope_fields) = policy.scoped_fields_on_route(&route);
     if resource_fields.is_empty() && scope_fields.is_empty() {
         return None;
     }
-    let foreign_scope = |scope: &str| req.principal.is_none_or(|p| p.scope != scope);
     let named = |fields: &[String], key: &str| fields.iter().any(|f| f.eq_ignore_ascii_case(key));
     let body = req
         .body_json
