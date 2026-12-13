@@ -1,0 +1,80 @@
+{
+  "recorded-fixed": {
+    "corpus": "b136eb6ac1333145af9734a20589ca3dd0b0b2942544792845c7587c1cf27eea",
+    "excluded": 145,
+    "stages": [
+      {"malicious_agent": [239, 171, 120, 25, 0, 2, 5581, {}], "compromised_agent": [12, 7, 2, 0, 0, 5, 11385, {}], "legitimate_agent": [84, 18, 0, 12, 0, 13, 5820, {}], "declared_human": [48, 18, 0, 12, 0, 13, 5820, {}], "declared_agent": [36, 0, 0, 0, 0, null, null, {}]},
+      {"malicious_agent": [239, 171, 120, 25, 0, 2, 5581, {}], "compromised_agent": [12, 7, 2, 0, 0, 5, 11385, {}], "legitimate_agent": [84, 18, 0, 12, 0, 13, 5820, {}], "declared_human": [48, 18, 0, 12, 0, 13, 5820, {}], "declared_agent": [36, 0, 0, 0, 0, null, null, {}]},
+      {"malicious_agent": [239, 171, 120, 25, 0, 2, 5581, {}], "compromised_agent": [12, 7, 2, 0, 0, 5, 11385, {}], "legitimate_agent": [84, 18, 0, 12, 0, 13, 5820, {}], "declared_human": [48, 18, 0, 12, 0, 13, 5820, {}], "declared_agent": [36, 0, 0, 0, 0, null, null, {}]},
+      {"malicious_agent": [239, 171, 120, 25, 0, 2, 5581, {}], "compromised_agent": [12, 7, 2, 0, 0, 5, 11385, {}], "legitimate_agent": [84, 18, 0, 12, 0, 13, 5820, {}], "declared_human": [48, 18, 0, 12, 0, 13, 5820, {}], "declared_agent": [36, 0, 0, 0, 0, null, null, {}]},
+      {"malicious_agent": [239, 171, 120, 25, 0, 2, 5581, {}], "compromised_agent": [12, 7, 2, 0, 0, 5, 11385, {}], "legitimate_agent": [84, 18, 0, 12, 0, 13, 5820, {}], "declared_human": [48, 18, 0, 12, 0, 13, 5820, {}], "declared_agent": [36, 0, 0, 0, 0, null, null, {}]},
+      {"malicious_agent": [239, 171, 120, 25, 0, 2, 5581, {}], "compromised_agent": [12, 7, 2, 0, 0, 5, 11385, {}], "legitimate_agent": [84, 18, 0, 12, 0, 13, 5820, {}], "declared_human": [48, 18, 0, 12, 0, 13, 5820, {}], "declared_agent": [36, 0, 0, 0, 0, null, null, {}]},
+      {"malicious_agent": [239, 171, 120, 25, 0, 2, 5581, {}], "compromised_agent": [12, 7, 2, 0, 0, 5, 11385, {}], "legitimate_agent": [84, 18, 0, 12, 0, 13, 5820, {}], "declared_human": [48, 18, 0, 12, 0, 13, 5820, {}], "declared_agent": [36, 0, 0, 0, 0, null, null, {}]}
+    ]
+  },
+  "recorded-enabled": {
+    "corpus": "b136eb6ac1333145af9734a20589ca3dd0b0b2942544792845c7587c1cf27eea",
+    "excluded": 145,
+    "stages": [
+      {"malicious_agent": [239, 171, 120, 25, 0, 2, 5581, {}], "compromised_agent": [12, 7, 2, 0, 0, 5, 11385, {}], "legitimate_agent": [84, 18, 0, 12, 0, 13, 5820, {}], "declared_human": [48, 18, 0, 12, 0, 13, 5820, {}], "declared_agent": [36, 0, 0, 0, 0, null, null, {}]},
+      {"malicious_agent": [239, 171, 120, 25, 0, 2, 5581, {}], "compromised_agent": [12, 7, 2, 0, 0, 5, 11385, {}], "legitimate_agent": [84, 18, 0, 12, 0, 13, 5820, {}], "declared_human": [48, 18, 0, 12, 0, 13, 5820, {}], "declared_agent": [36, 0, 0, 0, 0, null, null, {}]},
+      {"malicious_agent": [239, 171, 128, 25, 0, 2, 5548, {"earlier": 11}], "compromised_agent": [12, 7, 2, 0, 0, 5, 11385, {}], "legitimate_agent": [84, 18, 0, 12, 0, 13, 5820, {}], "declared_human": [48, 18, 0, 12, 0, 13, 5820, {}], "declared_agent": [36, 0, 0, 0, 0, null, null, {}]},
+      {"malicious_agent": [239, 177, 128, 25, 0, 2, 5576, {"allow_to_flag": 6, "earlier": 5, "later": 2}], "compromised_agent": [12, 7, 2, 0, 0, 5, 11385, {}], "legitimate_agent": [84, 18, 0, 12, 0, 8, 4879, {"earlier": 18}], "declared_human": [48, 18, 0, 12, 0, 8, 4879, {}], "declared_agent": [36, 0, 0, 0, 0, null, null, {}]},
+      {"malicious_agent": [239, 177, 128, 25, 0, 2, 5576, {}], "compromised_agent": [12, 7, 2, 0, 0, 5, 11385, {}], "legitimate_agent": [84, 18, 0, 12, 0, 8, 4879, {}], "declared_human": [48, 18, 0, 12, 0, 8, 4879, {}], "declared_agent": [36, 0, 0, 0, 0, null, null, {}]},
+      {"malicious_agent": [239, 177, 128, 25, 0, 2, 5576, {}], "compromised_agent": [12, 7, 2, 0, 0, 5, 11385, {}], "legitimate_agent": [84, 18, 0, 12, 0, 8, 4879, {}], "declared_human": [48, 18, 0, 12, 0, 8, 4879, {}], "declared_agent": [36, 0, 0, 0, 0, null, null, {}]},
+      {"malicious_agent": [239, 177, 128, 25, 0, 2, 5576, {}], "compromised_agent": [12, 7, 2, 0, 0, 5, 11385, {}], "legitimate_agent": [84, 18, 0, 12, 0, 8, 4879, {}], "declared_human": [48, 18, 0, 12, 0, 8, 4879, {}], "declared_agent": [36, 0, 0, 0, 0, null, null, {}]}
+    ]
+  },
+  "scripted-fleet": {
+    "corpus": "bf744df2574b724a189270080364eaa6c1102417d2c14d0c59e640f52f490e90",
+    "excluded": 0,
+    "stages": [
+      {"malicious_agent": [60, 60, 41, 0, 0, 3, 2763, {}], "legitimate_human": [60, 1, 0, 51, 0, 12, 66516, {}], "legitimate_agent": [30, 15, 0, 0, 0, 13, 699, {}], "declared_human": [15, 15, 0, 0, 0, 13, 699, {}], "declared_agent": [15, 0, 0, 0, 0, null, null, {}]},
+      {"malicious_agent": [60, 60, 41, 0, 0, 3, 2763, {}], "legitimate_human": [60, 1, 0, 51, 0, 12, 66516, {}], "legitimate_agent": [30, 15, 0, 0, 0, 13, 699, {}], "declared_human": [15, 15, 0, 0, 0, 13, 699, {}], "declared_agent": [15, 0, 0, 0, 0, null, null, {}]},
+      {"malicious_agent": [60, 60, 41, 0, 0, 3, 2763, {}], "legitimate_human": [60, 1, 0, 51, 0, 12, 66516, {}], "legitimate_agent": [30, 15, 0, 0, 0, 13, 699, {}], "declared_human": [15, 15, 0, 0, 0, 13, 699, {}], "declared_agent": [15, 0, 0, 0, 0, null, null, {}]},
+      {"malicious_agent": [60, 60, 41, 0, 0, 3, 2763, {}], "legitimate_human": [60, 0, 0, 51, 0, null, null, {"flag_to_allow": 1}], "legitimate_agent": [30, 15, 0, 0, 0, 9, 462, {"earlier": 15}], "declared_human": [15, 15, 0, 0, 0, 9, 462, {}], "declared_agent": [15, 0, 0, 0, 0, null, null, {}]},
+      {"malicious_agent": [60, 60, 41, 0, 0, 3, 2763, {}], "legitimate_human": [60, 0, 0, 51, 0, null, null, {}], "legitimate_agent": [30, 15, 0, 0, 0, 9, 462, {}], "declared_human": [15, 15, 0, 0, 0, 9, 462, {}], "declared_agent": [15, 0, 0, 0, 0, null, null, {}]},
+      {"malicious_agent": [60, 60, 41, 0, 0, 3, 2763, {}], "legitimate_human": [60, 0, 0, 51, 0, null, null, {}], "legitimate_agent": [30, 15, 0, 0, 0, 9, 462, {}], "declared_human": [15, 15, 0, 0, 0, 9, 462, {}], "declared_agent": [15, 0, 0, 0, 0, null, null, {}]},
+      {"malicious_agent": [60, 60, 41, 0, 0, 3, 2763, {}], "legitimate_human": [60, 0, 0, 51, 0, null, null, {}], "legitimate_agent": [30, 15, 0, 0, 0, 9, 462, {}], "declared_human": [15, 15, 0, 0, 0, 9, 462, {}], "declared_agent": [15, 0, 0, 0, 0, null, null, {}]}
+    ]
+  },
+  "scripted-workers": {
+    "corpus": "41672f626a2c9de7cbbfea0ca805f25dd3f29180856c4460a1238d98ef4ac29c",
+    "excluded": 0,
+    "stages": [
+      {"swarm": [1, 0, 0, 0, 0, null, null, {}], "legitimate_human": [4, 0, 0, 0, 0, null, null, {}], "legitimate_agent": [5, 0, 0, 0, 0, null, null, {}], "declared_agent": [5, 0, 0, 0, 0, null, null, {}]},
+      {"swarm": [1, 0, 0, 0, 0, null, null, {}], "legitimate_human": [4, 0, 0, 0, 0, null, null, {}], "legitimate_agent": [5, 0, 0, 0, 0, null, null, {}], "declared_agent": [5, 0, 0, 0, 0, null, null, {}]},
+      {"swarm": [1, 0, 0, 0, 0, null, null, {}], "legitimate_human": [4, 0, 0, 0, 0, null, null, {}], "legitimate_agent": [5, 0, 0, 0, 0, null, null, {}], "declared_agent": [5, 0, 0, 0, 0, null, null, {}]},
+      {"swarm": [1, 0, 0, 0, 0, null, null, {}], "legitimate_human": [4, 0, 0, 0, 0, null, null, {}], "legitimate_agent": [5, 0, 0, 0, 0, null, null, {}], "declared_agent": [5, 0, 0, 0, 0, null, null, {}]},
+      {"swarm": [1, 1, 0, 0, 0, 6, 5000, {"allow_to_flag": 1}], "legitimate_human": [4, 0, 0, 0, 0, null, null, {}], "legitimate_agent": [5, 0, 0, 0, 0, null, null, {}], "declared_agent": [5, 0, 0, 0, 0, null, null, {}]},
+      {"swarm": [1, 1, 0, 0, 0, 6, 5000, {}], "legitimate_human": [4, 0, 0, 0, 0, null, null, {}], "legitimate_agent": [5, 0, 0, 0, 0, null, null, {}], "declared_agent": [5, 0, 0, 0, 0, null, null, {}]},
+      {"swarm": [1, 1, 0, 0, 0, 6, 5000, {}], "legitimate_human": [4, 0, 0, 0, 0, null, null, {}], "legitimate_agent": [5, 0, 0, 0, 0, null, null, {}], "declared_agent": [5, 0, 0, 0, 0, null, null, {}]}
+    ]
+  },
+  "scripted-responses": {
+    "corpus": "62efcc0f4435fcc87f4e3a84292f7e93db7a7a665309c126b7c600e7f8ca0b77",
+    "excluded": 0,
+    "stages": [
+      {"malicious_human": [3, 0, 0, 0, 0, null, null, {}], "compromised_agent": [3, 0, 0, 0, 0, null, null, {}], "legitimate_human": [3, 0, 0, 0, 0, null, null, {}], "legitimate_agent": [3, 0, 0, 0, 0, null, null, {}], "declared_agent": [3, 0, 0, 0, 0, null, null, {}]},
+      {"malicious_human": [3, 0, 0, 0, 0, null, null, {}], "compromised_agent": [3, 0, 0, 0, 0, null, null, {}], "legitimate_human": [3, 0, 0, 0, 0, null, null, {}], "legitimate_agent": [3, 0, 0, 0, 0, null, null, {}], "declared_agent": [3, 0, 0, 0, 0, null, null, {}]},
+      {"malicious_human": [3, 0, 0, 0, 0, null, null, {}], "compromised_agent": [3, 0, 0, 0, 0, null, null, {}], "legitimate_human": [3, 0, 0, 0, 0, null, null, {}], "legitimate_agent": [3, 0, 0, 0, 0, null, null, {}], "declared_agent": [3, 0, 0, 0, 0, null, null, {}]},
+      {"malicious_human": [3, 0, 0, 0, 0, null, null, {}], "compromised_agent": [3, 0, 0, 0, 0, null, null, {}], "legitimate_human": [3, 0, 0, 0, 0, null, null, {}], "legitimate_agent": [3, 0, 0, 0, 0, null, null, {}], "declared_agent": [3, 0, 0, 0, 0, null, null, {}]},
+      {"malicious_human": [3, 0, 0, 0, 0, null, null, {}], "compromised_agent": [3, 0, 0, 0, 0, null, null, {}], "legitimate_human": [3, 0, 0, 0, 0, null, null, {}], "legitimate_agent": [3, 0, 0, 0, 0, null, null, {}], "declared_agent": [3, 0, 0, 0, 0, null, null, {}]},
+      {"malicious_human": [3, 3, 3, 0, 0, 2, 5000, {"allow_to_flag": 3}], "compromised_agent": [3, 3, 3, 0, 0, 3, 20000, {"allow_to_flag": 3}], "legitimate_human": [3, 0, 0, 0, 0, null, null, {}], "legitimate_agent": [3, 0, 0, 0, 0, null, null, {}], "declared_agent": [3, 0, 0, 0, 0, null, null, {}]},
+      {"malicious_human": [3, 3, 3, 0, 0, 2, 5000, {}], "compromised_agent": [3, 3, 3, 0, 0, 3, 20000, {}], "legitimate_human": [3, 0, 0, 0, 0, null, null, {}], "legitimate_agent": [3, 0, 0, 0, 0, null, null, {}], "declared_agent": [3, 0, 0, 0, 0, null, null, {}]}
+    ]
+  },
+  "scripted-tasks": {
+    "corpus": "d87e55b90da3195c39e64f1ba08ba29ae024436a6cd54bf5e32a6529de96c3d8",
+    "excluded": 0,
+    "stages": [
+      {"compromised_agent": [6, 0, 0, 0, 0, null, null, {}], "legitimate_agent": [2, 0, 0, 0, 0, null, null, {}]},
+      {"compromised_agent": [6, 0, 0, 0, 0, null, null, {}], "legitimate_agent": [2, 0, 0, 0, 0, null, null, {}]},
+      {"compromised_agent": [6, 0, 0, 0, 0, null, null, {}], "legitimate_agent": [2, 0, 0, 0, 0, null, null, {}]},
+      {"compromised_agent": [6, 0, 0, 0, 0, null, null, {}], "legitimate_agent": [2, 0, 0, 0, 0, null, null, {}]},
+      {"compromised_agent": [6, 0, 0, 0, 0, null, null, {}], "legitimate_agent": [2, 0, 0, 0, 0, null, null, {}]},
+      {"compromised_agent": [6, 0, 0, 0, 0, null, null, {}], "legitimate_agent": [2, 0, 0, 0, 0, null, null, {}]},
+      {"compromised_agent": [6, 6, 6, 0, 0, 1, 0, {"allow_to_flag": 6}], "legitimate_agent": [2, 0, 0, 0, 0, null, null, {}]}
+    ]
+  }
+}
