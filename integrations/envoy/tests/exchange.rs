@@ -298,3 +298,23 @@ fn a_response_whose_body_never_arrives_is_still_shown_to_the_detector() {
             .unwrap()
     ));
 }
+
+#[test]
+fn response_budget_uses_all_bytes_received_before_inspection_truncation() {
+    let detector = detector_for(
+        r#"{"policy_name":"bytes","principals":{"CERT-AMBER-1":{"principal_id":"a","scope":"north"}},
+        "response_budgets":[{"name":"files","routes":["/files"],"window_seconds":60,"max_bytes":8}]}"#,
+        Options::default(),
+    );
+    let behaviour = Behaviour {
+        max_body_bytes: 4,
+        ..Behaviour::default()
+    };
+    let (reporter, captured) = Reporter::memory();
+    let mut exchange = Exchange::new(&detector, &behaviour, &reporter);
+    let _ = exchange.handle(request_headers("GET", "/files", &[AMBER], true));
+    let _ = exchange.handle(response_headers(200, false));
+    let reply = exchange.handle(response_body(b"123456789", true)).unwrap();
+    assert_eq!(refusal_status(&reply), Some(403));
+    assert!(captured.text().contains("response_byte_budget"));
+}

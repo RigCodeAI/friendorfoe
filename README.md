@@ -109,6 +109,7 @@ cargo run -p friendorfoe --example screen_requests --features test-util
 | Coordination | Several verified principals dividing up a scoped resource collection within one time window |
 | Behaviour | Machine-tempo bursts, LLM-style think-then-act cadence, id enumeration, error-oracle probing, route sweeps |
 | Protocols | Injection inside gRPC messages and WebSocket frames, compressed or not |
+| Response consumption | Rolling limits on body bytes, unique records, newly seen records, sensitive values and collection coverage |
 | Egress | Sensitive values leaving in a response to a caller who should not see them |
 
 Each layer can be run on its own with `Engine::screen_layers`, and you can add
@@ -147,6 +148,104 @@ do not accept a class the client chose for itself. And the behavioural
 signals have [measured limits](#what-is-and-is-not-validated): they stop most
 callers who overstep, not one who stays inside what a stolen login allows, so
 observe them before you enforce on them.
+
+## Measuring data consumption
+
+A single response can include most of a collection. Use `response_budgets`
+to check the projected total before releasing a successful response. These
+opt-in limits complement per-response egress checks and long-horizon request
+and row counts. Here are two overlapping windows for one collection.
+
+```json
+{
+  "response_budgets": [
+    {
+      "name": "contact-reads",
+      "routes": ["/contacts", "/contacts/{id}"],
+      "roles": ["operator"],
+      "window_seconds": 600,
+      "history_seconds": 86400,
+      "record_id_paths": ["items.id", "id"],
+      "sensitive_paths": ["items.email", "email"],
+      "max_distinct_records": 100,
+      "max_new_records": 30,
+      "max_sensitive_values": 60,
+      "collection_size": 500,
+      "max_coverage_percent": 15
+    },
+    {
+      "name": "contact-volume",
+      "routes": ["/contacts", "/contacts/{id}"],
+      "window_seconds": 3600,
+      "max_bytes": 1048576
+    }
+  ]
+}
+```
+
+Each rule pools its routes across sessions of the same authenticated
+principal and scope. A route matches an exact canonical path or the
+engine's normalized route template, regardless of HTTP method. Omit
+`roles` to cover all verified roles. Use separate rules for different
+workloads. Every matching rule must allow a response. Limits are inclusive.
+
+| Limit | What counts |
+|---|---|
+| `max_bytes` | Original upstream body bytes, including repeated downloads |
+| `max_distinct_records` | Different IDs returned during this window |
+| `max_new_records` | IDs first seen during this window after no sighting for `history_seconds` |
+| `max_sensitive_values` | Every non-null scalar at a named path, including repeats |
+| `max_coverage_percent` | Distinct IDs as a percentage of the configured collection size, rounded up |
+
+Paths use dots and traverse arrays automatically. Field names ignore ASCII
+case. String IDs retain case. Integers within the exact JSON safe integer
+range match their decimal string form. Use one ID namespace per rule and
+supply the size of the accessible collection when limiting coverage.
+History defaults to the window. Start in observe mode because the first
+sighting of every ID is new on a cold engine.
+
+Call `Engine::evaluate_response` once, before writing the body downstream.
+For matching 2xx responses that pass egress, the engine checks and charges all
+windows atomically. In enforce mode a violation returns a blocking
+`Layer::Consumption` denial with the budget name, window, projected value
+and limit. Withhold that response. No overlapping window is charged and
+the session stays usable. Observe mode uses a separate ledger and reports
+what would have been denied. Non-2xx responses and earlier refusals are
+excluded. The engine measures admissions, so a later transport failure
+cannot undo a charge.
+
+For a size-only recording or partial buffer, pass a trusted body size to
+`Engine::evaluate_response_with_size` or the facade's `finish_with_size`.
+Byte accounting uses the greater of that size and the supplied body length.
+Field checks require parseable JSON and matching paths. Missing fields and
+unparseable bodies cannot contribute record or sensitive-value counts.
+Use a byte limit as well when the response format varies.
+
+For off-path review, `Engine::response_usage(principal_id, scope, mode)`
+returns each active budget's totals, peer count and peer totals. Divide a
+peer total by the nonzero count to compare with the mean of other active
+principals in that scope, role, mode and budget. Peer comparisons are
+informational. Only configured limits trigger denials. The facade's
+`Detector::response_usage` uses the detector's mode.
+
+### Accounting limits
+
+- Up to 32 named budgets, each with a window of 1 second to 7 days.
+  History must cover at least the window and may span up to 7 days.
+- Each engine keeps up to 4,096 active principal/scope/budget/mode entries
+  and 4,096 record fingerprints per entry. The tracker stores no response
+  bodies, raw IDs or sensitive field values. A new entry or record beyond
+  capacity produces `response_account_capacity` or `response_record_capacity`.
+  These are capacity refusals, not evidence of hostile intent.
+- Byte and sensitive-value counts use up to 256 time slices. They can
+  remain charged for up to 1/255 of the window beyond exact expiry.
+  Record timestamps are tracked individually.
+- Policy replacement and process restarts clear the history. Separate
+  engines maintain independent totals. Use consistent routing for a
+  principal and monitor capacity before enforcing.
+
+See the [response replay](behavior-bench/README.md#response-consumption-fixture)
+for examples of each check and the effect of a credential change.
 
 ## Detecting coordinated reads
 

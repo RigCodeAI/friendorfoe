@@ -143,6 +143,7 @@ pub fn sample_policy() -> PolicyConfig {
         principals,
         resource_scopes,
         coordinated_reads: None,
+        response_budgets: Vec::new(),
         canary_markers,
         canary_markers_upper,
         sensitive_egress_values,

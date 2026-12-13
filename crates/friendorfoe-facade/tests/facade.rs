@@ -515,3 +515,39 @@ fn coordination_is_atomic_across_workers_and_observation_never_blocks() {
         assert!(after.allowed() && after.observed.is_empty());
     }
 }
+
+#[test]
+fn simultaneous_responses_cannot_both_spend_the_remaining_byte_budget() {
+    let policy = include_str!("../../../behavior-bench/analysis/response_consumption.json");
+    let detector = Detector::from_policy_json(policy, Options::default()).unwrap();
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let workers: Vec<_> = (0..2)
+        .map(|_| {
+            let ready = barrier.clone();
+            let d = detector.clone();
+            thread::spawn(move || {
+                let mut req = Request::new("GET", "/files/1");
+                req.headers
+                    .push(("X-Client-Cert".into(), "CERT-FIRST-SHIFT".into()));
+                let mut check = d.check_request(req);
+                ready.wait();
+                let result = check.finish_with_size(200, b"sample", 60).unwrap();
+                assert!(check.finish(200, b"").is_none());
+                result.blocking
+            })
+        })
+        .collect();
+    let hits: Vec<_> = workers
+        .into_iter()
+        .filter_map(|worker| worker.join().unwrap())
+        .collect();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].layer, "consumption");
+    assert_eq!(hits[0].reason, "response_byte_budget");
+    assert!(hits[0]
+        .detail
+        .contains(&("projected".into(), DetailValue::Number(120))));
+    let usage = detector.response_usage("same-operator", "north");
+    assert_eq!(usage.len(), 2);
+    assert!(usage.iter().all(|u| u.usage.bytes == 60));
+}

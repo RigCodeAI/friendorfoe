@@ -269,6 +269,7 @@ fn layer_name(layer: Layer) -> String {
         Layer::Egress => "egress",
         Layer::Envelope => "envelope",
         Layer::Coordination => "coordination",
+        Layer::Consumption => "consumption",
         Layer::WebSocket => "websocket",
         Layer::StepUp => "step_up",
         _ => "unknown",
@@ -300,6 +301,17 @@ fn flatten_detail(detail: Detail) -> Vec<(String, DetailValue)> {
         Detail::CallBudget { max_calls, used } => vec![
             ("max_calls", Number(max_calls as u64)),
             ("used", Number(used as u64)),
+        ],
+        Detail::Consumption {
+            budget,
+            window_seconds,
+            projected,
+            limit,
+        } => vec![
+            ("budget", Text(budget)),
+            ("window_seconds", Number(window_seconds)),
+            ("projected", Number(projected)),
+            ("limit", Number(limit)),
         ],
         Detail::Coordination {
             principals,
@@ -460,6 +472,17 @@ impl Detector {
         Ok(())
     }
 
+    /// Aggregate admitted responses for one principal and their peers.
+    pub fn response_usage(
+        &self,
+        principal_id: &str,
+        scope: &str,
+    ) -> Vec<friendorfoe::consumption::ResponseUsage> {
+        self.inner
+            .engine
+            .response_usage(principal_id, scope, self.inner.mode)
+    }
+
     /// Identify the caller and run every request-side layer.
     ///
     /// If [`RequestCheck::blocking`] is set, do not forward the request:
@@ -564,12 +587,25 @@ impl RequestCheck {
     /// what is leaving, plants decoys and scores the session. Returns `None`
     /// if this check is already finished.
     pub fn finish(&mut self, status: u16, body: &[u8]) -> Option<ResponseCheck> {
+        self.finish_with_size(status, body, body.len() as u64)
+    }
+
+    /// As [`Self::finish`] with the upstream body size from a trusted host.
+    pub fn finish_with_size(
+        &mut self,
+        status: u16,
+        body: &[u8],
+        total_bytes: u64,
+    ) -> Option<ResponseCheck> {
         let pending = self.pending.take()?;
         let view = pending.request.view();
-        let evaluation = pending
-            .inner
-            .engine
-            .evaluate_response(&pending.ctx, &view, status, body);
+        let evaluation = pending.inner.engine.evaluate_response_with_size(
+            &pending.ctx,
+            &view,
+            status,
+            body,
+            total_bytes,
+        );
         Some(ResponseCheck {
             blocking: evaluation.blocking.map(Finding::from_engine),
             observed: flatten(evaluation.shadow),

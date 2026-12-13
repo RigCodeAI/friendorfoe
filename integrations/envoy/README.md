@@ -346,6 +346,12 @@ With `STREAMED`, only the first chunk is inspected and a refusal comes too
 late to stop the rest; with `NONE`, bodies are not inspected at all and a
 request is judged on its headers.
 
+For [response budgets](../../README.md#measuring-data-consumption), the
+sidecar reports the bytes Envoy sent it before applying its local inspection
+cap. With `BUFFERED_PARTIAL`, Envoy may send only a prefix, so this can
+undercount the full transfer. Record and field checks need complete JSON.
+Size the buffers for the protected routes before enforcing these budgets.
+
 **With `BUFFERED_PARTIAL`, the application must accept chunked requests.**
 Envoy then forwards a request body with `Transfer-Encoding: chunked` and no
 `Content-Length`. NGINX and most servers accept this. One that reads only

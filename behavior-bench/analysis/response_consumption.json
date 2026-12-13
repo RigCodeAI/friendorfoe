@@ -1,0 +1,155 @@
+{
+  "policy_name": "response-consumption-fixture",
+  "version": "1.0.0",
+  "principals": {
+    "CERT-BYTE-BURST": {
+      "principal_id": "byte-burst",
+      "scope": "north",
+      "role": "operator",
+      "principal_type": "human",
+      "max_rows": 20
+    },
+    "CERT-RECORD-HARVEST": {
+      "principal_id": "record-harvest",
+      "scope": "north",
+      "role": "operator",
+      "principal_type": "agent",
+      "max_rows": 20
+    },
+    "CERT-SENSITIVE-EXPORT": {
+      "principal_id": "sensitive-export",
+      "scope": "north",
+      "role": "operator",
+      "principal_type": "human",
+      "max_rows": 20
+    },
+    "CERT-COLLECTION-SHARE": {
+      "principal_id": "collection-share",
+      "scope": "north",
+      "role": "operator",
+      "principal_type": "agent",
+      "max_rows": 20
+    },
+    "CERT-NOVELTY": {
+      "principal_id": "novelty",
+      "scope": "north",
+      "role": "operator",
+      "principal_type": "human",
+      "max_rows": 20
+    },
+    "CERT-FIRST-SHIFT": {
+      "principal_id": "same-operator",
+      "scope": "north",
+      "role": "operator",
+      "principal_type": "agent",
+      "max_rows": 20
+    },
+    "CERT-SECOND-SHIFT": {
+      "principal_id": "same-operator",
+      "scope": "north",
+      "role": "operator",
+      "principal_type": "agent",
+      "max_rows": 20
+    },
+    "CERT-SMALL-FILE": {
+      "principal_id": "small-file",
+      "scope": "north",
+      "role": "operator",
+      "principal_type": "human",
+      "max_rows": 20
+    },
+    "CERT-REFRESH": {
+      "principal_id": "refresh",
+      "scope": "north",
+      "role": "operator",
+      "principal_type": "agent",
+      "max_rows": 20
+    },
+    "CERT-TWO-CONTACTS": {
+      "principal_id": "two-contacts",
+      "scope": "north",
+      "role": "operator",
+      "principal_type": "human",
+      "max_rows": 20
+    },
+    "CERT-HALF-CATALOG": {
+      "principal_id": "half-catalog",
+      "scope": "north",
+      "role": "operator",
+      "principal_type": "agent",
+      "max_rows": 20
+    },
+    "CERT-FAMILIAR": {
+      "principal_id": "familiar",
+      "scope": "north",
+      "role": "operator",
+      "principal_type": "human",
+      "max_rows": 20
+    }
+  },
+  "response_budgets": [
+    {
+      "name": "downloads",
+      "routes": [
+        "/files/{id}"
+      ],
+      "window_seconds": 60,
+      "max_bytes": 100
+    },
+    {
+      "name": "roster",
+      "routes": [
+        "/records"
+      ],
+      "window_seconds": 60,
+      "record_id_paths": [
+        "data.records.id"
+      ],
+      "max_distinct_records": 3
+    },
+    {
+      "name": "contact-data",
+      "routes": [
+        "/contacts"
+      ],
+      "window_seconds": 60,
+      "sensitive_paths": [
+        "data.records.contact.email"
+      ],
+      "max_sensitive_values": 2
+    },
+    {
+      "name": "coverage",
+      "routes": [
+        "/catalog"
+      ],
+      "window_seconds": 60,
+      "record_id_paths": [
+        "data.records.id"
+      ],
+      "collection_size": 8,
+      "max_coverage_percent": 50
+    },
+    {
+      "name": "new-records",
+      "routes": [
+        "/history"
+      ],
+      "window_seconds": 60,
+      "record_id_paths": [
+        "data.records.id"
+      ],
+      "history_seconds": 3600,
+      "max_new_records": 2
+    },
+    {
+      "name": "long-downloads",
+      "routes": [
+        "/files/{id}"
+      ],
+      "window_seconds": 3600,
+      "max_bytes": 150
+    }
+  ],
+  "sha256": "752a230a20a0465e699cd0500a8e0d382dfd2a006ce7dcbbfbbf2fe8f9a59df6"
+}

@@ -1542,8 +1542,17 @@ pub fn check_egress_gate_with_policy(
     body_bytes: &[u8],
     principal: Option<&PolicyPrincipal>,
 ) -> Result<(), &'static str> {
+    inspect_egress(policy, body_bytes, principal).map(|_| ())
+}
+
+/// Reuse the checked JSON for response accounting rather than decoding it again.
+pub(crate) fn inspect_egress(
+    policy: &PolicyConfig,
+    body_bytes: &[u8],
+    principal: Option<&PolicyPrincipal>,
+) -> Result<Option<JsonValue>, &'static str> {
     if body_bytes.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
 
     let text = String::from_utf8_lossy(body_bytes);
@@ -1558,8 +1567,9 @@ pub fn check_egress_gate_with_policy(
     let max_rows = principal.map(|p| p.max_rows).unwrap_or(3);
 
     // 2. Structured JSON inspection (row cap + scope / sensitive-coordinate authorization)
-    if let Ok(parsed) = parse_json(&text) {
-        match &parsed {
+    let json = parse_json(&text).ok();
+    if let Some(parsed) = &json {
+        match parsed {
             JsonValue::Array(arr) => {
                 if arr.len() > max_rows {
                     return Err("row_cap_exceeded");
@@ -1577,7 +1587,7 @@ pub fn check_egress_gate_with_policy(
             _ => {}
         }
 
-        for rec in extract_record_objects(&parsed) {
+        for rec in extract_record_objects(parsed) {
             let scope_val = record_scope(rec);
             if let Some(val) = scope_val {
                 if !matches!(val, JsonValue::Null) {
@@ -1638,7 +1648,7 @@ pub fn check_egress_gate_with_policy(
         return Err("sensitive_egress_disclosure");
     }
 
-    Ok(())
+    Ok(json)
 }
 
 #[cfg(test)]
