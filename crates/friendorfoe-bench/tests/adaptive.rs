@@ -21,7 +21,7 @@ fn identical_probes_differ_only_by_history() {
     let enabled = load_policy(POLICY).unwrap();
     let mut disabled = enabled.clone();
     disabled.adaptive_baselines = None;
-    for pair in sessions.chunks_exact(4) {
+    for pair in sessions.as_chunks::<4>().0 {
         let mut left = pair[1].requests.clone();
         let mut right = pair[3].requests.clone();
         for r in left.iter_mut().chain(&mut right) {
