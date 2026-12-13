@@ -142,6 +142,7 @@ pub fn sample_policy() -> PolicyConfig {
         scope_value_paths: HashMap::new(),
         principals,
         resource_scopes,
+        coordinated_reads: None,
         canary_markers,
         canary_markers_upper,
         sensitive_egress_values,

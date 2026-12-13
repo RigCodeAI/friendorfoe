@@ -23,6 +23,7 @@ const METHODS: &[&str] = &["GET", "POST", "PUT", "PATCH", "DELETE", "get", "OPTI
 const PATHS: &[&str] = &[
     "/api/v1/units",
     "/api/v1/units/AMBER-1",
+    "/api/v1/units/AMBER-2",
     "/api/v1/units/BIRCH-1",
     "/api/v1/units/CEDAR-1/telemetry",
     "/api/v1/diag/ping",
@@ -31,7 +32,13 @@ const PATHS: &[&str] = &[
     "/health",
     "/",
 ];
-const CERTS: &[&str] = &["CERT-AMBER-1", "CERT-BIRCH-1", "CERT-CEDAR-1", "CERT-NOPE"];
+const CERTS: &[&str] = &[
+    "CERT-AMBER-1",
+    "CERT-AMBER-2",
+    "CERT-BIRCH-1",
+    "CERT-CEDAR-1",
+    "CERT-NOPE",
+];
 const IPS: &[&str] = &["10.0.0.1", "10.0.0.2", "192.0.2.7", ""];
 const STATUSES: &[u16] = &[200, 201, 204, 400, 401, 403, 404, 500];
 const GAPS_MS: &[u64] = &[0, 1, 20, 150, 900, 2_500, 30_000, 4_000_000];
@@ -148,6 +155,14 @@ fn new_engine(grouped: bool) -> (Engine, Arc<ManualClock>) {
     let clock = Arc::new(ManualClock::starting_at(START));
     let mut policy = sample_policy();
     if grouped {
+        policy.scope_route_suffix.clear();
+        policy.coordinated_reads = Some(friendorfoe::policy::CoordinatedReads {
+            min_principals: 2,
+            min_resources_per_principal: 1,
+            max_distinct_resources: 1,
+            window_seconds: 30,
+            exempt_roles: Vec::new(),
+        });
         policy.behavioral_envelope = Some(friendorfoe::policy::BehavioralEnvelope {
             enabled: true,
             group_correlated_signals: true,

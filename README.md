@@ -106,6 +106,7 @@ cargo run -p friendorfoe --example screen_requests --features test-util
 | Token capabilities | Signed-token scopes, resource lists and call budgets being exceeded |
 | Workflow | Steps taken out of order, and route transitions a role never makes |
 | Ownership | Access to a resource that another principal created |
+| Coordination | Several verified principals dividing up a scoped resource collection within one time window |
 | Behaviour | Machine-tempo bursts, LLM-style think-then-act cadence, id enumeration, error-oracle probing, route sweeps |
 | Protocols | Injection inside gRPC messages and WebSocket frames, compressed or not |
 | Egress | Sensitive values leaving in a response to a caller who should not see them |
@@ -146,6 +147,56 @@ do not accept a class the client chose for itself. And the behavioural
 signals have [measured limits](#what-is-and-is-not-validated): they stop most
 callers who overstep, not one who stays inside what a stolen login allows, so
 observe them before you enforce on them.
+
+## Detecting coordinated reads
+
+One dispatcher reading two units may be routine. Three dispatchers dividing
+up six units in 30 seconds may exceed the shared budget for their sector.
+To check this at request time, set a top-level `coordinated_reads` rule
+alongside `scope_route_prefix`, the applicable suffixes and
+`resource_scopes`. The [example policy](behavior-bench/analysis/coordinated_reads.json)
+uses these settings.
+
+```json
+{
+  "coordinated_reads": {
+    "window_seconds": 30,
+    "min_principals": 3,
+    "min_resources_per_principal": 2,
+    "max_distinct_resources": 5,
+    "exempt_roles": ["sync-worker"]
+  }
+}
+```
+
+The rule is off when absent. `Engine::screen` counts eligible GET attempts
+before forwarding, including requests that may subsequently fail. It uses
+verified principal IDs and known resources belonging to the same scope.
+A new session for the same principal adds no participant. Different suffixes
+and query options for a single resource share one entry. Repeats refresh
+the time. A record read by multiple principals counts toward nobody's
+individual contribution.
+
+The proposed read must take the total above the limit, meet both participation
+minimums and belong to a qualifying principal. When this happens, the layer
+reports `coordinated_read_budget` with aggregate counts, window and limit.
+Enforcement denies that request. The first group crossing the budget also
+has new reads limited until its oldest supporting read expires. Previously
+admitted reads remain available. A denial never extends the interval or adds
+a session score. Observe mode reports the same decision without blocking.
+Both modes maintain separate histories.
+
+Choose a budget for each application and use observe mode first. Humans and
+agents follow the same rule. A legitimate team dividing up work can look
+identical. Only exempt a role when its identity is verified and the role
+is authorized for that workload. Exempt reads are excluded from accounting.
+
+Each engine tracks up to 1,024 scope/mode windows and 512 principal-resource
+pairs per window. At capacity the oldest inserted entry is evicted. Use a
+shared engine for traffic in one scope. Separate replicas do not exchange
+history. Policy replacement clears coordination history. This layer covers
+known scoped GET resources. Anonymous traffic, searches returning multiple
+records and other forms of coordination need their own controls.
 
 ## Grouping correlated behavior signals
 

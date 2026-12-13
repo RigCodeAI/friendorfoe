@@ -38,7 +38,7 @@ By default each session is replayed through an engine of its own, with the engin
 clock set to each request's recorded arrival time. There are four views:
 
 - **behavioural** runs only the layers this benchmark is about: workflow
-  prerequisites, route transitions, the behavioural envelope and response
+  prerequisites, route transitions, coordination, the behavioural envelope and response
   scoring. **all** runs the whole pipeline, as a host would.
 - **observe** evaluates without acting (`Mode::Observe`); **enforce** blocks,
   scores and shunts (`Mode::Enforce`).
@@ -343,3 +343,36 @@ on these sessions and selected the shorter route-sweep window to avoid
 flagging a scripted browser session. The recordings cannot establish
 production accuracy or an independent improvement. Use fresh traces,
 including real browsers and legitimate batch clients, before enforcement.
+
+### Coordinated read fixture
+
+The [policy](analysis/coordinated_reads.json) and [32 requests](traces/coordination/reads.jsonl)
+exercise a shared budget. Run both replays from the repository root.
+
+```bash
+cargo run --release -p friendorfoe-bench --bin eval_behavior -- \
+    --policy behavior-bench/analysis/coordinated_reads.json --sessions \
+    behavior-bench/traces/coordination/reads.jsonl
+cargo run --release -p friendorfoe-bench --bin eval_behavior -- \
+    --policy behavior-bench/analysis/coordinated_reads.json --sessions --shared-engine \
+    --strict --expect behavior-bench/expected/coordination.tsv \
+    behavior-bench/traces/coordination/reads.jsonl
+```
+
+| Scripted group | Sessions | Isolated flags | Shared flags |
+|---|---:|---:|---:|
+| Three principals collecting separate records | 3 | 0 | 3 |
+| Shared dashboard | 3 | 0 | 0 |
+| Team below budget | 3 | 0 | 0 |
+| Authorized sync workers with a verified role exemption | 3 | 0 | 0 |
+
+The first finding occurs on the sixth collective read, five seconds after
+the first read. The other participants are flagged on their next new reads.
+Each flag is attributed to an actual request. With the rule off, shared
+replay flags no sessions. Removing the role exemption also flags all three
+sync workers. Removing swarm labels does not change outcomes.
+
+This is one constructed hostile group and three controls. It checks accounting,
+attribution and policy boundaries. It cannot estimate real-world accuracy.
+The shared benchmark scores each session separately. The two additional
+flags depend on the group continuing after the first refusal.

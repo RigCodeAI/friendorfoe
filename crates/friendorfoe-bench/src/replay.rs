@@ -40,7 +40,7 @@ pub enum LayerSet {
     /// The whole pipeline, as a host would run it.
     All,
     /// Only the layers that judge a session by its behaviour over time: the
-    /// workflow and route-transition checks, the behavioural envelope and
+    /// coordination, workflow and route-transition checks, the behavioural envelope and
     /// response scoring. The content and identity layers (invariants, scope,
     /// canaries, token capabilities, ownership) are left out, so a session
     /// they would have caught counts only if its behaviour gives it away too.
@@ -60,6 +60,7 @@ impl LayerSet {
             LayerSet::All => Layers::ALL,
             LayerSet::Behavioural => Layers::none()
                 .with(Layer::StickyShunt)
+                .with(Layer::Coordination)
                 .with(Layer::Workflow)
                 .with(Layer::RouteTransition)
                 .with(Layer::StepUp),
