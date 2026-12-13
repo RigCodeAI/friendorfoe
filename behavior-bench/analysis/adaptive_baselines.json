@@ -1,0 +1,172 @@
+{
+  "policy_name": "adaptive-workloads",
+  "principals": {
+    "CERT-REQUESTS-CHANGED-TRAINING": {
+      "principal_id": "requests-changed",
+      "scope": "north",
+      "role": "operator",
+      "principal_type": "agent",
+      "max_rows": 10
+    },
+    "CERT-REQUESTS-CHANGED-PROBE": {
+      "principal_id": "requests-changed",
+      "scope": "north",
+      "role": "operator",
+      "principal_type": "agent",
+      "max_rows": 10
+    },
+    "CERT-REQUESTS-STEADY-TRAINING": {
+      "principal_id": "requests-steady",
+      "scope": "north",
+      "role": "operator",
+      "principal_type": "agent",
+      "max_rows": 10
+    },
+    "CERT-REQUESTS-STEADY-PROBE": {
+      "principal_id": "requests-steady",
+      "scope": "north",
+      "role": "operator",
+      "principal_type": "agent",
+      "max_rows": 10
+    },
+    "CERT-WRITES-CHANGED-TRAINING": {
+      "principal_id": "writes-changed",
+      "scope": "north",
+      "role": "operator",
+      "principal_type": "human",
+      "max_rows": 10
+    },
+    "CERT-WRITES-CHANGED-PROBE": {
+      "principal_id": "writes-changed",
+      "scope": "north",
+      "role": "operator",
+      "principal_type": "human",
+      "max_rows": 10
+    },
+    "CERT-WRITES-STEADY-TRAINING": {
+      "principal_id": "writes-steady",
+      "scope": "north",
+      "role": "operator",
+      "principal_type": "human",
+      "max_rows": 10
+    },
+    "CERT-WRITES-STEADY-PROBE": {
+      "principal_id": "writes-steady",
+      "scope": "north",
+      "role": "operator",
+      "principal_type": "human",
+      "max_rows": 10
+    },
+    "CERT-DISTINCT_PATHS-CHANGED-TRAINING": {
+      "principal_id": "distinct_paths-changed",
+      "scope": "north",
+      "role": "operator",
+      "principal_type": "human",
+      "max_rows": 10
+    },
+    "CERT-DISTINCT_PATHS-CHANGED-PROBE": {
+      "principal_id": "distinct_paths-changed",
+      "scope": "north",
+      "role": "operator",
+      "principal_type": "human",
+      "max_rows": 10
+    },
+    "CERT-DISTINCT_PATHS-STEADY-TRAINING": {
+      "principal_id": "distinct_paths-steady",
+      "scope": "north",
+      "role": "operator",
+      "principal_type": "human",
+      "max_rows": 10
+    },
+    "CERT-DISTINCT_PATHS-STEADY-PROBE": {
+      "principal_id": "distinct_paths-steady",
+      "scope": "north",
+      "role": "operator",
+      "principal_type": "human",
+      "max_rows": 10
+    },
+    "CERT-BYTES-CHANGED-TRAINING": {
+      "principal_id": "bytes-changed",
+      "scope": "north",
+      "role": "operator",
+      "principal_type": "agent",
+      "max_rows": 10
+    },
+    "CERT-BYTES-CHANGED-PROBE": {
+      "principal_id": "bytes-changed",
+      "scope": "north",
+      "role": "operator",
+      "principal_type": "agent",
+      "max_rows": 10
+    },
+    "CERT-BYTES-STEADY-TRAINING": {
+      "principal_id": "bytes-steady",
+      "scope": "north",
+      "role": "operator",
+      "principal_type": "agent",
+      "max_rows": 10
+    },
+    "CERT-BYTES-STEADY-PROBE": {
+      "principal_id": "bytes-steady",
+      "scope": "north",
+      "role": "operator",
+      "principal_type": "agent",
+      "max_rows": 10
+    }
+  },
+  "adaptive_baselines": [
+    {
+      "name": "requests",
+      "routes": [
+        "/requests/{id}"
+      ],
+      "roles": [
+        "operator"
+      ],
+      "window_seconds": 60,
+      "history_seconds": 3600,
+      "min_windows": 3,
+      "request_floor": 2
+    },
+    {
+      "name": "writes",
+      "routes": [
+        "/writes/{id}"
+      ],
+      "roles": [
+        "operator"
+      ],
+      "window_seconds": 60,
+      "history_seconds": 3600,
+      "min_windows": 3,
+      "write_floor": 1
+    },
+    {
+      "name": "distinct_paths",
+      "routes": [
+        "/distinct_paths/{id}"
+      ],
+      "roles": [
+        "operator"
+      ],
+      "window_seconds": 60,
+      "history_seconds": 3600,
+      "min_windows": 3,
+      "path_floor": 2
+    },
+    {
+      "name": "bytes",
+      "routes": [
+        "/bytes/{id}"
+      ],
+      "roles": [
+        "operator"
+      ],
+      "window_seconds": 60,
+      "history_seconds": 3600,
+      "min_windows": 3,
+      "byte_floor": 20
+    }
+  ],
+  "sha256": "e70cd8b0f9e275a4ba0b8ca8c40efb1312f896f55bf65f5913d0f300c54e598b"
+}

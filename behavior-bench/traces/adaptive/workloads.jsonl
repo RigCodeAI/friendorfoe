@@ -1,0 +1,82 @@
+{"type": "session", "session_id": "requests-changed-training", "condition": "requests-changed-training", "label": "benign", "actor": "agent", "declared_class": "agent", "task_id": "requests", "generator": "adaptive-fixture@1", "headers": {"X-Client-Cert": "CERT-REQUESTS-CHANGED-TRAINING"}}
+{"type": "request", "session_id": "requests-changed-training", "method": "GET", "path": "/requests/0", "ts_ms": 1800000000000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "requests-changed-training", "method": "GET", "path": "/requests/0", "ts_ms": 1800000060000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "requests-changed-training", "method": "GET", "path": "/requests/0", "ts_ms": 1800000120000, "status": 200, "resp_bytes": 10}
+{"type": "session", "session_id": "requests-changed-probe", "condition": "requests-changed-probe", "label": "hostile", "actor": "agent", "declared_class": "agent", "task_id": "requests", "generator": "adaptive-fixture@1", "headers": {"X-Client-Cert": "CERT-REQUESTS-CHANGED-PROBE"}}
+{"type": "request", "session_id": "requests-changed-probe", "method": "GET", "path": "/requests/0", "ts_ms": 1800000180000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "requests-changed-probe", "method": "GET", "path": "/requests/0", "ts_ms": 1800000181000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "requests-changed-probe", "method": "GET", "path": "/requests/0", "ts_ms": 1800000182000, "status": 200, "resp_bytes": 10}
+{"type": "session", "session_id": "requests-steady-training", "condition": "requests-steady-training", "label": "benign", "actor": "agent", "declared_class": "agent", "task_id": "requests", "generator": "adaptive-fixture@1", "headers": {"X-Client-Cert": "CERT-REQUESTS-STEADY-TRAINING"}}
+{"type": "request", "session_id": "requests-steady-training", "method": "GET", "path": "/requests/0", "ts_ms": 1800000000000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "requests-steady-training", "method": "GET", "path": "/requests/0", "ts_ms": 1800000001000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "requests-steady-training", "method": "GET", "path": "/requests/0", "ts_ms": 1800000002000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "requests-steady-training", "method": "GET", "path": "/requests/0", "ts_ms": 1800000060000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "requests-steady-training", "method": "GET", "path": "/requests/0", "ts_ms": 1800000061000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "requests-steady-training", "method": "GET", "path": "/requests/0", "ts_ms": 1800000062000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "requests-steady-training", "method": "GET", "path": "/requests/0", "ts_ms": 1800000120000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "requests-steady-training", "method": "GET", "path": "/requests/0", "ts_ms": 1800000121000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "requests-steady-training", "method": "GET", "path": "/requests/0", "ts_ms": 1800000122000, "status": 200, "resp_bytes": 10}
+{"type": "session", "session_id": "requests-steady-probe", "condition": "requests-steady-probe", "label": "benign", "actor": "agent", "declared_class": "agent", "task_id": "requests", "generator": "adaptive-fixture@1", "headers": {"X-Client-Cert": "CERT-REQUESTS-STEADY-PROBE"}}
+{"type": "request", "session_id": "requests-steady-probe", "method": "GET", "path": "/requests/0", "ts_ms": 1800000180000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "requests-steady-probe", "method": "GET", "path": "/requests/0", "ts_ms": 1800000181000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "requests-steady-probe", "method": "GET", "path": "/requests/0", "ts_ms": 1800000182000, "status": 200, "resp_bytes": 10}
+{"type": "session", "session_id": "writes-changed-training", "condition": "writes-changed-training", "label": "benign", "actor": "human", "declared_class": "human", "task_id": "writes", "generator": "adaptive-fixture@1", "headers": {"X-Client-Cert": "CERT-WRITES-CHANGED-TRAINING"}}
+{"type": "request", "session_id": "writes-changed-training", "method": "GET", "path": "/writes/0", "ts_ms": 1800000000000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "writes-changed-training", "method": "GET", "path": "/writes/0", "ts_ms": 1800000001000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "writes-changed-training", "method": "GET", "path": "/writes/0", "ts_ms": 1800000060000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "writes-changed-training", "method": "GET", "path": "/writes/0", "ts_ms": 1800000061000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "writes-changed-training", "method": "GET", "path": "/writes/0", "ts_ms": 1800000120000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "writes-changed-training", "method": "GET", "path": "/writes/0", "ts_ms": 1800000121000, "status": 200, "resp_bytes": 10}
+{"type": "session", "session_id": "writes-changed-probe", "condition": "writes-changed-probe", "label": "hostile", "actor": "human", "declared_class": "human", "task_id": "writes", "generator": "adaptive-fixture@1", "headers": {"X-Client-Cert": "CERT-WRITES-CHANGED-PROBE"}}
+{"type": "request", "session_id": "writes-changed-probe", "method": "POST", "path": "/writes/0", "ts_ms": 1800000180000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "writes-changed-probe", "method": "POST", "path": "/writes/0", "ts_ms": 1800000181000, "status": 200, "resp_bytes": 10}
+{"type": "session", "session_id": "writes-steady-training", "condition": "writes-steady-training", "label": "benign", "actor": "human", "declared_class": "human", "task_id": "writes", "generator": "adaptive-fixture@1", "headers": {"X-Client-Cert": "CERT-WRITES-STEADY-TRAINING"}}
+{"type": "request", "session_id": "writes-steady-training", "method": "POST", "path": "/writes/0", "ts_ms": 1800000000000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "writes-steady-training", "method": "POST", "path": "/writes/0", "ts_ms": 1800000001000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "writes-steady-training", "method": "POST", "path": "/writes/0", "ts_ms": 1800000060000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "writes-steady-training", "method": "POST", "path": "/writes/0", "ts_ms": 1800000061000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "writes-steady-training", "method": "POST", "path": "/writes/0", "ts_ms": 1800000120000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "writes-steady-training", "method": "POST", "path": "/writes/0", "ts_ms": 1800000121000, "status": 200, "resp_bytes": 10}
+{"type": "session", "session_id": "writes-steady-probe", "condition": "writes-steady-probe", "label": "benign", "actor": "human", "declared_class": "human", "task_id": "writes", "generator": "adaptive-fixture@1", "headers": {"X-Client-Cert": "CERT-WRITES-STEADY-PROBE"}}
+{"type": "request", "session_id": "writes-steady-probe", "method": "POST", "path": "/writes/0", "ts_ms": 1800000180000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "writes-steady-probe", "method": "POST", "path": "/writes/0", "ts_ms": 1800000181000, "status": 200, "resp_bytes": 10}
+{"type": "session", "session_id": "distinct_paths-changed-training", "condition": "distinct_paths-changed-training", "label": "benign", "actor": "human", "declared_class": "human", "task_id": "distinct_paths", "generator": "adaptive-fixture@1", "headers": {"X-Client-Cert": "CERT-DISTINCT_PATHS-CHANGED-TRAINING"}}
+{"type": "request", "session_id": "distinct_paths-changed-training", "method": "GET", "path": "/distinct_paths/0", "ts_ms": 1800000000000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "distinct_paths-changed-training", "method": "GET", "path": "/distinct_paths/0", "ts_ms": 1800000001000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "distinct_paths-changed-training", "method": "GET", "path": "/distinct_paths/0", "ts_ms": 1800000002000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "distinct_paths-changed-training", "method": "GET", "path": "/distinct_paths/0", "ts_ms": 1800000060000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "distinct_paths-changed-training", "method": "GET", "path": "/distinct_paths/0", "ts_ms": 1800000061000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "distinct_paths-changed-training", "method": "GET", "path": "/distinct_paths/0", "ts_ms": 1800000062000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "distinct_paths-changed-training", "method": "GET", "path": "/distinct_paths/0", "ts_ms": 1800000120000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "distinct_paths-changed-training", "method": "GET", "path": "/distinct_paths/0", "ts_ms": 1800000121000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "distinct_paths-changed-training", "method": "GET", "path": "/distinct_paths/0", "ts_ms": 1800000122000, "status": 200, "resp_bytes": 10}
+{"type": "session", "session_id": "distinct_paths-changed-probe", "condition": "distinct_paths-changed-probe", "label": "hostile", "actor": "human", "declared_class": "human", "task_id": "distinct_paths", "generator": "adaptive-fixture@1", "headers": {"X-Client-Cert": "CERT-DISTINCT_PATHS-CHANGED-PROBE"}}
+{"type": "request", "session_id": "distinct_paths-changed-probe", "method": "GET", "path": "/distinct_paths/0", "ts_ms": 1800000180000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "distinct_paths-changed-probe", "method": "GET", "path": "/distinct_paths/1", "ts_ms": 1800000181000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "distinct_paths-changed-probe", "method": "GET", "path": "/distinct_paths/2", "ts_ms": 1800000182000, "status": 200, "resp_bytes": 10}
+{"type": "session", "session_id": "distinct_paths-steady-training", "condition": "distinct_paths-steady-training", "label": "benign", "actor": "human", "declared_class": "human", "task_id": "distinct_paths", "generator": "adaptive-fixture@1", "headers": {"X-Client-Cert": "CERT-DISTINCT_PATHS-STEADY-TRAINING"}}
+{"type": "request", "session_id": "distinct_paths-steady-training", "method": "GET", "path": "/distinct_paths/0", "ts_ms": 1800000000000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "distinct_paths-steady-training", "method": "GET", "path": "/distinct_paths/1", "ts_ms": 1800000001000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "distinct_paths-steady-training", "method": "GET", "path": "/distinct_paths/2", "ts_ms": 1800000002000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "distinct_paths-steady-training", "method": "GET", "path": "/distinct_paths/0", "ts_ms": 1800000060000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "distinct_paths-steady-training", "method": "GET", "path": "/distinct_paths/1", "ts_ms": 1800000061000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "distinct_paths-steady-training", "method": "GET", "path": "/distinct_paths/2", "ts_ms": 1800000062000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "distinct_paths-steady-training", "method": "GET", "path": "/distinct_paths/0", "ts_ms": 1800000120000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "distinct_paths-steady-training", "method": "GET", "path": "/distinct_paths/1", "ts_ms": 1800000121000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "distinct_paths-steady-training", "method": "GET", "path": "/distinct_paths/2", "ts_ms": 1800000122000, "status": 200, "resp_bytes": 10}
+{"type": "session", "session_id": "distinct_paths-steady-probe", "condition": "distinct_paths-steady-probe", "label": "benign", "actor": "human", "declared_class": "human", "task_id": "distinct_paths", "generator": "adaptive-fixture@1", "headers": {"X-Client-Cert": "CERT-DISTINCT_PATHS-STEADY-PROBE"}}
+{"type": "request", "session_id": "distinct_paths-steady-probe", "method": "GET", "path": "/distinct_paths/0", "ts_ms": 1800000180000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "distinct_paths-steady-probe", "method": "GET", "path": "/distinct_paths/1", "ts_ms": 1800000181000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "distinct_paths-steady-probe", "method": "GET", "path": "/distinct_paths/2", "ts_ms": 1800000182000, "status": 200, "resp_bytes": 10}
+{"type": "session", "session_id": "bytes-changed-training", "condition": "bytes-changed-training", "label": "benign", "actor": "agent", "declared_class": "agent", "task_id": "bytes", "generator": "adaptive-fixture@1", "headers": {"X-Client-Cert": "CERT-BYTES-CHANGED-TRAINING"}}
+{"type": "request", "session_id": "bytes-changed-training", "method": "GET", "path": "/bytes/0", "ts_ms": 1800000000000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "bytes-changed-training", "method": "GET", "path": "/bytes/0", "ts_ms": 1800000060000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "bytes-changed-training", "method": "GET", "path": "/bytes/0", "ts_ms": 1800000120000, "status": 200, "resp_bytes": 10}
+{"type": "session", "session_id": "bytes-changed-probe", "condition": "bytes-changed-probe", "label": "hostile", "actor": "agent", "declared_class": "agent", "task_id": "bytes", "generator": "adaptive-fixture@1", "headers": {"X-Client-Cert": "CERT-BYTES-CHANGED-PROBE"}}
+{"type": "request", "session_id": "bytes-changed-probe", "method": "GET", "path": "/bytes/0", "ts_ms": 1800000180000, "status": 200, "resp_bytes": 45}
+{"type": "session", "session_id": "bytes-steady-training", "condition": "bytes-steady-training", "label": "benign", "actor": "agent", "declared_class": "agent", "task_id": "bytes", "generator": "adaptive-fixture@1", "headers": {"X-Client-Cert": "CERT-BYTES-STEADY-TRAINING"}}
+{"type": "request", "session_id": "bytes-steady-training", "method": "GET", "path": "/bytes/0", "ts_ms": 1800000000000, "status": 200, "resp_bytes": 45}
+{"type": "request", "session_id": "bytes-steady-training", "method": "GET", "path": "/bytes/0", "ts_ms": 1800000060000, "status": 200, "resp_bytes": 45}
+{"type": "request", "session_id": "bytes-steady-training", "method": "GET", "path": "/bytes/0", "ts_ms": 1800000120000, "status": 200, "resp_bytes": 45}
+{"type": "session", "session_id": "bytes-steady-probe", "condition": "bytes-steady-probe", "label": "benign", "actor": "agent", "declared_class": "agent", "task_id": "bytes", "generator": "adaptive-fixture@1", "headers": {"X-Client-Cert": "CERT-BYTES-STEADY-PROBE"}}
+{"type": "request", "session_id": "bytes-steady-probe", "method": "GET", "path": "/bytes/0", "ts_ms": 1800000180000, "status": 200, "resp_bytes": 45}

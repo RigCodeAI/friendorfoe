@@ -4,6 +4,7 @@ Each folder is one collection. Only two of them back a published figure.
 
 | Folder | What it holds | Used for |
 |---|---|---|
+| `adaptive/` | Four paired workload changes and steady controls across credentials, pinned in `expected/adaptive.tsv` |
 | `consumption/` | Scripted data access with bodies and size-only records | Rolling response budgets, pinned in `expected/consumption.tsv` |
 | `coordination/` | Mixed human and agent reads with three control groups | Shared read budget regression, pinned in `expected/coordination.tsv` |
 | `shared/` | Ten synthetic sessions across two files on a common clock | Cross-session workflow and intent scoring regression, pinned in `expected/shared.tsv` |

@@ -111,6 +111,7 @@ cargo run -p friendorfoe --example screen_requests --features test-util
 | Protocols | Injection inside gRPC messages and WebSocket frames, compressed or not |
 | Catalog workflows | Correlate expected catalog bursts and detect restricted roles leaving a review |
 | Task authorization | Signed task identity, operation and resource checks, workflow prerequisites and budgets shared across workers |
+| Adaptive baselines | Detect increases in request volume, writes, distinct paths and bytes relative to each verified principal’s workload history |
 | Response consumption | Rolling limits on body bytes, unique records, newly seen records, sensitive values and collection coverage |
 | Egress | Sensitive values leaving in a response to a caller who should not see them |
 
@@ -150,6 +151,86 @@ do not accept a class the client chose for itself. And the behavioural
 signals have [measured limits](#what-is-and-is-not-validated): they stop most
 callers who overstep, not one who stays inside what a stolen login allows, so
 observe them before you enforce on them.
+
+## Learning a principal’s normal workload
+
+Two authenticated clients can make the same requests while only one has
+departed from its normal activity. The optional `adaptive_baselines` layer
+compares each verified principal with its own recent history for a named
+workload. It works for both humans and agents. The passive policy exporter
+remains separate. Live estimates never change a signed policy.
+
+For example, the following entry monitors an operator's activity across a
+collection and its detail route.
+
+```json
+{
+  "adaptive_baselines": [{
+    "name": "orders",
+    "roles": ["operator"],
+    "routes": ["/orders", "/orders/{id}"],
+    "window_seconds": 60,
+    "min_windows": 7,
+    "history_seconds": 86400,
+    "request_floor": 30,
+    "write_floor": 5,
+    "path_floor": 20,
+    "byte_floor": 1048576
+  }]
+}
+```
+
+Each positive floor enables one metric and sets its minimum allowance.
+Omit unused metrics. The engine keeps up to 31 completed active windows
+within `history_seconds`. Windows align to Unix time. They do not slide.
+Idle periods add no zeros. Until `min_windows` qualify, the adaptive layer
+reports usage without applying statistical limits. After warm-up the limit
+is the largest of the floor, twice the median and the median plus six
+median absolute deviations. Both medians use the upper middle sample.
+For example, seven periods at ten requests each with a floor of 15 give
+a limit of 20. Request 21 triggers `adaptive_deviation`.
+
+- **Screening** reserves requests, writes and distinct paths before
+  forwarding. This includes concurrent calls. Only GET, HEAD and OPTIONS
+  are reads. Earlier layers still apply, including per-token and task
+  attempt limits. A failed call retains its reservation for that window.
+- **Response evaluation** checks successful body bytes before delivery,
+  using the larger of the supplied body and trusted total size. Only
+  responses admitted by all egress budgets spend bytes. Supply the full
+  request and finish each response. Mirrored requests alone cannot train.
+- **Training** excludes a window if an adaptive limit was exceeded or any
+  reserved exchange lacked an admitted, unshunted 2xx completion in the
+  same window. Responses spanning a boundary charge bytes on arrival and
+  exclude both windows from training. Estimates stay fixed within a window.
+- **Evidence** appears in the `adaptive` finding with workload, metric,
+  window size, sample count, median, median absolute deviation (`mad`),
+  current value, projected value and limit. Inspect
+  `Engine::adaptive_usage(principal_id, scope, mode)` or the Rust facade's
+  `Detector::adaptive_usage(principal_id, scope)` to review a profile.
+  A missing limit means the profile is warming up.
+
+Use 1–16 named workloads, up to 32 routes and optionally up to 32 roles
+per workload. Omitted roles include all verified principals with nonempty
+IDs and scopes. Roles and canonical route matches are ASCII case-insensitive.
+Use literal segments or a whole `{id}` segment. Workloads whose routes and roles
+overlap are rejected. Distinct paths use the case-preserving, percent-decoded
+canonical path without the query. Select windows of 1–86,400 seconds, 3–31
+training windows and enough history to cover them, up to 31 days.
+
+Each mode tracks up to 4,096 principal/scope/workload combinations per
+engine. The tracker retains aggregate counts and engine-local fingerprints.
+When distinct-path tracking is enabled, each account can track 512 paths
+per window. A full table or path set produces `adaptive_capacity` even during
+warm-up. Reused or invalidated response tickets produce
+`adaptive_stale_request`. Treat these as operational failures.
+
+Start in observe mode. Use stable routing by principal. Credential changes
+preserve activity for the same principal, scope and workload. Enforcement
+learns separately from observation. Restarts and policy replacement reset
+learning. Long idle periods or repeated rejected windows can age out the
+baseline. Sustained changes can influence it. Keep fixed budgets and
+authorization checks for hard limits, particularly during warm-up or for
+workloads with legitimate seasonal peaks. See the [paired replay](behavior-bench/README.md#adaptive-baseline-fixture).
 
 ## Recognizing bounded catalog reviews
 
