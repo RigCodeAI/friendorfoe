@@ -11,6 +11,7 @@ publish = false
 friendorfoe = { path = "../friendorfoe", features = ["test-util"] }
 
 [dev-dependencies]
+getrandom = "0.4"
 criterion = { version = "0.8", default-features = false }
 
 [[bench]]

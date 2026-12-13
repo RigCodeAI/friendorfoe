@@ -3,10 +3,14 @@ use friendorfoe::engine::{Engine, Layer, Mode, RequestView};
 use friendorfoe::jwt::sign_hs256_jwt;
 use friendorfoe::testing::TestCrypto;
 use friendorfoe_bench::{load_policy, policy_digest, replay::ReplayClock};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 const POLICY: &str = include_str!("../../../behavior-bench/analysis/task_authorization.json");
-const SECRET: &[u8] = b"task-test-key";
+static SECRET: LazyLock<[u8; 32]> = LazyLock::new(|| {
+    let mut key = [0u8; 32];
+    getrandom::fill(&mut key).expect("generate test signing key");
+    key
+});
 const READ: &str = "/records/R1";
 const ONE: &str = r#"{"items":[{"id":"R1"}]}"#;
 const WRITE: &str = r#"{"changes":[{"id":"R1"}]}"#;
@@ -35,7 +39,7 @@ fn payload(id: &str) -> String {
     )
 }
 fn headers(raw: &str) -> Vec<(String, String)> {
-    let jwt = sign_hs256_jwt(raw, SECRET, &TestCrypto);
+    let jwt = sign_hs256_jwt(raw, &*SECRET, &TestCrypto);
     vec![("Authorization".into(), format!("Bearer {jwt}"))]
 }
 fn read<'a>(h: &'a [(String, String)]) -> RequestView<'a> {
@@ -62,7 +66,7 @@ fn run(
     mode: Mode,
     response: Option<(u16, &str)>,
 ) -> Option<String> {
-    let ctx = e.begin(&req, Some(SECRET), mode);
+    let ctx = e.begin(&req, Some(&*SECRET), mode);
     let result = e.screen(&ctx, &req);
     let mut finding = result.blocking.or_else(|| result.shadow.into_iter().next());
     if let Some((status, body)) = response.filter(|_| finding.is_none()) {
@@ -170,7 +174,7 @@ fn credential_binding_and_expiry() {
     h.extend(headers(&raw));
     assert_eq!(run(&e, read(&h), Mode::Enforce, None), None);
     assert_eq!(
-        e.screen_upgrade(&read(&h), Some(SECRET))
+        e.screen_upgrade(&read(&h), Some(&*SECRET))
             .blocking
             .unwrap()
             .layer,
@@ -183,7 +187,7 @@ fn credential_binding_and_expiry() {
         clock.clone(),
     );
     let req = read(&h);
-    let ctx = e.begin(&req, Some(SECRET), Mode::Enforce);
+    let ctx = e.begin(&req, Some(&*SECRET), Mode::Enforce);
     assert!(e.screen(&ctx, &req).blocking.is_none());
     clock.set_ms(2_000_000_000_000);
     assert_eq!(
@@ -272,7 +276,7 @@ fn shared_response_limits_and_revocation() {
     assert_eq!(run(&e, read(&b), Mode::Enforce, Some((200, ONE))), None);
     let e = engine();
     let req = read(&a);
-    let ctx = e.begin(&req, Some(SECRET), Mode::Enforce);
+    let ctx = e.begin(&req, Some(&*SECRET), Mode::Enforce);
     assert!(e.screen(&ctx, &req).blocking.is_none());
     assert_eq!(
         e.evaluate_response_with_size(&ctx, &req, 200, ONE.as_bytes(), 999)
@@ -287,7 +291,7 @@ fn shared_response_limits_and_revocation() {
         run(&e, read(&b), Mode::Enforce, Some((200, ONE))).as_deref(),
         Some("task_bytes_exceeded")
     );
-    let ctx = e.begin(&req, Some(SECRET), Mode::Enforce);
+    let ctx = e.begin(&req, Some(&*SECRET), Mode::Enforce);
     assert!(e.screen(&ctx, &req).blocking.is_none());
     let mut off = load_policy(POLICY).unwrap();
     off.task_authorization = None;
@@ -356,7 +360,7 @@ fn concurrent_responses_share_exactly_three_records() {
             std::thread::spawn(move || {
                 let h = headers(&payload(if n % 2 == 0 { "a" } else { "b" }));
                 let req = read(&h);
-                let ctx = e.begin(&req, Some(SECRET), Mode::Enforce);
+                let ctx = e.begin(&req, Some(&*SECRET), Mode::Enforce);
                 let request = e.screen(&ctx, &req);
                 barrier.wait();
                 assert!(request.blocking.is_none());
@@ -397,7 +401,7 @@ fn narrower_token_and_strict_selectors_still_apply() {
         Some("task_error_body_denied")
     );
     let req = read(&h);
-    let ctx = e.begin(&req, Some(SECRET), Mode::Enforce);
+    let ctx = e.begin(&req, Some(&*SECRET), Mode::Enforce);
     assert!(e.screen(&ctx, &req).blocking.is_none());
     assert_eq!(
         e.evaluate_response_with_size(&ctx, &req, 403, b"", 100)
@@ -419,7 +423,7 @@ fn narrower_token_and_strict_selectors_still_apply() {
     assert_eq!(run(&e, read(&h), Mode::Enforce, Some((200, ONE))), None);
     let h = headers(&payload("job").replacen('{', r#"{"scopes":["GET:/lookup"],"#, 1));
     let req = read(&h);
-    let ctx = e.begin(&req, Some(SECRET), Mode::Enforce);
+    let ctx = e.begin(&req, Some(&*SECRET), Mode::Enforce);
     assert_eq!(
         e.screen(&ctx, &req).blocking.unwrap().layer,
         Layer::JwtCapability

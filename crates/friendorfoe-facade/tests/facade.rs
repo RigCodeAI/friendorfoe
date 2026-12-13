@@ -561,7 +561,11 @@ fn sealed_task_grants_and_rolling_limits_commit_together() {
         .replace("\"max_records\": 3","\"max_records\": 1")
         .replacen('{',r#"{"response_budgets":[{"name":"cap","routes":["/records/R1"],"window_seconds":60,"max_bytes":24}],"#,1);
     let sealed = seal_policy(&source, Some(FLEET_SECRET)).unwrap();
-    let key = b"task-facade-test-key";
+    let key: [u8; 32] = {
+        let mut key = [0u8; 32];
+        getrandom::fill(&mut key).expect("generate test signing key");
+        key
+    };
     let options = Options {
         policy_hmac_secret: Some(FLEET_SECRET.into()),
         jwt_secret: Some(key.to_vec()),
@@ -573,7 +577,7 @@ fn sealed_task_grants_and_rolling_limits_commit_together() {
     let detector = Detector::from_policy_json(&sealed, options).unwrap();
     let token = sign_hs256_jwt(
         r#"{"sub":"worker-a","principal_scope":"north","exp":4102444800,"act":"agent","fof_task_id":"a"}"#,
-        key,
+        &key,
         &StandardCrypto,
     );
     let send = |method, path| {
