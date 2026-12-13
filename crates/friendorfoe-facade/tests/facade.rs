@@ -678,3 +678,45 @@ fn sealed_adaptive_policy_exposes_cold_start_and_reset() {
     detector.replace_policy(&signed).unwrap();
     assert!(detector.adaptive_usage("bytes-changed", "north").is_empty());
 }
+
+#[test]
+fn signed_campaign_exposes_only_aggregate_overlap() {
+    let raw = include_str!("../../../behavior-bench/analysis/campaign.json");
+    let signed = seal_policy(raw, Some(FLEET_SECRET)).unwrap();
+    let detector = Detector::from_policy_json(
+        &signed,
+        Options {
+            mode: Mode::Enforce,
+            policy_hmac_secret: Some(FLEET_SECRET.into()),
+            ..Options::default()
+        },
+    )
+    .unwrap();
+    for id in 1..=3 {
+        for record in 1..=2 {
+            for suffix in ["status", "position"] {
+                let path = format!("/api/v1/units/UNIT-0-{record}/{suffix}");
+                let mut req = Request::new("GET", &path);
+                req.headers
+                    .push(("X-Client-Cert".into(), format!("CERT-FAST-{id}")));
+                let mut check = detector.check_request(req);
+                if id == 3 && record == 2 && suffix == "position" {
+                    let hit = check.blocking.as_ref().unwrap();
+                    assert_eq!(hit.layer, "campaign");
+                    assert_eq!(hit.reason, "campaign_overlap");
+                    assert_eq!(
+                        hit.detail,
+                        vec![
+                            ("principals".into(), DetailValue::Number(3)),
+                            ("min_shared_resources".into(), DetailValue::Number(2)),
+                            ("window_seconds".into(), DetailValue::Number(15))
+                        ]
+                    );
+                } else {
+                    assert!(check.allowed());
+                    assert!(check.finish(200, b"").unwrap().blocking.is_none());
+                }
+            }
+        }
+    }
+}

@@ -89,6 +89,8 @@ pub enum Layer {
     Catalog,
     /// An authenticated workload exceeded its learned range.
     Adaptive,
+    /// Overlapping authenticated workflows on scoped records.
+    Campaign,
     WebSocket,
     /// The graduated response to a session whose score has reached the
     /// envelope's `step_up_threshold`: one of its writes is held for a
@@ -150,6 +152,7 @@ impl Layer {
             Layer::Task => 18,
             Layer::Catalog => 19,
             Layer::Adaptive => 20,
+            Layer::Campaign => 21,
         }
     }
 }
@@ -262,6 +265,12 @@ pub enum Detail {
         projected: u64,
         limit: u64,
     },
+    /// Minimum pairwise overlap with qualifying peers, including this read.
+    Campaign {
+        principals: usize,
+        min_shared_resources: usize,
+        window_seconds: u64,
+    },
     /// Group counts at the budget crossing, including the proposed read.
     Coordination {
         principals: usize,
@@ -361,6 +370,7 @@ impl Finding {
                 | Layer::Task
                 | Layer::Catalog
                 | Layer::Adaptive
+                | Layer::Campaign
         )
     }
 }
@@ -794,6 +804,7 @@ pub struct Engine {
     crypto: Arc<dyn CryptoProvider>,
     clock: SharedClock,
     scorer: Mutex<BehavioralScorer>,
+    campaign: [Mutex<crate::campaign::Tracker>; 2],
     coordination: Mutex<crate::coordination::Tracker>,
     adaptive: [Mutex<crate::adaptive::Tracker>; 2],
     catalogs: [Mutex<crate::catalog::Tracker>; 2],
@@ -921,6 +932,7 @@ impl Engine {
             custom_layers: Vec::new(),
             crypto,
             scorer: Mutex::new(BehavioralScorer::with_clock(clock.clone())),
+            campaign: Default::default(),
             coordination: Mutex::default(),
             adaptive: Default::default(),
             catalogs: Default::default(),
@@ -970,6 +982,9 @@ impl Engine {
     pub fn replace_policy(&self, policy: PolicyConfig) {
         let mut current = self.policy_mut();
         *current = policy;
+        for tracker in &self.campaign {
+            *tracker.lock().unwrap_or_else(PoisonError::into_inner) = Default::default();
+        }
         for tracker in &self.adaptive {
             *tracker.lock().unwrap_or_else(PoisonError::into_inner) = Default::default();
         }
@@ -1288,6 +1303,10 @@ impl Engine {
                 }
                 let reason = self.screen_task(ctx, req).err()?;
                 self.settle(&mut shadow, ctx, Self::task_hit(reason))
+            })
+            .or_else(|| {
+                let hit = self.screen_campaign(ctx, req, layers)?;
+                self.settle(&mut shadow, ctx, hit)
             })
             .or_else(|| {
                 if !layers.contains(Layer::Adaptive) || ctx.would_block() {
@@ -1815,6 +1834,49 @@ impl Engine {
                 "sticky_session_shunt",
                 Some(ctx.inferred_cwe_default),
             ),
+            penalty: Penalty::None,
+        })
+    }
+
+    /// Check the proposed workflow step before forwarding.
+    fn screen_campaign(
+        &self,
+        ctx: &RequestContext,
+        req: &RequestView<'_>,
+        layers: Layers,
+    ) -> Option<Hit> {
+        if !layers.contains(Layer::Campaign)
+            || ctx.would_block()
+            || !req.method.eq_ignore_ascii_case("GET")
+        {
+            return None;
+        }
+        let who = ctx.principal.as_ref()?;
+        let policy = self.policy();
+        let rule = policy.campaign.as_ref()?;
+        let (resource, suffix) =
+            policy.scoped_action(&crate::invariants::percent_decode(req.path))?;
+        if policy.resource_scope(&resource)? != who.scope {
+            return None;
+        }
+        let step = rule.step(who, suffix)?;
+        let mut tracker = self.campaign[usize::from(ctx.enforcing())]
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let hit = tracker.check(rule, who, &resource, step, self.clock.now_unix_secs())?;
+        let mut finding = Finding::new(
+            Layer::Campaign,
+            Disposition::Deny,
+            "campaign_overlap",
+            Some("CWE-799"),
+        );
+        finding.detail = Detail::Campaign {
+            principals: hit.principals,
+            min_shared_resources: hit.shared,
+            window_seconds: hit.seconds,
+        };
+        Some(Hit {
+            finding,
             penalty: Penalty::None,
         })
     }

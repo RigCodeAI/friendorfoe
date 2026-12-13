@@ -6,6 +6,10 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+- Added opt-in `campaign` screening for ordered reads of overlapping
+  records by verified principals. The engine and facade expose aggregate
+  evidence. Policies omitting the rule retain their canonical digests.
+
 - Added optional `adaptive_baselines` for authenticated workloads. The
   engine and Rust facade expose learned limits for request volume, writes,
   distinct paths and response bytes. Policies without the section retain

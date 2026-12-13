@@ -268,6 +268,7 @@ fn layer_name(layer: Layer) -> String {
         Layer::Race => "race",
         Layer::Egress => "egress",
         Layer::Envelope => "envelope",
+        Layer::Campaign => "campaign",
         Layer::Coordination => "coordination",
         Layer::Consumption => "consumption",
         Layer::Task => "task",
@@ -326,6 +327,15 @@ fn flatten_detail(detail: Detail) -> Vec<(String, DetailValue)> {
             ("window_seconds", Number(window_seconds)),
             ("projected", Number(projected)),
             ("limit", Number(limit)),
+        ],
+        Detail::Campaign {
+            principals,
+            min_shared_resources,
+            window_seconds,
+        } => vec![
+            ("principals", Number(principals as u64)),
+            ("min_shared_resources", Number(min_shared_resources as u64)),
+            ("window_seconds", Number(window_seconds)),
         ],
         Detail::Coordination {
             principals,
