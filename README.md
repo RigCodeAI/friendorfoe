@@ -147,6 +147,39 @@ signals have [measured limits](#what-is-and-is-not-validated): they stop most
 callers who overstep, not one who stays inside what a stolen login allows, so
 observe them before you enforce on them.
 
+## Checking resource scope before forwarding
+
+For a known principal, a resource ID is checked against the policy's
+`resource_scopes` map. A scope value is compared directly with the
+principal's scope. Configure only routes where this boundary applies.
+For example, a policy can include these entries.
+
+```json
+{
+  "scope_resource_fields": {"/api/v1/dispatch/assign": ["unit_id"]},
+  "scope_value_fields": {"/api/v1/units/search": ["sector"]},
+  "scope_resource_paths": {"/api/v1/batch": ["assignments.unit_id"]},
+  "scope_value_paths": {"/api/v1/batch": ["filters.sector"]}
+}
+```
+
+The field maps check query parameters and top-level body fields by literal
+name. The path maps follow named fields in the parsed body. Arrays at any
+level are traversed automatically, including a top-level batch or a list of
+IDs. For example, `assignments.unit_id` checks every unit in
+`{"assignments":[{"unit_id":"AMBER-1"},{"unit_id":"BIRCH-1"}]}`. A matching
+out-of-scope string anywhere in the batch yields `resource_scope_violation`
+for the whole request. Observe mode reports it and enforce mode denies it.
+
+Routes match exactly after canonicalization, on any HTTP method. Route and
+field names ignore ASCII case. Values compare exactly. Paths use dots between
+names and support neither indexes nor wildcards. Missing fields, non-string
+leaves and unknown resource IDs for authenticated callers do not trigger
+this rule. A caller without a principal is denied on any matched string.
+Keep application validation and authorization in place. Start with observe
+mode and check the [paired benchmark](behavior-bench/README.md#scope-only-comparison)
+before enforcing.
+
 ## Canaries and decoys
 
 Planting a decoy record in a list response, then watching for its identifier

@@ -6,6 +6,13 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+- Added opt-in `scope_resource_paths` and `scope_value_paths` for string
+  resource IDs and scope names in nested JSON and batches. The two new
+  `PolicyConfig` maps default to empty and are omitted from the canonical
+  policy when empty. Existing field rules keep their literal key matching.
+- Added a scope-only benchmark candidate and paired replay test for earlier
+  detection without changing the frozen policies or approval routes.
+
 - Added `eval_behavior --shared-engine` for chronological multi-session replay,
   caller and swarm breakdowns, and first-intervention timing.
 - Only hostile tasks count as positives. Flags on legitimate undeclared
