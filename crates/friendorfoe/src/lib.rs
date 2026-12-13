@@ -8,6 +8,7 @@
 //!
 //! Start with [`engine::Engine`].
 
+pub mod adaptive;
 pub mod baseline;
 pub mod breadcrumb;
 pub mod catalog;

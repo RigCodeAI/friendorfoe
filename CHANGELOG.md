@@ -6,6 +6,11 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+- Added optional `adaptive_baselines` for authenticated workloads. The
+  engine and Rust facade expose learned limits for request volume, writes,
+  distinct paths and response bytes. Policies without the section retain
+  existing behavior and digests.
+
 - Added opt-in `catalog_workflows` to correlate expected review bursts
   with template fanout and enforce time-limited role boundaries after
   successful detail reads. Existing policies keep their digests.

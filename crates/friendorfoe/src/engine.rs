@@ -87,6 +87,8 @@ pub enum Layer {
     Task,
     /// A role left a bounded catalog workflow.
     Catalog,
+    /// An authenticated workload exceeded its learned range.
+    Adaptive,
     WebSocket,
     /// The graduated response to a session whose score has reached the
     /// envelope's `step_up_threshold`: one of its writes is held for a
@@ -147,6 +149,7 @@ impl Layer {
             Layer::Consumption => 17,
             Layer::Task => 18,
             Layer::Catalog => 19,
+            Layer::Adaptive => 20,
         }
     }
 }
@@ -246,6 +249,11 @@ pub enum Detail {
     },
     Ownership {
         owner: String,
+    },
+    /// Current window, robust estimate from prior windows and proposed usage.
+    Adaptive {
+        usage: crate::adaptive::AdaptiveUsage,
+        projected: u64,
     },
     /// Projected usage before admitting the response, in the units of the finding.
     Consumption {
@@ -352,6 +360,7 @@ impl Finding {
                 | Layer::Consumption
                 | Layer::Task
                 | Layer::Catalog
+                | Layer::Adaptive
         )
     }
 }
@@ -386,6 +395,7 @@ pub struct RequestContext {
     pub mode: Mode,
     inv_result: InvariantResult,
     ownership_match: Option<(String, Option<String>)>,
+    adaptive: std::sync::OnceLock<crate::adaptive::Ticket>,
     catalog: std::sync::OnceLock<()>,
     task: std::sync::OnceLock<crate::task::Ticket>,
     would_block: WouldBlock,
@@ -785,6 +795,7 @@ pub struct Engine {
     clock: SharedClock,
     scorer: Mutex<BehavioralScorer>,
     coordination: Mutex<crate::coordination::Tracker>,
+    adaptive: [Mutex<crate::adaptive::Tracker>; 2],
     catalogs: [Mutex<crate::catalog::Tracker>; 2],
     tasks: Mutex<crate::task::Ledger>,
     consumption: Mutex<crate::consumption::Tracker>,
@@ -911,6 +922,7 @@ impl Engine {
             crypto,
             scorer: Mutex::new(BehavioralScorer::with_clock(clock.clone())),
             coordination: Mutex::default(),
+            adaptive: Default::default(),
             catalogs: Default::default(),
             tasks: Mutex::default(),
             consumption: Mutex::default(),
@@ -958,6 +970,9 @@ impl Engine {
     pub fn replace_policy(&self, policy: PolicyConfig) {
         let mut current = self.policy_mut();
         *current = policy;
+        for tracker in &self.adaptive {
+            *tracker.lock().unwrap_or_else(PoisonError::into_inner) = Default::default();
+        }
         *self
             .consumption
             .lock()
@@ -1174,6 +1189,7 @@ impl Engine {
             mode,
             inv_result,
             ownership_match: None,
+            adaptive: Default::default(),
             catalog: Default::default(),
             task: Default::default(),
             would_block: WouldBlock::default(),
@@ -1272,8 +1288,52 @@ impl Engine {
                 }
                 let reason = self.screen_task(ctx, req).err()?;
                 self.settle(&mut shadow, ctx, Self::task_hit(reason))
+            })
+            .or_else(|| {
+                if !layers.contains(Layer::Adaptive) || ctx.would_block() {
+                    return None;
+                }
+                let hit = self.screen_adaptive(ctx, req)?;
+                self.settle(&mut shadow, ctx, hit)
             });
         Screening { shadow, blocking }
+    }
+
+    fn adaptive_hit(error: crate::adaptive::Rejection) -> Hit {
+        use crate::adaptive::Rejection;
+        let (reason, detail) = match error {
+            Rejection::Capacity => ("adaptive_capacity", Detail::None),
+            Rejection::Stale => ("adaptive_stale_request", Detail::None),
+            Rejection::Deviation(usage, projected) => {
+                ("adaptive_deviation", Detail::Adaptive { usage, projected })
+            }
+        };
+        let mut finding = Finding::new(Layer::Adaptive, Disposition::Deny, reason, Some("CWE-799"));
+        finding.detail = detail;
+        Hit {
+            finding,
+            penalty: Penalty::None,
+        }
+    }
+
+    fn screen_adaptive(&self, ctx: &RequestContext, req: &RequestView<'_>) -> Option<Hit> {
+        let principal = ctx.principal.as_ref()?;
+        let policy = self.policy();
+        let rules = policy.adaptive_baselines.as_ref()?;
+        let sample = rules.sample(principal, req, &self.record_hash)?;
+        let mut tracker = self.adaptive[usize::from(ctx.enforcing())]
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if ctx.adaptive.get().is_some() {
+            return Some(Self::adaptive_hit(crate::adaptive::Rejection::Stale));
+        }
+        match tracker.reserve(rules, sample, self.clock.now_unix_secs() as u64) {
+            Ok(ticket) => {
+                let _ = ctx.adaptive.set(ticket);
+                None
+            }
+            Err(e) => Some(Self::adaptive_hit(e)),
+        }
     }
 
     fn catalog_hit(reason: &'static str) -> Hit {
@@ -2430,9 +2490,48 @@ impl Engine {
         if is_2xx {
             eval.envelope =
                 self.score_envelope(ctx, req, Some(body), ctx.enforcing(), &mut eval.shadow);
+            if let Some(ticket) = ctx.adaptive.get() {
+                let shunted = {
+                    let mut scorer = self.scorer();
+                    if ctx.enforcing() {
+                        scorer.is_shunted(&ctx.session_hash, None)
+                    } else {
+                        scorer.would_shunt(&ctx.session_hash, None)
+                    }
+                };
+                if !shunted && !ctx.would_block() {
+                    self.adaptive[usize::from(ctx.enforcing())]
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .complete(ticket);
+                }
+            }
         }
 
         eval
+    }
+
+    /// Inspect adaptive training progress and current limits without recording traffic.
+    pub fn adaptive_usage(
+        &self,
+        principal_id: &str,
+        scope: &str,
+        mode: Mode,
+    ) -> Vec<crate::adaptive::AdaptiveUsage> {
+        let policy = self.policy();
+        let Some(rules) = policy.adaptive_baselines.as_ref() else {
+            return vec![];
+        };
+        self.adaptive[usize::from(mode == Mode::Enforce)]
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .usage(
+                rules,
+                principal_id,
+                scope,
+                &self.record_hash,
+                self.clock.now_unix_secs() as u64,
+            )
     }
 
     /// Off-path review of one principal's admitted usage and active peers.
@@ -2505,7 +2604,11 @@ impl Engine {
             .get()
             .and(policy.catalog_workflows.as_ref())
             .and_then(|r| r.restriction(ctx, &self.record_hash));
-        if samples.is_empty() && ctx.task.get().is_none() && binding.is_none() {
+        if samples.is_empty()
+            && ctx.task.get().is_none()
+            && binding.is_none()
+            && ctx.adaptive.get().is_none()
+        {
             return None;
         }
         let task = if let Some(ticket) = ctx.task.get() {
@@ -2535,7 +2638,7 @@ impl Engine {
         } else {
             None
         };
-        // Keep the task, catalog and rolling budget checks atomic, in that lock order.
+        // Keep task, catalog, adaptive and rolling budget checks atomic, in that lock order.
         let catalog = if let Some(binding) = binding {
             let mut tracker = self.catalogs[usize::from(ctx.enforcing())]
                 .lock()
@@ -2544,6 +2647,22 @@ impl Engine {
                 Ok(pending) => Some((tracker, pending)),
                 Err(reason) => return Some(Self::catalog_hit(reason)),
             }
+        } else {
+            None
+        };
+        let adaptive = if let Some(ticket) = ctx.adaptive.get() {
+            let Some(rules) = policy.adaptive_baselines.as_ref() else {
+                return Some(Self::adaptive_hit(crate::adaptive::Rejection::Stale));
+            };
+            let mut tracker = self.adaptive[usize::from(ctx.enforcing())]
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if let Err(e) =
+                tracker.response(rules, ticket, bytes, self.clock.now_unix_secs() as u64)
+            {
+                return Some(Self::adaptive_hit(e));
+            }
+            Some((tracker, ticket))
         } else {
             None
         };
@@ -2562,6 +2681,9 @@ impl Engine {
                 .err()
         };
         let Some(excess) = excess else {
+            if let Some((mut tracker, ticket)) = adaptive {
+                tracker.commit(ticket, bytes);
+            }
             if let Some((mut tracker, pending)) = catalog {
                 tracker.commit(pending)
             }

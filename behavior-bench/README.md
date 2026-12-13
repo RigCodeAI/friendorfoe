@@ -39,7 +39,7 @@ By default each session is replayed through an engine of its own, with the engin
 clock set to each request's recorded arrival time. There are four views:
 
 - **behavioural** runs only the layers this benchmark is about: workflow
-  prerequisites, route transitions, coordination, the behavioural envelope and response
+  prerequisites, route transitions, coordination, adaptive baselines, the behavioural envelope and response
   scoring. **all** runs the whole pipeline, as a host would.
 - **observe** evaluates without acting (`Mode::Observe`); **enforce** blocks,
   scores and shunts (`Mode::Enforce`).
@@ -446,3 +446,37 @@ records and exact limit boundaries.
 These are constructed checks of the accounting rules. They establish no
 production recall or false-positive rate. Recorded sizes alone support byte
 accounting. Record and field checks require response bodies.
+
+### Adaptive baseline fixture
+
+The [workload policy](analysis/adaptive_baselines.json) and
+[66 scripted exchanges](traces/adaptive/workloads.jsonl) form four pairs
+of authenticated principals. Each principal has three one-minute training
+windows and a fourth window on a rotated certificate. The two probes in
+each pair have identical request and response records apart from the
+session identifier. The steady control already had the higher volume in
+training. The changed principal had the lower volume.
+
+| Metric | Changed history per window | Probe for both | Learned limit for changed principal | First intervention |
+|---|---:|---:|---:|---|
+| Requests | 1 | 3 | 2 | Request 3 |
+| Writes | 0 | 2 | 1 | Request 2 |
+| Distinct paths | 1 | 3 | 2 | Request 3 |
+| Successful response bytes | 10 | 45 | 20 | Response 1 |
+
+With the adaptive section removed all 16 sessions passed. Enabled, all
+four changes were flagged in each view. All eight training sessions and
+four steady controls stayed clean. The labels represent constructed
+deviations. They do not establish that a real change in behavior implies
+malicious intent. The historical priority 7 comparisons stay frozen.
+
+Run from the repository root with a shared engine so that history carries
+across sessions.
+
+```sh
+cargo test -p friendorfoe-bench --test adaptive
+cargo run --release -p friendorfoe-bench --bin eval_behavior -- \
+  --policy behavior-bench/analysis/adaptive_baselines.json --shared-engine \
+  --strict --expect behavior-bench/expected/adaptive.tsv \
+  behavior-bench/traces/adaptive/workloads.jsonl
+```

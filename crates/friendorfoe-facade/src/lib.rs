@@ -272,6 +272,7 @@ fn layer_name(layer: Layer) -> String {
         Layer::Consumption => "consumption",
         Layer::Task => "task",
         Layer::Catalog => "catalog",
+        Layer::Adaptive => "adaptive",
         Layer::WebSocket => "websocket",
         Layer::StepUp => "step_up",
         _ => "unknown",
@@ -303,6 +304,17 @@ fn flatten_detail(detail: Detail) -> Vec<(String, DetailValue)> {
         Detail::CallBudget { max_calls, used } => vec![
             ("max_calls", Number(max_calls as u64)),
             ("used", Number(used as u64)),
+        ],
+        Detail::Adaptive { usage, projected } => vec![
+            ("workload", Text(usage.workload)),
+            ("metric", Text(usage.metric.into())),
+            ("window_seconds", Number(usage.window_seconds)),
+            ("windows", Number(usage.windows as u64)),
+            ("current", Number(usage.current)),
+            ("median", Number(usage.median)),
+            ("mad", Number(usage.mad)),
+            ("projected", Number(projected)),
+            ("limit", Number(usage.limit.unwrap_or_default())),
         ],
         Detail::Consumption {
             budget,
@@ -472,6 +484,17 @@ impl Detector {
         )?;
         self.inner.engine.replace_policy(policy);
         Ok(())
+    }
+
+    /// Current adaptive usage and learned limits for this detector's mode.
+    pub fn adaptive_usage(
+        &self,
+        principal_id: &str,
+        scope: &str,
+    ) -> Vec<friendorfoe::adaptive::AdaptiveUsage> {
+        self.inner
+            .engine
+            .adaptive_usage(principal_id, scope, self.inner.mode)
     }
 
     /// Aggregate admitted responses for one principal and their peers.

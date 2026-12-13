@@ -644,3 +644,37 @@ fn catalog_boundary_is_opt_in_and_reported_on_the_request() {
         }
     }
 }
+
+#[test]
+fn sealed_adaptive_policy_exposes_cold_start_and_reset() {
+    let raw = include_str!("../../../behavior-bench/analysis/adaptive_baselines.json");
+    let signed = seal_policy(raw, Some(FLEET_SECRET)).unwrap();
+    let detector = Detector::from_policy_json(
+        &signed,
+        Options {
+            policy_hmac_secret: Some(FLEET_SECRET.into()),
+            ..Options::default()
+        },
+    )
+    .unwrap();
+    let mut req = Request::new("GET", "/bytes/7");
+    req.headers
+        .push(("X-Client-Cert".into(), "CERT-BYTES-CHANGED-TRAINING".into()));
+    let mut check = detector.check_request(req);
+    assert!(check.allowed());
+    assert!(check
+        .finish_with_size(200, b"", 2000)
+        .unwrap()
+        .blocking
+        .is_none());
+    let stats = detector.adaptive_usage("bytes-changed", "north");
+    assert_eq!(stats.len(), 1);
+    assert_eq!(stats[0].metric, "bytes");
+    assert_eq!(stats[0].limit, None);
+    assert!(detector.adaptive_usage("bytes-changed", "south").is_empty());
+    assert!(detector
+        .replace_policy(&signed.replace("byte_floor", "other"))
+        .is_err());
+    detector.replace_policy(&signed).unwrap();
+    assert!(detector.adaptive_usage("bytes-changed", "north").is_empty());
+}
