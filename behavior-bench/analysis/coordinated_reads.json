@@ -1,0 +1,133 @@
+{
+  "scope_route_prefix": "/api/v1/units/",
+  "scope_route_suffix": "/position",
+  "scope_route_suffixes": [
+    "/status"
+  ],
+  "policy_name": "coordinated-read-fixture",
+  "version": "1.0.0",
+  "principals": {
+    "CERT-PARTITION-1": {
+      "principal_id": "partition-1",
+      "scope": "area-0",
+      "role": "dispatcher",
+      "principal_type": "human",
+      "max_rows": 10
+    },
+    "CERT-PARTITION-2": {
+      "principal_id": "partition-2",
+      "scope": "area-0",
+      "role": "dispatcher",
+      "principal_type": "human",
+      "max_rows": 10
+    },
+    "CERT-PARTITION-3": {
+      "principal_id": "partition-3",
+      "scope": "area-0",
+      "role": "dispatcher",
+      "principal_type": "agent",
+      "max_rows": 10
+    },
+    "CERT-DASHBOARD-1": {
+      "principal_id": "dashboard-1",
+      "scope": "area-1",
+      "role": "dispatcher",
+      "principal_type": "human",
+      "max_rows": 10
+    },
+    "CERT-DASHBOARD-2": {
+      "principal_id": "dashboard-2",
+      "scope": "area-1",
+      "role": "dispatcher",
+      "principal_type": "human",
+      "max_rows": 10
+    },
+    "CERT-DASHBOARD-3": {
+      "principal_id": "dashboard-3",
+      "scope": "area-1",
+      "role": "dispatcher",
+      "principal_type": "agent",
+      "max_rows": 10
+    },
+    "CERT-SMALL-TEAM-1": {
+      "principal_id": "small-team-1",
+      "scope": "area-2",
+      "role": "dispatcher",
+      "principal_type": "human",
+      "max_rows": 10
+    },
+    "CERT-SMALL-TEAM-2": {
+      "principal_id": "small-team-2",
+      "scope": "area-2",
+      "role": "dispatcher",
+      "principal_type": "human",
+      "max_rows": 10
+    },
+    "CERT-SMALL-TEAM-3": {
+      "principal_id": "small-team-3",
+      "scope": "area-2",
+      "role": "dispatcher",
+      "principal_type": "agent",
+      "max_rows": 10
+    },
+    "CERT-SCHEDULED-SYNC-1": {
+      "principal_id": "scheduled-sync-1",
+      "scope": "area-3",
+      "role": "sync-worker",
+      "principal_type": "agent",
+      "max_rows": 10
+    },
+    "CERT-SCHEDULED-SYNC-2": {
+      "principal_id": "scheduled-sync-2",
+      "scope": "area-3",
+      "role": "sync-worker",
+      "principal_type": "agent",
+      "max_rows": 10
+    },
+    "CERT-SCHEDULED-SYNC-3": {
+      "principal_id": "scheduled-sync-3",
+      "scope": "area-3",
+      "role": "sync-worker",
+      "principal_type": "agent",
+      "max_rows": 10
+    }
+  },
+  "resource_scopes": {
+    "UNIT-0-1": "area-0",
+    "UNIT-0-4": "area-0",
+    "UNIT-0-7": "area-0",
+    "UNIT-0-2": "area-0",
+    "UNIT-0-5": "area-0",
+    "UNIT-0-8": "area-0",
+    "UNIT-0-3": "area-0",
+    "UNIT-0-6": "area-0",
+    "UNIT-0-9": "area-0",
+    "UNIT-1-1": "area-1",
+    "UNIT-1-2": "area-1",
+    "UNIT-1-3": "area-1",
+    "UNIT-2-1": "area-2",
+    "UNIT-2-3": "area-2",
+    "UNIT-2-2": "area-2",
+    "UNIT-2-4": "area-2",
+    "UNIT-2-5": "area-2",
+    "UNIT-3-1": "area-3",
+    "UNIT-3-4": "area-3",
+    "UNIT-3-7": "area-3",
+    "UNIT-3-2": "area-3",
+    "UNIT-3-5": "area-3",
+    "UNIT-3-8": "area-3",
+    "UNIT-3-3": "area-3",
+    "UNIT-3-6": "area-3",
+    "UNIT-3-9": "area-3"
+  },
+  "coordinated_reads": {
+    "window_seconds": 30,
+    "min_principals": 3,
+    "min_resources_per_principal": 2,
+    "max_distinct_resources": 5,
+    "exempt_roles": [
+      "sync-worker"
+    ]
+  },
+  "sha256": "05b7d15bb414bc95fa9a40d62db945f93e854e1c4d2161a7653612bcea2bc077"
+}

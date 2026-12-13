@@ -443,3 +443,75 @@ fn observing_reports_a_step_up_and_holds_nothing() {
     assert_eq!(observed[0].reason, "step_up_required");
     assert!(observed[0].step_up.is_some());
 }
+
+const COORDINATED: &str = include_str!("../../../behavior-bench/analysis/coordinated_reads.json");
+
+fn scoped_get(reader: usize, unit: usize) -> Request {
+    let mut req = Request::new("GET", format!("/api/v1/units/UNIT-0-{unit}/position"));
+    req.headers
+        .push(("X-Client-Cert".into(), format!("CERT-PARTITION-{reader}")));
+    req
+}
+
+#[test]
+fn coordination_is_atomic_across_workers_and_observation_never_blocks() {
+    for mode in [Mode::Observe, Mode::Enforce] {
+        let detector = Detector::from_policy_json(
+            COORDINATED,
+            Options {
+                mode,
+                ..Options::default()
+            },
+        )
+        .unwrap();
+        for i in 1..=3 {
+            assert!(detector.check_request(scoped_get(i, i)).allowed());
+        }
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(3));
+        let workers: Vec<_> = (1..=3)
+            .map(|i| {
+                let d = detector.clone();
+                let ready = barrier.clone();
+                thread::spawn(move || {
+                    ready.wait();
+                    let result = d.check_request(scoped_get(i, i + 3));
+                    if mode == Mode::Observe {
+                        assert!(result.allowed());
+                        result.observed.into_iter().next()
+                    } else {
+                        assert!(result.observed.is_empty());
+                        result.blocking
+                    }
+                })
+            })
+            .collect();
+        let hits: Vec<_> = workers
+            .into_iter()
+            .filter_map(|worker| worker.join().unwrap())
+            .collect();
+        assert_eq!(hits.len(), 1);
+        let hit = &hits[0];
+        assert_eq!(hit.layer, "coordination");
+        assert_eq!(hit.reason, "coordinated_read_budget");
+        assert_eq!(hit.disposition, "deny");
+        assert_eq!(
+            hit.detail,
+            [
+                ("principals".into(), DetailValue::Number(3)),
+                ("resources".into(), DetailValue::Number(6)),
+                ("limit".into(), DetailValue::Number(5)),
+                ("window_seconds".into(), DetailValue::Number(30)),
+            ]
+        );
+        for i in 1..=3 {
+            let retry = detector.check_request(scoped_get(i, i));
+            assert!(retry.allowed() && retry.observed.is_empty());
+            let next = detector.check_request(scoped_get(i, i + 6));
+            assert_eq!(next.allowed(), mode == Mode::Observe);
+            assert_eq!(next.observed.len(), usize::from(mode == Mode::Observe));
+        }
+        detector.replace_policy(COORDINATED).unwrap();
+        let after = detector.check_request(scoped_get(1, 7));
+        assert!(after.allowed() && after.observed.is_empty());
+    }
+}

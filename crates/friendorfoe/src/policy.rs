@@ -97,6 +97,84 @@ pub const MAX_NOT_FOUND_WINDOW_SECONDS: u64 = 3600;
 /// of resources remembered per principal, so a full record is always over budget.
 pub const MAX_LONG_HORIZON_RESOURCES: usize = 4000;
 
+/// Optional shared budget on the known resources of a scope. The minimum
+/// contribution counts resources read by just one principal in the window.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct CoordinatedReads {
+    pub window_seconds: u64,
+    pub min_principals: usize,
+    pub min_resources_per_principal: usize,
+    pub max_distinct_resources: usize,
+    /// Verified roles allowed to partition work. Their reads do not count.
+    pub exempt_roles: Vec<String>,
+}
+
+impl CoordinatedReads {
+    fn parse(value: &JsonValue) -> Result<Self, String> {
+        let number = |key: &str, min: usize, max: usize| {
+            value
+                .get(key)
+                .and_then(JsonValue::as_f64)
+                .filter(|n| n.fract() == 0.0 && *n >= min as f64 && *n <= max as f64)
+                .map(|n| n as usize)
+                .ok_or_else(|| {
+                    format!("coordinated_reads.{key} must be an integer in {min}..={max}")
+                })
+        };
+        let cap = crate::coordination::MAX_PAIRS;
+        let mut exempt_roles = Vec::new();
+        if let Some(roles) = value.get("exempt_roles") {
+            for role in roles
+                .as_array()
+                .ok_or("coordinated_reads.exempt_roles must be an array")?
+            {
+                let name = role
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or("coordinated_reads.exempt_roles requires nonempty strings")?;
+                exempt_roles.push(name.to_ascii_lowercase());
+            }
+        }
+        let rule = Self {
+            window_seconds: number("window_seconds", 1, 3600)? as u64,
+            min_principals: number("min_principals", 2, cap)?,
+            min_resources_per_principal: number("min_resources_per_principal", 1, cap)?,
+            max_distinct_resources: number("max_distinct_resources", 1, cap - 1)?,
+            exempt_roles,
+        };
+        if rule.min_principals * rule.min_resources_per_principal > cap {
+            return Err("coordinated_reads minimum participation exceeds tracker capacity".into());
+        }
+        Ok(rule)
+    }
+
+    fn to_json(&self) -> JsonValue {
+        let mut entries = vec![
+            (
+                "window_seconds".into(),
+                JsonValue::Number(self.window_seconds as f64),
+            ),
+            (
+                "min_principals".into(),
+                JsonValue::Number(self.min_principals as f64),
+            ),
+            (
+                "min_resources_per_principal".into(),
+                JsonValue::Number(self.min_resources_per_principal as f64),
+            ),
+            (
+                "max_distinct_resources".into(),
+                JsonValue::Number(self.max_distinct_resources as f64),
+            ),
+        ];
+        if !self.exempt_roles.is_empty() {
+            entries.push(("exempt_roles".into(), json_strings(&self.exempt_roles)));
+        }
+        JsonValue::Object(entries)
+    }
+}
+
 /// Budgets for what one authenticated principal may do over a long window, and
 /// the rule an off-path review applies to the same record.
 ///
@@ -561,6 +639,8 @@ pub struct PolicyConfig {
     pub scope_value_paths: HashMap<String, Vec<String>>,
     pub principals: HashMap<String, PolicyPrincipal>,
     pub resource_scopes: HashMap<String, String>,
+    /// Shared budget for partitioned GETs on the scoped resource routes.
+    pub coordinated_reads: Option<CoordinatedReads>,
     pub(crate) canary_markers: Vec<String>,
     pub(crate) canary_markers_upper: Vec<String>,
     pub sensitive_egress_values: Vec<SensitiveEgressGroup>,
@@ -659,6 +739,7 @@ impl PolicyConfig {
             scope_value_paths: HashMap::new(),
             principals: HashMap::new(),
             resource_scopes: HashMap::new(),
+            coordinated_reads: None,
             canary_markers: Vec::new(),
             canary_markers_upper: Vec::new(),
             sensitive_egress_values: Vec::new(),
@@ -731,7 +812,21 @@ impl PolicyConfig {
             (canon != "/").then_some(canon)
         };
 
+        let coordinated_reads = root
+            .get("coordinated_reads")
+            .map(CoordinatedReads::parse)
+            .transpose()?;
+        if coordinated_reads.is_some()
+            && (str_field(root, "scope_route_prefix", "").trim().is_empty()
+                || root
+                    .get("resource_scopes")
+                    .and_then(JsonValue::as_object)
+                    .is_none_or(|m| m.is_empty()))
+        {
+            return Err("coordinated_reads requires scope_route_prefix and resource_scopes".into());
+        }
         Ok(Self {
+            coordinated_reads,
             policy_name,
             version: str_field(root, "version", "1.0.0"),
             scope_route_prefix: str_field(root, "scope_route_prefix", ""),
@@ -1671,6 +1766,9 @@ impl PolicyConfig {
                 ));
             }
             root_fields.push(field("identity_headers", JsonValue::Object(headers)));
+        }
+        if let Some(rule) = &self.coordinated_reads {
+            root_fields.push(field("coordinated_reads", rule.to_json()));
         }
         if self.token_rules != TokenRules::default() {
             root_fields.push(field("token_rules", self.token_rules.to_json()));

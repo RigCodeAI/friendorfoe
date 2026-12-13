@@ -268,6 +268,7 @@ fn layer_name(layer: Layer) -> String {
         Layer::Race => "race",
         Layer::Egress => "egress",
         Layer::Envelope => "envelope",
+        Layer::Coordination => "coordination",
         Layer::WebSocket => "websocket",
         Layer::StepUp => "step_up",
         _ => "unknown",
@@ -299,6 +300,17 @@ fn flatten_detail(detail: Detail) -> Vec<(String, DetailValue)> {
         Detail::CallBudget { max_calls, used } => vec![
             ("max_calls", Number(max_calls as u64)),
             ("used", Number(used as u64)),
+        ],
+        Detail::Coordination {
+            principals,
+            resources,
+            limit,
+            window_seconds,
+        } => vec![
+            ("principals", Number(principals as u64)),
+            ("resources", Number(resources as u64)),
+            ("limit", Number(limit as u64)),
+            ("window_seconds", Number(window_seconds)),
         ],
         Detail::Payload { sample } => vec![("sample", Text(sample))],
         Detail::Race { actor } => vec![("actor", Text(actor))],

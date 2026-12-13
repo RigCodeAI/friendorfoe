@@ -79,6 +79,8 @@ pub enum Layer {
     Race,
     Egress,
     Envelope,
+    /// Several authenticated principals partitioning a scoped collection.
+    Coordination,
     WebSocket,
     /// The graduated response to a session whose score has reached the
     /// envelope's `step_up_threshold`: one of its writes is held for a
@@ -135,6 +137,7 @@ impl Layer {
             Layer::Envelope => 13,
             Layer::WebSocket => 14,
             Layer::StepUp => 15,
+            Layer::Coordination => 16,
         }
     }
 }
@@ -235,6 +238,13 @@ pub enum Detail {
     Ownership {
         owner: String,
     },
+    /// Group counts at the budget crossing, including the proposed read.
+    Coordination {
+        principals: usize,
+        resources: usize,
+        limit: usize,
+        window_seconds: u64,
+    },
     CallBudget {
         max_calls: usize,
         used: usize,
@@ -318,7 +328,11 @@ impl Finding {
     pub fn is_valid_cred_anomaly(&self) -> bool {
         matches!(
             self.layer,
-            Layer::SessionCanary | Layer::StaticCanary | Layer::Workflow | Layer::RouteTransition
+            Layer::SessionCanary
+                | Layer::StaticCanary
+                | Layer::Workflow
+                | Layer::RouteTransition
+                | Layer::Coordination
         )
     }
 }
@@ -749,6 +763,7 @@ pub struct Engine {
     crypto: Arc<dyn CryptoProvider>,
     clock: SharedClock,
     scorer: Mutex<BehavioralScorer>,
+    coordination: Mutex<crate::coordination::Tracker>,
     baseline: Mutex<BaselineLearner>,
     session_canaries: Mutex<SessionCanaryTracker>,
     session_canary_config: Option<SessionCanaryConfig>,
@@ -870,6 +885,7 @@ impl Engine {
             custom_layers: Vec::new(),
             crypto,
             scorer: Mutex::new(BehavioralScorer::with_clock(clock.clone())),
+            coordination: Mutex::default(),
             baseline: Mutex::new(BaselineLearner::with_clock(clock.clone())),
             clock,
             session_canaries: Mutex::new(SessionCanaryTracker::new()),
@@ -908,9 +924,15 @@ impl Engine {
         self.policy.write().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Swap in a new policy. Requests already past `begin` finish on the old one.
+    /// Swap in a new policy and clear the shared read history. Identity and
+    /// invariants already resolved by `begin` stay on the request context.
     pub fn replace_policy(&self, policy: PolicyConfig) {
-        *self.policy_mut() = policy;
+        let mut current = self.policy_mut();
+        *current = policy;
+        *self
+            .coordination
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Default::default();
     }
 
     /// The behavioural scorer. Do not hold the guard across an engine call.
@@ -1167,7 +1189,7 @@ impl Engine {
 
         // Built-in layers, in evaluation order. A later layer never runs once an
         // earlier one blocks, which matters for the layers that keep state.
-        const BUILT_IN: [ScreenStep; 10] = [
+        const BUILT_IN: [ScreenStep; 11] = [
             Engine::screen_invariants,
             Engine::screen_session_canary,
             Engine::screen_static_canary,
@@ -1178,6 +1200,7 @@ impl Engine {
             Engine::screen_long_horizon,
             Engine::screen_workflow,
             Engine::screen_route_transition,
+            Engine::screen_coordination,
         ];
         for step in BUILT_IN {
             let Some(hit) = step(self, ctx, req, layers) else {
@@ -1634,6 +1657,66 @@ impl Engine {
                 "sticky_session_shunt",
                 Some(ctx.inferred_cwe_default),
             ),
+            penalty: Penalty::None,
+        })
+    }
+
+    /// Count eligible read attempts at screening, before any upstream work.
+    /// A denial does not consume budget or refresh the breach lifetime.
+    fn screen_coordination(
+        &self,
+        ctx: &RequestContext,
+        req: &RequestView<'_>,
+        layers: Layers,
+    ) -> Option<Hit> {
+        if !layers.contains(Layer::Coordination)
+            || ctx.would_block()
+            || !req.method.eq_ignore_ascii_case("GET")
+        {
+            return None;
+        }
+        let principal = ctx.principal.as_ref()?;
+        let policy = self.policy();
+        let rule = policy.coordinated_reads.as_ref()?;
+        if principal.principal_id.trim().is_empty()
+            || principal.scope.trim().is_empty()
+            || rule
+                .exempt_roles
+                .iter()
+                .any(|role| role.eq_ignore_ascii_case(principal.role.trim()))
+        {
+            return None;
+        }
+        let resource =
+            policy.extract_scoped_resource(&crate::invariants::percent_decode(req.path))?;
+        if policy.resource_scope(&resource)? != principal.scope {
+            return None;
+        }
+        let mut tracker = self
+            .coordination
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let evidence = tracker.admit(
+            principal,
+            &resource,
+            rule,
+            ctx.enforcing(),
+            self.clock.now_unix_secs(),
+        )?;
+        let mut finding = Finding::new(
+            Layer::Coordination,
+            Disposition::Deny,
+            "coordinated_read_budget",
+            Some("CWE-799"),
+        );
+        finding.detail = Detail::Coordination {
+            principals: evidence.principals,
+            resources: evidence.resources,
+            limit: rule.max_distinct_resources,
+            window_seconds: rule.window_seconds,
+        };
+        Some(Hit {
+            finding,
             penalty: Penalty::None,
         })
     }

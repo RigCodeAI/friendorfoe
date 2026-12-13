@@ -6,6 +6,13 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+- Added optional `coordinated_reads` to `PolicyConfig`. A new
+  `Layer::Coordination` reports `coordinated_read_budget` before forwarding
+  when verified principals partition a scoped collection beyond its budget.
+  The facade exposes aggregate evidence. Unset policies keep their digests.
+- Added isolated and shared replay checks for partitioned reads, overlapping
+  dashboards, small teams and authorized batch workers.
+
 - Added optional `group_correlated_signals` and `max_distinct_reads_per_template`
   to `BehavioralEnvelope`. Existing policies keep additive scoring and their
   canonical digests. Rust callers using exhaustive struct literals need to
