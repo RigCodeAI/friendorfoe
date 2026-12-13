@@ -23,8 +23,73 @@ const MAX_EVENTS_PER_SESSION: usize = 256;
 /// Cap on the distinct paths remembered per session for the workflow lookback.
 const MAX_WORKFLOW_VISITS_PER_SESSION: usize = 128;
 
-/// One session's score signals inside the scoring window: `(time, name, delta)`.
-type SignalQueue = VecDeque<(f64, String, i32)>;
+/// Each event retains its full weight until expiry. Keeping just the
+/// incremental charge would lose the runner-up when the strongest expires.
+#[derive(Debug, Clone, Copy, Default)]
+struct Points {
+    additive: i32,
+    timing: i32,
+    fanout: i32,
+    reviewed: bool,
+}
+
+impl Points {
+    fn additive(delta: i32) -> Self {
+        Self {
+            additive: delta,
+            ..Self::default()
+        }
+    }
+
+    fn signal(name: &str, delta: i32, friendly: bool) -> Option<Self> {
+        if friendly && LOSSY_LINK_EXEMPT_SIGNALS.contains(&name) {
+            return None;
+        }
+        Some(Self {
+            reviewed: name == SUSTAINED_ENUMERATION,
+            ..Self::additive(delta)
+        })
+    }
+
+    fn envelope(name: &str, delta: i32, grouped: bool) -> Self {
+        if !grouped {
+            return Self::additive(delta);
+        }
+        match name {
+            "machine_tempo_burst"
+            | "oversized_request_burst"
+            | "llm_cadence_chain"
+            | "write_without_dwell" => Self {
+                timing: delta,
+                ..Self::default()
+            },
+            "valid_cred_resource_fanout" | "valid_cred_route_fanout" | "read_template_fanout" => {
+                Self {
+                    fanout: delta,
+                    ..Self::default()
+                }
+            }
+            _ => Self::additive(delta),
+        }
+    }
+
+    fn combine(self, other: Self) -> Self {
+        Self {
+            additive: self.additive.saturating_add(other.additive),
+            timing: self.timing.max(other.timing),
+            fanout: self.fanout.max(other.fanout),
+            reviewed: self.reviewed || other.reviewed,
+        }
+    }
+
+    fn total(self) -> i32 {
+        self.additive
+            .saturating_add(self.timing)
+            .saturating_add(self.fanout)
+    }
+}
+
+type SignalQueue = VecDeque<(f64, Points)>;
 
 /// Which ledger a detection is charged to.
 ///
@@ -54,30 +119,29 @@ impl Charge {
 
 /// Drop the signals that have left the window that starts at `cutoff`.
 fn drop_expired_signals(q: &mut SignalQueue, cutoff: f64) {
-    while q.front().is_some_and(|(ts, _, _)| *ts < cutoff) {
+    while q.front().is_some_and(|(ts, _)| *ts < cutoff) {
         q.pop_front();
     }
 }
 
-/// Add a signal. At the per-session cap it is folded into the newest entry:
-/// the total is unchanged and the folded score expires no earlier.
-fn push_signal(q: &mut SignalQueue, ts: f64, signal_name: &str, delta: i32) {
-    let full = q.len() >= MAX_EVENTS_PER_SESSION;
-    match q.back_mut() {
-        Some(newest) if full => {
-            newest.0 = ts;
-            newest.2 = newest.2.saturating_add(delta);
+/// At capacity fold into the newest event, preserving both group maxima.
+fn push_signal(q: &mut SignalQueue, ts: f64, points: Points) {
+    if q.len() >= MAX_EVENTS_PER_SESSION {
+        if let Some(newest) = q.back_mut() {
+            *newest = (ts, newest.1.combine(points));
+            return;
         }
-        _ => q.push_back((ts, signal_name.to_string(), delta)),
     }
+    q.push_back((ts, points));
 }
 
-/// Sum of the signals at or after `cutoff`, without pruning anything.
-fn windowed_sum(q: Option<&SignalQueue>, cutoff: f64) -> i32 {
+fn window_points(q: Option<&SignalQueue>, cutoff: f64) -> Points {
     q.into_iter()
         .flatten()
-        .filter(|(ts, _, _)| *ts >= cutoff)
-        .fold(0i32, |total, (_, _, d)| total.saturating_add(*d))
+        .filter(|(ts, _)| *ts >= cutoff)
+        .fold(Points::default(), |total, (_, points)| {
+            total.combine(*points)
+        })
 }
 
 /// Bound a shunt map under a spray of session ids: drop the expired entries,
@@ -247,7 +311,7 @@ fn bound_signal_map(signals: &mut HashMap<String, SignalQueue>, cutoff: f64) {
     if signals.len() < MAX_TRACKED_SESSIONS {
         return;
     }
-    signals.retain(|_, q| q.back().is_some_and(|(ts, _, _)| *ts >= cutoff));
+    signals.retain(|_, q| q.back().is_some_and(|(ts, _)| *ts >= cutoff));
     if signals.len() >= MAX_TRACKED_SESSIONS {
         signals.clear();
     }
@@ -450,6 +514,7 @@ impl ValidTrafficEntry {
 struct WindowStats {
     distinct_resources: usize,
     distinct_routes: usize,
+    most_reads_on_template: usize,
     /// Timestamps of requests that were not repeats of an earlier read.
     non_dup_timestamps: Vec<f64>,
     /// Timestamps at which the session moved to a different route or resource.
@@ -462,7 +527,9 @@ struct WindowStats {
 }
 
 impl WindowStats {
-    fn of(hist: &VecDeque<ValidTrafficEntry>) -> Self {
+    fn of(hist: &VecDeque<ValidTrafficEntry>, read_cutoff: Option<f64>) -> Self {
+        let mut reads: HashMap<&str, HashSet<&str>> = HashMap::new();
+        let mut most_reads_on_template = 0;
         let mut res_set: HashSet<&str> = HashSet::new();
         let mut route_set: HashSet<&str> = HashSet::new();
         let mut seen_pair: HashSet<(&str, &str)> = HashSet::new();
@@ -480,6 +547,16 @@ impl WindowStats {
             prev_ts = Some(e.ts);
             res_set.insert(e.resource_key.as_str());
             route_set.insert(e.route_template.as_str());
+            // Only concrete GET paths under an ID-bearing route count.
+            // Re-reading the same path with new query options adds nothing.
+            if read_cutoff.is_some_and(|cutoff| e.ts >= cutoff)
+                && e.method == "GET"
+                && e.route_template.split('/').any(|part| part == "{id}")
+            {
+                let paths = reads.entry(&e.route_template).or_default();
+                paths.insert(&e.canon_path_lower);
+                most_reads_on_template = most_reads_on_template.max(paths.len());
+            }
             if e.is_write {
                 write_reqs += 1;
             }
@@ -495,6 +572,7 @@ impl WindowStats {
         Self {
             distinct_resources: res_set.len(),
             distinct_routes: route_set.len(),
+            most_reads_on_template,
             non_dup_timestamps,
             switch_timestamps,
             total_reqs: hist.len(),
@@ -615,6 +693,11 @@ fn envelope_candidates(
     if envelope.max_distinct_routes > 0 && stats.distinct_routes > envelope.max_distinct_routes {
         candidates.push(("valid_cred_route_fanout", 35));
     }
+    if envelope.max_distinct_reads_per_template > 0
+        && stats.most_reads_on_template > envelope.max_distinct_reads_per_template
+    {
+        candidates.push(("read_template_fanout", 40));
+    }
     if !is_authorized_agent && is_machine_tempo_burst(stats, envelope) {
         candidates.push(("machine_tempo_burst", 35));
     }
@@ -682,6 +765,9 @@ pub struct SessionReview {
 /// Result of evaluating a syntactically clean `200 OK` request against a policy's `BehavioralEnvelope`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValidTrafficVerdict {
+    /// Newly fired signals and their weights. When grouping is enabled
+    /// these are incremental contributions, including zero for a signal
+    /// covered by a stronger active one.
     pub triggered_signals: Vec<(&'static str, i32)>,
     pub score: i32,
     pub shunted: bool,
@@ -1124,7 +1210,8 @@ impl BehavioralScorer {
         let ts = now.unwrap_or_else(|| self.clock.now_unix_secs());
         let q = self.prune_signals(session_hash, ts);
         q.iter()
-            .fold(0i32, |total, (_, _, d)| total.saturating_add(*d))
+            .fold(Points::default(), |sum, (_, p)| sum.combine(*p))
+            .total()
     }
 
     pub fn force_shunt(&mut self, session_hash: &str, now: Option<f64>) {
@@ -1163,20 +1250,47 @@ impl BehavioralScorer {
         now: Option<f64>,
     ) -> i32 {
         let ts = now.unwrap_or_else(|| self.clock.now_unix_secs());
-        let exempt = is_verified_friendly && LOSSY_LINK_EXEMPT_SIGNALS.contains(&signal_name);
+        self.record_points(
+            session_hash,
+            Points::signal(signal_name, delta, is_verified_friendly),
+            true,
+            ts,
+        )
+    }
 
-        let total = {
-            let q = self.prune_signals(session_hash, ts);
-            if !exempt {
-                push_signal(q, ts, signal_name, delta);
-            }
-            q.iter()
-                .fold(0i32, |total, (_, _, d)| total.saturating_add(*d))
+    /// Real and shadow scores use the same grouping and expiry rules. A
+    /// shadow read combines both ledgers before taking either maximum.
+    fn record_points(
+        &mut self,
+        session_hash: &str,
+        points: Option<Points>,
+        enforce: bool,
+        ts: f64,
+    ) -> i32 {
+        self.prune_stale_sessions_if_needed(ts);
+        let cutoff = ts - self.window_seconds;
+        let ledger = if enforce {
+            &mut self.signals
+        } else {
+            &mut self.shadow_signals
         };
-
-        if !exempt && total >= self.shunt_threshold {
-            self.shunted_until
-                .insert(session_hash.to_string(), ts + self.shunt_ttl);
+        if let Some(points) = points {
+            let q = ledger.entry(session_hash.to_string()).or_default();
+            drop_expired_signals(q, cutoff);
+            push_signal(q, ts, points);
+        }
+        let total = if enforce {
+            window_points(self.signals.get(session_hash), cutoff).total()
+        } else {
+            self.shadow_score(session_hash, Some(ts))
+        };
+        if points.is_some() && total >= self.shunt_threshold {
+            let shunts = if enforce {
+                &mut self.shunted_until
+            } else {
+                &mut self.shadow_shunted_until
+            };
+            shunts.insert(session_hash.to_string(), ts + self.shunt_ttl);
         }
         total
     }
@@ -1197,29 +1311,12 @@ impl BehavioralScorer {
         now: Option<f64>,
     ) -> i32 {
         let ts = now.unwrap_or_else(|| self.clock.now_unix_secs());
-        let exempt = is_verified_friendly && LOSSY_LINK_EXEMPT_SIGNALS.contains(&signal_name);
-        self.prune_stale_sessions_if_needed(ts);
-        let cutoff = ts - self.window_seconds;
-        let real = windowed_sum(self.signals.get(session_hash), cutoff);
-
-        let total = if exempt {
-            real.saturating_add(windowed_sum(self.shadow_signals.get(session_hash), cutoff))
-        } else {
-            let q = self
-                .shadow_signals
-                .entry(session_hash.to_string())
-                .or_default();
-            drop_expired_signals(q, cutoff);
-            push_signal(q, ts, signal_name, delta);
-            q.iter()
-                .fold(real, |total, (_, _, d)| total.saturating_add(*d))
-        };
-
-        if !exempt && total >= self.shunt_threshold {
-            self.shadow_shunted_until
-                .insert(session_hash.to_string(), ts + self.shunt_ttl);
-        }
-        total
+        self.record_points(
+            session_hash,
+            Points::signal(signal_name, delta, is_verified_friendly),
+            false,
+            ts,
+        )
     }
 
     /// Mark the session as one enforcement would have shunted, for `shunt_ttl`.
@@ -1232,13 +1329,14 @@ impl BehavioralScorer {
     }
 
     /// The score enforcement would have reached for this session: the real
-    /// score plus the observed-only signals in the shadow ledger. Equal to
+    /// and observed-only signals combined before applying group maxima. Equal to
     /// [`BehavioralScorer::get_score`] for a session that was never observed.
     pub fn shadow_score(&self, session_hash: &str, now: Option<f64>) -> i32 {
         let ts = now.unwrap_or_else(|| self.clock.now_unix_secs());
         let cutoff = ts - self.window_seconds;
-        windowed_sum(self.signals.get(session_hash), cutoff)
-            .saturating_add(windowed_sum(self.shadow_signals.get(session_hash), cutoff))
+        window_points(self.signals.get(session_hash), cutoff)
+            .combine(window_points(self.shadow_signals.get(session_hash), cutoff))
+            .total()
     }
 
     /// True while enforcement would be diverting this session: it is really
@@ -1877,30 +1975,32 @@ impl BehavioralScorer {
                     ts,
                 )
             });
-        let stats = self.record_valid_step(session_hash, entry, cutoff);
+        let stats = self.record_valid_step(
+            session_hash,
+            entry,
+            cutoff,
+            (envelope.max_distinct_reads_per_template > 0).then_some(ts - self.route_sweep_window),
+        );
         let mut candidates =
             envelope_candidates(&stats, envelope, is_authorized_agent, non_console_client);
         if let Some(usage) = long_usage {
             candidates.extend(long_horizon_candidates(&usage, &envelope.long_horizon));
         }
-        let newly_triggered = self.unfired_envelope_signals(session_hash, candidates, cutoff, ts);
+        let mut newly_triggered =
+            self.unfired_envelope_signals(session_hash, candidates, cutoff, ts);
 
-        let charge = Charge::for_enforcing(enforce_shunt);
         let mut score = if enforce_shunt {
             self.get_score(session_hash, Some(ts))
         } else {
             self.shadow_score(session_hash, Some(ts))
         };
-        for (sig_name, delta) in &newly_triggered {
-            score = self.charge(
-                session_hash,
-                sig_name,
-                *delta,
-                is_verified_friendly,
-                false,
-                charge,
-                ts,
-            );
+        for (name, delta) in &mut newly_triggered {
+            let points = Points::envelope(name, *delta, envelope.group_correlated_signals);
+            let previous = score;
+            score = self.record_points(session_hash, Some(points), enforce_shunt, ts);
+            if envelope.group_correlated_signals {
+                *delta = score.saturating_sub(previous);
+            }
         }
         let shunted = enforce_shunt && self.is_shunted(session_hash, Some(ts));
         ValidTrafficVerdict {
@@ -1963,7 +2063,7 @@ impl BehavioralScorer {
             let already_scored = self
                 .prune_signals(session, ts)
                 .iter()
-                .any(|(_, name, _)| name == SUSTAINED_ENUMERATION);
+                .any(|(_, points)| points.reviewed);
             let score = if flagged && enforce && !already_shunted && !already_scored {
                 self.record_signal(
                     session,
@@ -2039,6 +2139,7 @@ impl BehavioralScorer {
         session_hash: &str,
         entry: ValidTrafficEntry,
         cutoff: f64,
+        read_cutoff: Option<f64>,
     ) -> WindowStats {
         let hist = self
             .valid_history
@@ -2051,7 +2152,7 @@ impl BehavioralScorer {
             hist.pop_front();
         }
         hist.push_back(entry);
-        WindowStats::of(hist)
+        WindowStats::of(hist, read_cutoff)
     }
 
     /// Keep only the candidates that have not already fired inside the window,
@@ -3189,6 +3290,174 @@ mod tests {
             llm_chain_min_ms: 0,
             ..BehavioralEnvelope::default()
         }
+    }
+
+    #[test]
+    fn timing_and_fanout_each_contribute_once_but_combine_across_requests() {
+        for enforce in [false, true] {
+            let mut scorer = BehavioralScorer::new();
+            let env = BehavioralEnvelope {
+                group_correlated_signals: true,
+                cadence_burst_count: 3,
+                max_burst_requests: 2,
+                max_distinct_resources: 3,
+                max_distinct_routes: 3,
+                ..burst_dwell_envelope()
+            };
+            let mut run = |i, path: &str| {
+                scorer.evaluate_valid_traffic(
+                    &caller("s", true),
+                    &get(path),
+                    &env,
+                    enforce,
+                    Some(i as f64 * 0.02),
+                )
+            };
+            run(0, "/a");
+            run(1, "/b");
+            let timing = run(2, "/c");
+            assert_eq!(
+                timing.triggered_signals,
+                [("machine_tempo_burst", 35), ("oversized_request_burst", 0)]
+            );
+            assert_eq!(timing.score, 35);
+            assert!(!timing.shunted && !timing.would_shunt);
+            let combined = run(3, "/d");
+            assert_eq!(
+                combined.triggered_signals,
+                [
+                    ("valid_cred_resource_fanout", 40),
+                    ("valid_cred_route_fanout", 0)
+                ]
+            );
+            assert_eq!(combined.score, 75);
+            assert_eq!(combined.shunted, enforce);
+            assert!(combined.would_shunt);
+            assert_eq!(
+                scorer.get_score("s", Some(1.0)),
+                if enforce { 75 } else { 0 }
+            );
+            assert_eq!(scorer.shadow_score("s", Some(1.0)), 75);
+            assert_eq!(scorer.shadow_score("s", Some(32.0)), 0);
+            assert!(scorer.would_shunt("s", Some(32.0)));
+            assert!(!scorer.would_shunt("s", Some(901.0)));
+        }
+    }
+
+    #[test]
+    fn active_group_maximum_expires_per_event_and_merges_across_ledgers() {
+        let mut scorer = BehavioralScorer::new();
+        let strong = Points::envelope("llm_cadence_chain", 40, true);
+        let weak = Points::envelope("write_without_dwell", 35, true);
+        assert_eq!(scorer.record_points("a", Some(strong), false, 0.0), 40);
+        assert_eq!(scorer.record_points("a", Some(weak), true, 5.0), 35);
+        assert_eq!(scorer.shadow_score("a", Some(30.0)), 40);
+        assert_eq!(scorer.shadow_score("a", Some(30.1)), 35);
+        assert_eq!(scorer.shadow_score("a", Some(35.1)), 0);
+        assert!(!scorer.would_shunt("a", Some(36.0)));
+        assert_eq!(scorer.record_points("b", Some(weak), true, 0.0), 35);
+        assert_eq!(scorer.record_points("b", Some(strong), true, 1.0), 40);
+        assert_eq!(scorer.get_score("b", Some(30.1)), 40);
+        assert_eq!(
+            scorer.record_signal("b", "error_oracle_burst", 25, true, Some(30.2)),
+            65
+        );
+        assert!(scorer.is_shunted("b", Some(30.2)));
+    }
+
+    #[test]
+    fn grouping_is_opt_in_and_does_not_cap_independent_rules() {
+        let env = BehavioralEnvelope {
+            cadence_burst_count: 4,
+            ..burst_dwell_envelope()
+        };
+        let mut scorer = BehavioralScorer::new();
+        for i in 0..4 {
+            scorer.evaluate_valid_traffic(
+                &caller("old", true),
+                &get(&format!("/orders/{i}")),
+                &env,
+                true,
+                Some(i as f64 * 0.01),
+            );
+        }
+        assert_eq!(scorer.get_score("old", Some(1.0)), 70);
+        for name in [
+            "non_console_client",
+            "abnormal_write_ratio",
+            "long_horizon_resource_budget",
+            "long_horizon_request_budget",
+            "long_horizon_row_budget",
+        ] {
+            assert_eq!(
+                Points::envelope(name, 35, true)
+                    .combine(Points::envelope("machine_tempo_burst", 35, true))
+                    .total(),
+                70
+            );
+        }
+    }
+
+    #[test]
+    fn template_reads_ignore_retries_queries_writes_and_other_templates() {
+        let env = BehavioralEnvelope {
+            group_correlated_signals: true,
+            max_distinct_reads_per_template: 2,
+            max_distinct_resources: 0,
+            ..fanout_envelope()
+        };
+        let mut scorer = BehavioralScorer::new();
+        let mut run = |time, method: &str, path: &str| {
+            let query = [("page".into(), format!("{time}"))];
+            scorer.evaluate_valid_traffic(
+                &caller("s", true),
+                &TrafficStep {
+                    method,
+                    query_params: &query,
+                    ..get(path)
+                },
+                &env,
+                true,
+                Some(time),
+            )
+        };
+        for (time, method, path) in [
+            (0.0, "GET", "/orders/1"),
+            (2.0, "GET", "/orders/2"),
+            (3.0, "GET", "/orders/2/"),
+            (4.0, "POST", "/orders/3"),
+            (5.0, "GET", "/tickets/3"),
+            (10.1, "GET", "/orders/3"),
+        ] {
+            assert!(run(time, method, path).triggered_signals.is_empty());
+        }
+        let verdict = run(12.0, "GET", "/orders/4");
+        assert_eq!(verdict.triggered_signals, [("read_template_fanout", 40)]);
+        assert!(!verdict.shunted);
+        assert!(run(12.1, "GET", "/orders/5").triggered_signals.is_empty());
+    }
+
+    #[test]
+    fn grouped_score_is_bounded_and_preserves_independent_points_at_capacity() {
+        let mut scorer = BehavioralScorer::new();
+        for i in 0..MAX_EVENTS_PER_SESSION * 2 {
+            let name = if i % 2 == 0 {
+                "machine_tempo_burst"
+            } else {
+                "write_without_dwell"
+            };
+            assert_eq!(
+                scorer.record_points("s", Some(Points::envelope(name, 35, true)), true, 1.0),
+                35
+            );
+        }
+        assert_eq!(
+            scorer.record_signal("s", SUSTAINED_ENUMERATION, 25, true, Some(2.0)),
+            60
+        );
+        assert_eq!(scorer.signals["s"].len(), MAX_EVENTS_PER_SESSION);
+        assert!(scorer.signals["s"].back().unwrap().1.reviewed);
+        assert_eq!(scorer.get_score("s", Some(32.1)), 0);
     }
 
     /// Three distinct failing payloads, then three distinct resources: an

@@ -147,6 +147,54 @@ signals have [measured limits](#what-is-and-is-not-validated): they stop most
 callers who overstep, not one who stays inside what a stolen login allows, so
 observe them before you enforce on them.
 
+## Grouping correlated behavior signals
+
+A single burst can trigger several timing rules. To prevent that burst from
+being counted multiple times, enable grouping in the applicable
+`behavioral_envelope` or role envelope. Both settings below are optional.
+An explicit role envelope uses its own settings.
+
+```json
+{
+  "behavioral_envelope": {
+    "enabled": true,
+    "group_correlated_signals": true,
+    "max_distinct_reads_per_template": 3
+  }
+}
+```
+
+With grouping on, the scorer takes the strongest active signal in each row
+and adds the rows together.
+
+| Group | Signals |
+|---|---|
+| Timing | `machine_tempo_burst`, `llm_cadence_chain`, `oversized_request_burst`, `write_without_dwell` |
+| Fanout | `valid_cred_resource_fanout`, `valid_cred_route_fanout`, `read_template_fanout` |
+
+For example, a 35-point burst followed by a 40-point cadence signal
+contributes 40 points. A separate 40-point fanout then brings the total to
+80, above the default diversion threshold of 60. If the strongest event
+expires, the next strongest active event still counts. A diversion already
+in force keeps its usual lifetime. The same calculation applies to observed
+scores. All newly fired names remain visible, even with a zero increment.
+
+Other evidence stays additive, including explicit long-window budgets,
+write ratios, error patterns and calls to `record_signal`. Direct denials,
+workflow rules and mandatory approvals retain their semantics. A lower
+aggregate score can change score-based step-up decisions.
+
+`max_distinct_reads_per_template` independently enables a 40-point fanout
+signal. With the example setting, a fourth distinct successful GET path
+under the same dynamic template (for example, `/orders/{id}`) triggers it.
+The reads must fit inside both the behavioral window and the scorer's
+route-sweep window (10 seconds by default). Repeated reads and query changes
+on the same canonical path count once. The limit counts paths, so it does
+not estimate the number of records in a list response. Zero disables it.
+
+Start in observe mode. The [paired tuning comparison](behavior-bench/README.md#correlated-scoring)
+shows the effect on legitimate automation as well as hostile sessions.
+
 ## Checking resource scope before forwarding
 
 For a known principal, a resource ID is checked against the policy's

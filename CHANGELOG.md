@@ -6,6 +6,13 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+- Added optional `group_correlated_signals` and `max_distinct_reads_per_template`
+  to `BehavioralEnvelope`. Existing policies keep additive scoring and their
+  canonical digests. Rust callers using exhaustive struct literals need to
+  supply the two fields or use `..BehavioralEnvelope::default()`.
+- In grouped mode `ValidTrafficVerdict::triggered_signals` retains each
+  newly fired signal with its incremental contribution, which can be zero.
+
 - Added opt-in `scope_resource_paths` and `scope_value_paths` for string
   resource IDs and scope names in nested JSON and batches. The two new
   `PolicyConfig` maps default to empty and are omitted from the canonical

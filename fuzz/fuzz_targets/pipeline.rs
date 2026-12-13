@@ -144,16 +144,28 @@ fn run_step(engine: &Engine, step: &Step) -> String {
     transcript
 }
 
-fn new_engine() -> (Engine, Arc<ManualClock>) {
+fn new_engine(grouped: bool) -> (Engine, Arc<ManualClock>) {
     let clock = Arc::new(ManualClock::starting_at(START));
-    let engine = Engine::with_clock(sample_policy(), Arc::new(TestCrypto), clock.clone());
+    let mut policy = sample_policy();
+    if grouped {
+        policy.behavioral_envelope = Some(friendorfoe::policy::BehavioralEnvelope {
+            enabled: true,
+            group_correlated_signals: true,
+            max_distinct_reads_per_template: 1,
+            cadence_burst_count: 2,
+            max_burst_requests: 1,
+            ..Default::default()
+        });
+    }
+    let engine = Engine::with_clock(policy, Arc::new(TestCrypto), clock.clone());
     (engine, clock)
 }
 
 fuzz_target!(|data: &[u8]| {
     let mut cursor = Cursor::new(data);
-    let (first, first_clock) = new_engine();
-    let (second, second_clock) = new_engine();
+    let grouped = data.last().is_some_and(|b| b & 1 != 0);
+    let (first, first_clock) = new_engine(grouped);
+    let (second, second_clock) = new_engine(grouped);
 
     for _ in 0..MAX_STEPS {
         if cursor.is_empty() {

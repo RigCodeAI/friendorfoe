@@ -273,6 +273,13 @@ pub struct BehavioralEnvelope {
     pub window_seconds: u64,
     pub max_distinct_resources: usize,
     pub max_distinct_routes: usize,
+    /// Count only the strongest active timing signal and strongest active
+    /// fanout signal. Other evidence stays additive. Off by default.
+    pub group_correlated_signals: bool,
+    /// Distinct successful GET paths allowed under one dynamic template
+    /// within both the envelope and route-sweep windows. Ignores query
+    /// variations. Zero disables this signal.
+    pub max_distinct_reads_per_template: usize,
     pub min_machine_cadence_ms: u64,
     pub cadence_burst_count: usize,
     pub max_write_ratio_percent: u8,
@@ -375,6 +382,8 @@ impl Default for BehavioralEnvelope {
             window_seconds: 30,
             max_distinct_resources: 4,
             max_distinct_routes: 6,
+            group_correlated_signals: false,
+            max_distinct_reads_per_template: 0,
             min_machine_cadence_ms: 250,
             cadence_burst_count: 8,
             max_write_ratio_percent: 70,
@@ -827,6 +836,11 @@ impl PolicyConfig {
             window_seconds: uint("window_seconds", 30).clamp(5, 3600),
             max_distinct_resources: uint("max_distinct_resources", 4) as usize,
             max_distinct_routes: uint("max_distinct_routes", 6) as usize,
+            group_correlated_signals: be_val
+                .get("group_correlated_signals")
+                .and_then(JsonValue::as_bool)
+                .unwrap_or(false),
+            max_distinct_reads_per_template: uint("max_distinct_reads_per_template", 0) as usize,
             min_machine_cadence_ms: uint("min_machine_cadence_ms", 250),
             cadence_burst_count: uint("cadence_burst_count", 8) as usize,
             max_write_ratio_percent: uint("max_write_ratio_percent", 70).min(100) as u8,
@@ -1411,6 +1425,11 @@ impl PolicyConfig {
         let optional = [
             ("burst_gap_ms", env.burst_gap_ms, defaults.burst_gap_ms),
             (
+                "max_distinct_reads_per_template",
+                env.max_distinct_reads_per_template as u64,
+                0,
+            ),
+            (
                 "fast_write_count",
                 env.fast_write_count as u64,
                 defaults.fast_write_count as u64,
@@ -1465,6 +1484,12 @@ impl PolicyConfig {
             if value != default {
                 fields.push((key.to_string(), JsonValue::Number(value as f64)));
             }
+        }
+        if env.group_correlated_signals {
+            fields.push((
+                "group_correlated_signals".to_string(),
+                JsonValue::Bool(true),
+            ));
         }
         if !env.console_only_roles.is_empty() {
             fields.push((
