@@ -63,12 +63,13 @@ impl Points {
                 timing: delta,
                 ..Self::default()
             },
-            "valid_cred_resource_fanout" | "valid_cred_route_fanout" | "read_template_fanout" => {
-                Self {
-                    fanout: delta,
-                    ..Self::default()
-                }
-            }
+            "valid_cred_resource_fanout"
+            | "valid_cred_route_fanout"
+            | "read_template_fanout"
+            | "catalog_read_burst" => Self {
+                fanout: delta,
+                ..Self::default()
+            },
             _ => Self::additive(delta),
         }
     }
@@ -468,6 +469,7 @@ fn is_dynamic_segment(seg: &str, after_collection: bool) -> bool {
 
 #[derive(Debug, Clone)]
 struct ValidTrafficEntry {
+    catalog: Option<crate::catalog::Read>,
     ts: f64,
     method: String,
     canon_path_lower: String,
@@ -502,6 +504,7 @@ impl ValidTrafficEntry {
         Self {
             ts,
             method,
+            catalog: None,
             canon_path_lower: canon_lower,
             route_template,
             resource_key,
@@ -512,6 +515,7 @@ impl ValidTrafficEntry {
 
 /// What one session's sliding window of successful requests looks like.
 struct WindowStats {
+    catalog: bool,
     distinct_resources: usize,
     distinct_routes: usize,
     most_reads_on_template: usize,
@@ -569,7 +573,18 @@ impl WindowStats {
                 prev_step = Some(curr_step);
             }
         }
+        // Only the complete short window can qualify. Preserve every raw
+        // event so expiry, a mixed route, or a write restores normal timing.
+        let catalog = hist.front().and_then(|e| e.catalog).is_some_and(|first| {
+            first.list
+                && hist.len() <= first.limit + 1
+                && hist.iter().skip(1).all(|e| {
+                    e.catalog
+                        .is_some_and(|next| !next.list && next.tag == first.tag)
+                })
+        });
         Self {
+            catalog,
             distinct_resources: res_set.len(),
             distinct_routes: route_set.len(),
             most_reads_on_template,
@@ -693,13 +708,21 @@ fn envelope_candidates(
     if envelope.max_distinct_routes > 0 && stats.distinct_routes > envelope.max_distinct_routes {
         candidates.push(("valid_cred_route_fanout", 35));
     }
-    if envelope.max_distinct_reads_per_template > 0
-        && stats.most_reads_on_template > envelope.max_distinct_reads_per_template
-    {
+    let template_fanout = envelope.max_distinct_reads_per_template > 0
+        && stats.most_reads_on_template > envelope.max_distinct_reads_per_template;
+    if template_fanout {
         candidates.push(("read_template_fanout", 40));
     }
     if !is_authorized_agent && is_machine_tempo_burst(stats, envelope) {
-        candidates.push(("machine_tempo_burst", 35));
+        // An expected catalog burst and its template fanout describe the
+        // same reads. Retain both signals. Use a distinct name so a later
+        // mixed workflow can immediately earn independent timing points.
+        let burst = if stats.catalog && template_fanout && envelope.group_correlated_signals {
+            "catalog_read_burst"
+        } else {
+            "machine_tempo_burst"
+        };
+        candidates.push((burst, 35));
     }
     // Abnormal write-to-read ratio: a command storm with no reads alongside it.
     if envelope.min_requests_for_write_ratio > 0
@@ -1924,6 +1947,25 @@ impl BehavioralScorer {
         enforce_shunt: bool,
         now: Option<f64>,
     ) -> ValidTrafficVerdict {
+        self.evaluate_catalog_traffic(
+            caller,
+            step,
+            client_class,
+            envelope,
+            enforce_shunt,
+            (now, None),
+        )
+    }
+
+    pub(crate) fn evaluate_catalog_traffic(
+        &mut self,
+        caller: &Caller<'_>,
+        step: &TrafficStep<'_>,
+        client_class: ClientClass,
+        envelope: &BehavioralEnvelope,
+        enforce_shunt: bool,
+        (now, catalog): (Option<f64>, Option<crate::catalog::Read>),
+    ) -> ValidTrafficVerdict {
         let Caller {
             session_hash,
             principal,
@@ -1953,7 +1995,8 @@ impl BehavioralScorer {
         self.prune_stale_sessions_if_needed(ts);
 
         let cutoff = ts - envelope.window_seconds.max(5) as f64;
-        let entry = ValidTrafficEntry::new(ts, step);
+        let mut entry = ValidTrafficEntry::new(ts, step);
+        entry.catalog = catalog;
         if envelope.workflow_lookback_seconds > 0 {
             self.record_workflow_visit(
                 session_hash,

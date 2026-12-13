@@ -612,3 +612,35 @@ fn sealed_task_grants_and_rolling_limits_commit_together() {
         "task_records_exceeded"
     );
 }
+
+#[test]
+fn catalog_boundary_is_opt_in_and_reported_on_the_request() {
+    let profile = include_str!("../../../behavior-bench/analysis/candidate_catalog.json");
+    let previous = include_str!("../../../behavior-bench/analysis/candidate_grouped.json");
+    let read = |detector: &Detector, route: &str| {
+        let mut req = Request::new("GET", route);
+        req.headers
+            .push(("X-Client-Cert".into(), "CERT-AGENT-N1".into()));
+        detector.check_request(req)
+    };
+    for (source, restricted) in [(previous, false), (profile, true)] {
+        let sealed = seal_policy(source, Some(FLEET_SECRET)).unwrap();
+        let detector = Detector::from_policy_json(
+            &sealed,
+            Options {
+                policy_hmac_secret: Some(FLEET_SECRET.into()),
+                ..Options::default()
+            },
+        )
+        .unwrap();
+        let detail = read(&detector, "/api/v1/missions/M-101");
+        assert!(detail.allowed());
+        assert!(detail.check_response(200, b"{}").blocking.is_none());
+        let next = read(&detector, "/api/v1/reports/daily");
+        assert_eq!(next.allowed(), !restricted);
+        if let Some(hit) = next.blocking.as_ref() {
+            assert_eq!(hit.layer, "catalog");
+            assert_eq!(hit.reason, "catalog_workflow_violation");
+        }
+    }
+}

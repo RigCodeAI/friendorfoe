@@ -6,6 +6,10 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+- Added opt-in `catalog_workflows` to correlate expected review bursts
+  with template fanout and enforce time-limited role boundaries after
+  successful detail reads. Existing policies keep their digests.
+
 - Added a paired benchmark spanning the pre-P1 baseline and six merged
   detection revisions. It separates tuning and scripted comparisons from
   one-time external studies and reports early flags, approval holds,

@@ -85,6 +85,8 @@ pub enum Layer {
     Consumption,
     /// A request or response exceeded the authority of a provisioned task.
     Task,
+    /// A role left a bounded catalog workflow.
+    Catalog,
     WebSocket,
     /// The graduated response to a session whose score has reached the
     /// envelope's `step_up_threshold`: one of its writes is held for a
@@ -144,6 +146,7 @@ impl Layer {
             Layer::Coordination => 16,
             Layer::Consumption => 17,
             Layer::Task => 18,
+            Layer::Catalog => 19,
         }
     }
 }
@@ -348,6 +351,7 @@ impl Finding {
                 | Layer::Coordination
                 | Layer::Consumption
                 | Layer::Task
+                | Layer::Catalog
         )
     }
 }
@@ -382,6 +386,7 @@ pub struct RequestContext {
     pub mode: Mode,
     inv_result: InvariantResult,
     ownership_match: Option<(String, Option<String>)>,
+    catalog: std::sync::OnceLock<()>,
     task: std::sync::OnceLock<crate::task::Ticket>,
     would_block: WouldBlock,
 }
@@ -780,6 +785,7 @@ pub struct Engine {
     clock: SharedClock,
     scorer: Mutex<BehavioralScorer>,
     coordination: Mutex<crate::coordination::Tracker>,
+    catalogs: [Mutex<crate::catalog::Tracker>; 2],
     tasks: Mutex<crate::task::Ledger>,
     consumption: Mutex<crate::consumption::Tracker>,
     record_hash: std::hash::RandomState,
@@ -905,6 +911,7 @@ impl Engine {
             crypto,
             scorer: Mutex::new(BehavioralScorer::with_clock(clock.clone())),
             coordination: Mutex::default(),
+            catalogs: Default::default(),
             tasks: Mutex::default(),
             consumption: Mutex::default(),
             record_hash: std::hash::RandomState::new(),
@@ -1167,6 +1174,7 @@ impl Engine {
             mode,
             inv_result,
             ownership_match: None,
+            catalog: Default::default(),
             task: Default::default(),
             would_block: WouldBlock::default(),
         }
@@ -1216,7 +1224,7 @@ impl Engine {
 
         // Built-in layers, in evaluation order. A later layer never runs once an
         // earlier one blocks, which matters for the layers that keep state.
-        const BUILT_IN: [ScreenStep; 11] = [
+        const BUILT_IN: [ScreenStep; 12] = [
             Engine::screen_invariants,
             Engine::screen_session_canary,
             Engine::screen_static_canary,
@@ -1227,6 +1235,7 @@ impl Engine {
             Engine::screen_long_horizon,
             Engine::screen_workflow,
             Engine::screen_route_transition,
+            Engine::screen_catalog,
             Engine::screen_coordination,
         ];
         for step in BUILT_IN {
@@ -1265,6 +1274,35 @@ impl Engine {
                 self.settle(&mut shadow, ctx, Self::task_hit(reason))
             });
         Screening { shadow, blocking }
+    }
+
+    fn catalog_hit(reason: &'static str) -> Hit {
+        Hit {
+            finding: Finding::new(Layer::Catalog, Disposition::Deny, reason, Some("CWE-841")),
+            penalty: Penalty::None,
+        }
+    }
+
+    fn screen_catalog(
+        &self,
+        ctx: &RequestContext,
+        req: &RequestView<'_>,
+        layers: Layers,
+    ) -> Option<Hit> {
+        if !layers.contains(Layer::Catalog) || ctx.would_block() {
+            return None;
+        }
+        let policy = self.policy();
+        let rules = policy.catalog_workflows.as_ref()?;
+        let _ = ctx.catalog.set(());
+        let binding = rules.restriction(ctx, &self.record_hash)?;
+        let mut tracker = self.catalogs[usize::from(ctx.enforcing())]
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        tracker
+            .check(&binding, req, self.clock.now_unix_secs(), false)
+            .err()
+            .map(Self::catalog_hit)
     }
 
     fn screen_task(&self, ctx: &RequestContext, req: &RequestView<'_>) -> Result<(), &'static str> {
@@ -2194,7 +2232,7 @@ impl Engine {
         apply: bool,
         shadow: &mut Vec<Finding>,
     ) -> Option<EnvelopeOutcome> {
-        let (maybe_env, workflow_lookback) = {
+        let (maybe_env, workflow_lookback, catalog) = {
             let policy = self.policy.read().unwrap_or_else(PoisonError::into_inner);
             let policy_wide = policy
                 .behavioral_envelope
@@ -2213,6 +2251,11 @@ impl Engine {
             (
                 effective,
                 policy_wide.map_or(0, |env| env.workflow_lookback_seconds),
+                ctx.catalog
+                    .get()
+                    .and(response_body)
+                    .and(policy.catalog_workflows.as_ref())
+                    .and_then(|rules| rules.group(ctx, req, &self.record_hash)),
             )
         };
         let env = match maybe_env {
@@ -2240,7 +2283,7 @@ impl Engine {
             .scorer
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .evaluate_valid_traffic_for_client(
+            .evaluate_catalog_traffic(
                 &Caller {
                     session_hash: &ctx.session_hash,
                     principal: ctx.principal.as_ref(),
@@ -2256,7 +2299,7 @@ impl Engine {
                 ctx.client_class,
                 &env,
                 apply,
-                None,
+                (None, catalog),
             );
         if verdict.triggered_signals.is_empty() {
             return None;
@@ -2457,7 +2500,12 @@ impl Engine {
             bytes,
             &self.record_hash,
         );
-        if samples.is_empty() && ctx.task.get().is_none() {
+        let binding = ctx
+            .catalog
+            .get()
+            .and(policy.catalog_workflows.as_ref())
+            .and_then(|r| r.restriction(ctx, &self.record_hash));
+        if samples.is_empty() && ctx.task.get().is_none() && binding.is_none() {
             return None;
         }
         let task = if let Some(ticket) = ctx.task.get() {
@@ -2487,6 +2535,18 @@ impl Engine {
         } else {
             None
         };
+        // Keep the task, catalog and rolling budget checks atomic, in that lock order.
+        let catalog = if let Some(binding) = binding {
+            let mut tracker = self.catalogs[usize::from(ctx.enforcing())]
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            match tracker.check(&binding, req, self.clock.now_unix_secs(), true) {
+                Ok(pending) => Some((tracker, pending)),
+                Err(reason) => return Some(Self::catalog_hit(reason)),
+            }
+        } else {
+            None
+        };
         let excess = if samples.is_empty() {
             None
         } else {
@@ -2502,6 +2562,9 @@ impl Engine {
                 .err()
         };
         let Some(excess) = excess else {
+            if let Some((mut tracker, pending)) = catalog {
+                tracker.commit(pending)
+            }
             if let Some((mut ledger, rules, ticket, records)) = task {
                 ledger.commit(rules, ticket, ctx.enforcing(), records, bytes)
             }
