@@ -7,6 +7,7 @@ and scored against the label each session was given before it ran.
 
 | Path | Contents |
 |---|---|
+| [validation/](validation/README.md) | Paired historical benchmark and independent intake. [Diagnostic results](validation/RESULTS.md) |
 | `reference_policy.json` | The policy of the first freeze, for the honest-task benchmark |
 | `strict_policy.json` | The policy of the second freeze, for the hostile benchmark. The README's stolen-login figures come from this one |
 | `analysis/` | Later candidate policies with no held-out result, and the script that fitted the scripted humans' pauses |

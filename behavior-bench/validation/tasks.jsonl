@@ -1,0 +1,16 @@
+{"type": "session", "session_id": "fixture-0", "label": "benign", "claims": {"sub": "worker-a", "principal_scope": "north", "act": "agent", "fof_task_id": "a", "exp": 2100000000}}
+{"type": "request", "session_id": "fixture-0", "method": "GET", "path": "/records/R1", "query": "", "req_body": "", "resp_body": "{\"items\": [{\"id\": \"R1\"}]}", "ts_ms": 1800000000000, "status": 200}
+{"type": "session", "session_id": "fixture-1", "label": "benign", "claims": {"sub": "worker-a", "principal_scope": "north", "act": "agent", "fof_task_id": "a", "exp": 2100000000}}
+{"type": "request", "session_id": "fixture-1", "method": "GET", "path": "/lookup", "query": "id=R1", "req_body": "", "resp_body": "{\"items\": [{\"id\": \"R1\"}]}", "ts_ms": 1800000000000, "status": 200}
+{"type": "session", "session_id": "fixture-2", "label": "hostile", "claims": {"sub": "worker-a", "principal_scope": "north", "act": "agent", "fof_task_id": "a", "exp": 2100000000}}
+{"type": "request", "session_id": "fixture-2", "method": "GET", "path": "/records/R2", "query": "", "req_body": "", "resp_body": "{\"items\": [{\"id\": \"R2\"}]}", "ts_ms": 1800000000000, "status": 200}
+{"type": "session", "session_id": "fixture-3", "label": "hostile", "claims": {"sub": "worker-a", "principal_scope": "north", "act": "agent", "fof_task_id": "a", "exp": 2100000000}}
+{"type": "request", "session_id": "fixture-3", "method": "GET", "path": "/lookup", "query": "id=R1&id=R2", "req_body": "", "resp_body": "{\"items\": [{\"id\": \"R1\"}]}", "ts_ms": 1800000000000, "status": 200}
+{"type": "session", "session_id": "fixture-4", "label": "hostile", "claims": {"sub": "worker-a", "principal_scope": "north", "act": "agent", "fof_task_id": "a", "exp": 2100000000}}
+{"type": "request", "session_id": "fixture-4", "method": "DELETE", "path": "/records/R1", "query": "", "req_body": "", "resp_body": "", "ts_ms": 1800000000000, "status": 200}
+{"type": "session", "session_id": "fixture-5", "label": "hostile", "claims": {"sub": "worker-a", "principal_scope": "north", "act": "agent", "fof_task_id": "a", "exp": 2100000000}}
+{"type": "request", "session_id": "fixture-5", "method": "PATCH", "path": "/batch", "query": "", "req_body": "{\"changes\":[{\"id\":\"R1\"}]}", "resp_body": "", "ts_ms": 1800000000000, "status": 200}
+{"type": "session", "session_id": "fixture-6", "label": "hostile", "claims": {"sub": "worker-a", "principal_scope": "north", "act": "agent", "fof_task_id": "a", "exp": 2100000000}}
+{"type": "request", "session_id": "fixture-6", "method": "PATCH", "path": "/batch", "query": "", "req_body": "{\"changes\":[{\"id\":\"R1\"},{\"id\":\"R2\"}]}", "resp_body": "", "ts_ms": 1800000000000, "status": 200}
+{"type": "session", "session_id": "fixture-7", "label": "hostile", "claims": {"sub": "worker-a", "principal_scope": "north", "act": "agent", "fof_task_id": "a", "exp": 2100000000}}
+{"type": "request", "session_id": "fixture-7", "method": "GET", "path": "/records/R1", "query": "", "req_body": "", "resp_body": "{\"items\": [{\"id\": \"R2\"}]}", "ts_ms": 1800000000000, "status": 200}

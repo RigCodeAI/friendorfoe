@@ -6,6 +6,11 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+- Added a paired benchmark spanning the pre-P1 baseline and six merged
+  detection revisions. It separates tuning and scripted comparisons from
+  one-time external studies and reports early flags, approval holds,
+  false positives and engine latency by population.
+
 - Added opt-in `task_authorization` for task-only HTTP traffic. A verified
   `fof_task_id` selects a policy grant with exact operations, resource IDs,
   workflow prerequisites, expiry and shared ancestor budgets for calls,
