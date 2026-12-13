@@ -6,6 +6,12 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+- Added `eval_behavior --shared-engine` for chronological multi-session replay,
+  caller and swarm breakdowns, and first-intervention timing.
+- Only hostile tasks count as positives. Flags on legitimate undeclared
+  automation now count as false positives, including in unpinned `--strict`
+  runs. Existing isolated verdict files and detector behavior are unchanged.
+
 ## [0.4.1] - 2026-12-10
 
 Fixes the Envoy sidecar's examples, which failed on any upload or download

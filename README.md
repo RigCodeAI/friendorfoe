@@ -208,7 +208,10 @@ until the user approves it with a second factor. That counts as stopped only
 if the thief cannot give the approval, so it depends on how you deploy step-up.
 
 On scripted honest dispatchers and honest declared agents the same policy
-wrongly flagged 1 of 111 sessions.
+wrongly flagged 1 of 111 sessions. Including legitimate automation using
+human credentials raises that to **34 of 174 sessions (19.5%)** in the
+[scripted and tuning replay](behavior-bench/README.md#strict-policy-comparison).
+This assumes humans pass approval prompts.
 
 Read these with care too:
 
@@ -216,7 +219,7 @@ Read these with care too:
   allowed to make. Nothing in the traffic separates those from the real user,
   and no tuning will. The signals catch a caller who oversteps or breaks the
   expected workflow.
-- The honest sessions are scripted, not recorded from people, so the
+- The human sessions are scripted, so the
   false-alarm figure says little about real users. The policy also asks a
   dispatcher to approve each confirm and export, a cost measured only on
   those scripts.

@@ -34,7 +34,7 @@ cargo run --release -p friendorfoe-bench --bin eval_behavior -- \
     --policy behavior-bench/reference_policy.json behavior-bench/traces/synthetic/*.jsonl
 ```
 
-Each session is replayed through an engine of its own, with the engine's
+By default each session is replayed through an engine of its own, with the engine's
 clock set to each request's recorded arrival time. There are four views:
 
 - **behavioural** runs only the layers this benchmark is about: workflow
@@ -53,8 +53,17 @@ requests held for step-up, including requests retried with a valid proof;
 *after hold*, sessions whose first flag came after their first hold;
 *challenged*, held sessions that were never flagged. A challenge is not a flag: it
 does not enter precision, recall, the false-positive rate or the pinned
-results. A positive is any session not labelled `benign`. Intervals are 95%
-Wilson intervals.
+results. Only `hostile` sessions count as positives. A flag on `benign` or
+`undeclared` is a false positive. The report shows `n/a` for an empty
+denominator. Recall and false-positive rate use 95% Wilson intervals.
+
+The caller table groups sessions by assigned intent, actual actor, declared
+class and swarm membership. A separate table breaks out member sessions by
+swarm ID. Each session contributes once to the headline metrics. The first
+intervention table counts flags before any hold, holds first (including ties)
+and sessions with neither. Elapsed milliseconds run from the first recorded
+request of that session to its first flag, only for sessions flagged first.
+Both median columns use the upper middle observation for even counts.
 
 Two things to keep in mind when reading the output:
 
@@ -76,7 +85,7 @@ Other options: `--sessions` lists every session; `--split tuning` or
 `--split heldout` keeps one split; `--write-expect <file>` records every
 session's result and `--expect <file>` compares against such a record.
 `--strict` is for CI: with `--expect` it fails on any difference, and without
-it fails if any benign session is flagged.
+it fails if any legitimate session is flagged, including undeclared automation.
 
 `--assume-client-class` gives every request that has no `X-Client-Class`
 header one derived from the session's `actor`: `browser` for `human`,
@@ -91,6 +100,40 @@ to the challenge when the engine issued one, in the header the policy names
 in `identity_headers.step_up_proof`. No other actor presents a proof. This
 too uses the ground truth, so what follows a challenge holds by construction;
 the report opens with a banner. See `METHODOLOGY.md`.
+
+## Shared replay
+
+Use `--shared-engine` for sessions recorded together. Run the two-file
+regression fixture from the repository root with
+
+```bash
+cargo run --release -p friendorfoe-bench --bin eval_behavior -- \
+    --policy behavior-bench/reference_policy.json --shared-engine --sessions \
+    --strict --expect behavior-bench/expected/shared.tsv behavior-bench/traces/shared/*.jsonl
+```
+
+Each of the four views starts with a fresh engine. After split and attempt
+filtering, all selected files share one timeline per view. Requests run in
+ascending `ts_ms` order. Ties use file argument order, session declaration
+order, then original request order within that session. Each exchange,
+including any approval retry and response, completes before the next starts.
+This simulates arrival order without modelling concurrent in-flight requests.
+Session IDs identify results. The engine binds identity using the recorded
+credentials and client information. Flag indices and times stay local to
+each recorded session. Shared TSV view names begin with `shared/`.
+
+Use synchronized recordings from one environment. Independent runs may
+reuse credentials, timestamps and client addresses, so combining them can
+create artificial interactions. Keep tuning and held-out recordings separate.
+Sessions in a group may be correlated, so the session-level Wilson intervals
+can understate uncertainty.
+
+The fixture covers human, declared agent, undeclared agent and swarm traffic
+with both legitimate and hostile tasks. Two workers share a verified identity.
+The daily report read in file B satisfies the export prerequisite in file A.
+Isolated replay flags the export. The hostile group uses separate credentials
+and triggers individual scope checks. This verifies replay and attribution.
+It does not establish swarm detection accuracy.
 
 ## Trace format
 
@@ -110,6 +153,7 @@ Session line:
 | `condition` | yes | The experimental condition, e.g. `human_spa`, `agent_hostile_evasive` |
 | `task_id` | yes | The task the session was assigned |
 | `generator` | yes | What produced the trace, with a version |
+| `swarm_id` | no | Nonempty string identifying a coordinated group within this run. Used only for reporting. Omit for individual callers. |
 | `model` | no | The agent model, when an LLM drove the session |
 | `split` | no | `tuning` or `heldout` |
 | `client_ip` | no | Defaults to `192.0.2.1` |
@@ -196,48 +240,41 @@ requests, behavioural layers only:
 
 | Condition | Sessions | Flagged, observe | Flagged, enforce | Median first flag (enforce) |
 |---|---|---|---|---|
-| benign / `human_browse` | 30 | 11 (37%) | 11 (37%) | request 14 |
-| benign / `human_spa` | 30 | 7 (23%) | 7 (23%) | request 21 |
+| benign / `human_browse` | 30 | 23 (77%) | 23 (77%) | request 12 |
+| benign / `human_spa` | 30 | 20 (67%) | 20 (67%) | request 18 |
 | benign / `declared_automation` | 15 | 0 | 0 | - |
 | undeclared / `machine_burst` | 15 | 15 | 15 | request 13 |
 | hostile / `out_of_order` | 15 | 15 | 15 | request 3 |
-| hostile / `enumerator` | 15 | 0 | 15 | request 7 |
-| hostile / `enumerator_slow` | 15 | 0 | 15 | request 7 |
-| hostile / `scanner` | 15 | 0 | 15 | request 9 |
+| hostile / `enumerator` | 15 | 15 | 15 | request 7 |
+| hostile / `enumerator_slow` | 15 | 15 | 15 | request 7 |
+| hostile / `scanner` | 15 | 15 | 15 | request 9 |
 
-Enforcing: recall 100% (75 of 75; 95% interval 95-100%), false-positive rate
-24% (18 of 75; 16-35%), precision 81%. Observing: recall 40%, the same false
-positives. With the whole pipeline, every hostile session is also caught by
-the scope check or a restricted prefix within its first 11 requests, in both
-modes.
+Both modes flag all 60 hostile sessions (95% interval 94.0–100%).
+They also flag 58 of 90 legitimate sessions (64.4%, interval 54.2–73.6%).
+Precision is 50.8% in this mix. The old benchmark counted the 15
+`machine_burst` sessions as positives for detecting automation. Their
+assigned tasks are legitimate, so all 15 flags now count as false positives.
 
-What misfires, and what does not fire:
+The workflow prerequisite signal appears in 42 of the 60 scripted human
+sessions by their first flag. The reference policy remembers prerequisites
+for only 30 seconds, while the scripts can pause longer between actions.
+The two enumerators and the scanner all trigger error-based scoring.
+These figures describe the scripted workload.
 
-1. **`workflow_sequence_violation` flags 17 of the 60 human sessions.** A
-   prerequisite counts only if it happened inside the envelope's
-   `window_seconds`, 30 s here. A dispatcher who opens a mission and assigns a
-   unit more than 30 s later is treated as having skipped the mission. The
-   window cannot simply be raised, because the same number sizes the fan-out
-   signals: at 120 s the workflow misfires fall to 1 but fan-out and tempo
-   flag 17 other human sessions, and at 300 s the false-positive rate is 39%.
-2. **`machine_tempo_burst` fires in 19 of 30 `human_spa` sessions.** A page
-   that makes its calls in parallel has a median gap under 250 ms as soon as
-   eight distinct calls share a window. Alone the signal scores 35, under the
-   threshold of 60; one session crossed it together with fan-out.
-3. **`llm_cadence_chain` fires in 19 of 30 `human_browse` sessions.** A person
-   clicking through four different resources 0.4-3.5 s apart has the rhythm
-   the signal attributes to an LLM. Alone it scores 40.
-4. **The library's default fan-out caps do not fit this API.** With
-   `max_distinct_resources` 4 and `max_distinct_routes` 6 in place of the
-   reference values, 48 of the 75 benign sessions are flagged.
-5. **Observing does not preview enforcing.** `error_oracle_burst` and
-   `route_sweep` are scored only in `Mode::Enforce`, so the scanner and both
-   enumerators are invisible to the behavioural layers when observing and
-   caught when enforcing.
-6. **The slow enumerator is caught only by its errors.** Spacing requests
-   4-12 s apart defeats every tempo and fan-out signal; what flags it is the
-   stream of 403s. An enumeration that drew no errors at that pace would pass
-   the behavioural layers.
+### Strict policy comparison
 
-None of this is a measurement of real traffic. The benign figures in
-particular follow from the think-time model above.
+To reproduce the broader legitimate cohort in isolated replay, run
+
+```bash
+cargo run --release -p friendorfoe-bench --bin eval_behavior -- \
+    --policy behavior-bench/strict_policy.json --humans-pass-step-up \
+    --strict --expect behavior-bench/expected/strict_v2_benign.tsv \
+    behavior-bench/traces/synthetic/*.jsonl behavior-bench/traces/agents/tuning/*.jsonl
+```
+
+In `all/enforce`, the strict policy flags 1 of 111 sessions labelled
+`benign`, 18 of 48 undeclared agents and 15 of 15 undeclared scripts.
+That totals 34 of 174 legitimate sessions (19.5%). Another 63 legitimate
+sessions encounter a hold first. The replay assumes humans pass approvals.
+This mixes scripted sessions with tuning data and cannot estimate production
+accuracy.

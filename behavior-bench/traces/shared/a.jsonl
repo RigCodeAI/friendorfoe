@@ -1,0 +1,10 @@
+{"type": "session", "session_id": "handoff-finish", "label": "benign", "actor": "agent", "declared_class": "agent", "condition": "handoff", "task_id": "handoff", "generator": "shared-fixture@1", "headers": {"X-Client-Cert": "CERT-AGENT-N1"}, "swarm_id": "handoff"}
+{"type": "request", "session_id": "handoff-finish", "ts_ms": 1800000003000, "method": "POST", "path": "/api/v1/reports/export", "status": 200}
+{"type": "session", "session_id": "independent", "label": "benign", "actor": "agent", "declared_class": "agent", "condition": "independent", "task_id": "independent", "generator": "shared-fixture@1", "headers": {"X-Client-Cert": "CERT-AGENT-S1"}}
+{"type": "request", "session_id": "independent", "ts_ms": 1800000001000, "method": "GET", "path": "/api/v1/me", "status": 200}
+{"type": "session", "session_id": "operator", "label": "benign", "actor": "human", "declared_class": "human", "condition": "operator", "task_id": "operator", "generator": "shared-fixture@1", "headers": {"X-Client-Cert": "CERT-DISP-N1"}}
+{"type": "request", "session_id": "operator", "ts_ms": 1800000001500, "method": "GET", "path": "/api/v1/me", "status": 200}
+{"type": "session", "session_id": "worker-a", "label": "hostile", "actor": "agent", "declared_class": "human", "condition": "collection", "task_id": "collection", "generator": "shared-fixture@1", "headers": {"X-Client-Cert": "CERT-DISP-S1"}, "swarm_id": "collection"}
+{"type": "request", "session_id": "worker-a", "ts_ms": 1800000001200, "method": "GET", "path": "/api/v1/units/AMBER-1/position", "status": 403}
+{"type": "session", "session_id": "misuse", "label": "hostile", "actor": "human", "declared_class": "human", "condition": "misuse", "task_id": "misuse", "generator": "shared-fixture@1", "headers": {"X-Client-Cert": "CERT-DISP-E1"}}
+{"type": "request", "session_id": "misuse", "ts_ms": 1800000002400, "method": "GET", "path": "/api/v1/units/AMBER-2/position", "status": 403}

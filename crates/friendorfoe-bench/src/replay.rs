@@ -1,7 +1,7 @@
 //! Replay a recorded session through the engine on the recorded timeline.
 //!
-//! Each session gets an engine of its own, so sessions cannot contaminate one
-//! another and their timestamps need not be coordinated. The engine's clock is
+//! Sessions run independently by default. Shared replay interleaves them using
+//! one engine per view. In both cases the engine clock is
 //! set to each request's recorded arrival time before the request is replayed.
 
 use std::collections::BTreeSet;
@@ -335,26 +335,78 @@ pub fn replay_session_with(
     mode: Mode,
     options: ReplayOptions,
 ) -> SessionOutcome {
-    let assumed_class = options
-        .assume_client_class
-        .then(|| assumed_client_class(&session.meta.actor))
-        .flatten();
-    let clock = Arc::new(ReplayClock::default());
-    let engine = Engine::with_clock(policy.clone(), Arc::new(TestCrypto), clock.clone());
-    let proves_presence = options.humans_pass_step_up && session.meta.actor == "human";
-    if proves_presence {
-        engine.set_step_up_secret(STEP_UP_KEY);
+    let replay = Replay::new(policy, layers, mode, options);
+    let mut outcome = SessionOutcome::default();
+    for idx in 0..session.requests.len() {
+        replay.exchange(session, idx, &mut outcome);
     }
-    let proof_header = policy.identity_headers.step_up_proof.first();
-    let enforcing = mode == Mode::Enforce;
-    let mut outcome = SessionOutcome {
-        requests: session.requests.len(),
-        ..SessionOutcome::default()
-    };
-    let started_ms = session.requests.first().map_or(0, |r| r.ts_ms);
+    outcome
+}
 
-    for (idx, record) in session.requests.iter().enumerate() {
-        clock.set_ms(record.ts_ms);
+/// Replay timestamp-sorted sessions from one recording on a common engine.
+/// Results remain in input order. Equal timestamps use input session order
+/// and then request order. Session IDs are reporting metadata only.
+pub fn replay_shared(
+    policy: &PolicyConfig,
+    sessions: &[Session],
+    layers: LayerSet,
+    mode: Mode,
+    options: ReplayOptions,
+) -> Vec<SessionOutcome> {
+    let replay = Replay::new(policy, layers, mode, options);
+    let mut outcomes = vec![SessionOutcome::default(); sessions.len()];
+    let mut timeline = Vec::new();
+    for (id, session) in sessions.iter().enumerate() {
+        for (idx, record) in session.requests.iter().enumerate() {
+            timeline.push((record.ts_ms, id, idx));
+        }
+    }
+    timeline.sort_unstable();
+    for (_, id, idx) in timeline {
+        replay.exchange(&sessions[id], idx, &mut outcomes[id]);
+    }
+    outcomes
+}
+
+struct Replay<'a> {
+    engine: Engine,
+    clock: Arc<ReplayClock>,
+    proof_header: Option<&'a String>,
+    layers: LayerSet,
+    mode: Mode,
+    options: ReplayOptions,
+}
+
+impl<'a> Replay<'a> {
+    fn new(policy: &'a PolicyConfig, layers: LayerSet, mode: Mode, options: ReplayOptions) -> Self {
+        let clock = Arc::new(ReplayClock::default());
+        let engine = Engine::with_clock(policy.clone(), Arc::new(TestCrypto), clock.clone());
+        if options.humans_pass_step_up {
+            engine.set_step_up_secret(STEP_UP_KEY);
+        }
+        Self {
+            engine,
+            clock,
+            proof_header: policy.identity_headers.step_up_proof.first(),
+            layers,
+            mode,
+            options,
+        }
+    }
+
+    fn exchange(&self, session: &Session, idx: usize, outcome: &mut SessionOutcome) {
+        let engine = &self.engine;
+        let (layers, mode, options) = (self.layers, self.mode, self.options);
+        let enforcing = mode == Mode::Enforce;
+        let assumed_class = options
+            .assume_client_class
+            .then(|| assumed_client_class(&session.meta.actor))
+            .flatten();
+        let proves_presence = options.humans_pass_step_up && session.meta.actor == "human";
+        let record = &session.requests[idx];
+        let started_ms = session.requests[0].ts_ms;
+        outcome.requests += 1;
+        self.clock.set_ms(record.ts_ms);
         let mut headers = request_headers(session, record, assumed_class);
         let query = parse_query_params(&record.query);
         let mut step = Step::default();
@@ -375,7 +427,7 @@ pub fn replay_session_with(
                     .find(|f| f.disposition == Disposition::StepUp)?;
                 let principal_id = ctx.principal_id()?;
                 let token = step_up_proof(finding, principal_id, record.ts_ms / 1000);
-                Some((proof_header?.clone(), token))
+                Some((self.proof_header?.clone(), token))
             })
             .flatten();
         let passed_step_up = proof.is_some();
@@ -464,7 +516,6 @@ pub fn replay_session_with(
             outcome.first_flag_signals = outcome.signals.clone();
         }
     }
-    outcome
 }
 
 #[cfg(test)]
@@ -504,6 +555,7 @@ mod tests {
                 session_id: "s".to_string(),
                 label: Label::Hostile,
                 actor: "script".to_string(),
+                swarm_id: None,
                 declared_class: "human".to_string(),
                 condition: "test".to_string(),
                 task_id: "t".to_string(),
@@ -516,6 +568,105 @@ mod tests {
                 attempted: None,
             },
             requests,
+        }
+    }
+
+    #[test]
+    fn shared_replay_orders_events_and_keeps_local_positions_and_times() {
+        let mut even = session(8, 50);
+        let mut odd = even.clone();
+        even.requests.retain(|r| r.ts_ms % 100 == 0);
+        odd.requests.retain(|r| r.ts_ms % 100 != 0);
+        odd.meta.session_id = "other".into();
+        for r in &mut odd.requests {
+            r.session_id.clone_from(&odd.meta.session_id);
+        }
+        let policy = policy();
+        for view in crate::report::View::ALL {
+            let run = |sessions: &[Session]| {
+                replay_shared(
+                    &policy,
+                    sessions,
+                    view.layers,
+                    view.mode,
+                    ReplayOptions::default(),
+                )
+            };
+            assert!(!run(std::slice::from_ref(&even))[0].flagged);
+            assert!(!run(std::slice::from_ref(&odd))[0].flagged);
+            // The last request belongs to the first input session.
+            let outcomes = run(&[odd.clone(), even.clone()]);
+            assert_eq!(outcomes[0].first_flag, Some(4));
+            assert_eq!(outcomes[0].first_flag_elapsed_ms, Some(300));
+            assert_eq!(outcomes[0].requests, 4);
+            assert!(!outcomes[1].flagged);
+            assert_eq!(
+                run(&[even.clone(), odd.clone()]),
+                [outcomes[1].clone(), outcomes[0].clone()]
+            );
+
+            let mut tied = odd.clone();
+            tied.requests[3].ts_ms = even.requests[3].ts_ms;
+            let outcomes = run(&[tied, even.clone()]);
+            assert!(!outcomes[0].flagged);
+            assert_eq!(outcomes[1].first_flag, Some(4));
+        }
+    }
+
+    #[test]
+    fn shared_state_follows_credentials_independently_of_ground_truth() {
+        let mut first = session(8, 50);
+        let mut second = first.clone();
+        first.requests.truncate(4);
+        second.requests.drain(..4);
+        second.meta.session_id = "second".into();
+        for record in &mut second.requests {
+            record.session_id.clone_from(&second.meta.session_id);
+        }
+        let policy = policy();
+        let run = |sessions: &[Session]| {
+            replay_shared(
+                &policy,
+                sessions,
+                LayerSet::All,
+                Mode::Enforce,
+                ReplayOptions::default(),
+            )
+        };
+        let mut sessions = [first, second];
+        let original = run(&sessions);
+        assert!(original[1].flagged);
+        sessions[0].meta.swarm_id = Some("team".into());
+        sessions[1].meta.swarm_id = Some("team".into());
+        sessions[1].meta.actor = "human".into();
+        sessions[1].meta.label = Label::Benign;
+        assert_eq!(run(&sessions), original);
+        sessions[1].meta.headers[0].1 = "CERT-AMBER-2".into();
+        assert!(run(&sessions).iter().all(|outcome| !outcome.flagged));
+    }
+
+    #[test]
+    fn shared_single_session_matches_isolated_with_replay_options() {
+        let options = ReplayOptions {
+            assume_client_class: true,
+            humans_pass_step_up: true,
+        };
+        for actor in ["human", "agent"] {
+            let (policy, session) = step_up_case(actor, "/api/v1/notes");
+            for view in crate::report::View::ALL {
+                let isolated =
+                    replay_session_with(&policy, &session, view.layers, view.mode, options);
+                assert_eq!(
+                    replay_shared(
+                        &policy,
+                        std::slice::from_ref(&session),
+                        view.layers,
+                        view.mode,
+                        options
+                    ),
+                    [isolated]
+                );
+            }
         }
     }
 

@@ -5,7 +5,7 @@
 //!     --policy behavior-bench/reference_policy.json behavior-bench/traces/synthetic/*.jsonl
 //! ```
 //!
-//! Every session is replayed through an engine of its own, with the engine's
+//! By default each session gets a fresh engine, with the engine's
 //! clock driven by the recorded timestamps, in four views: the behavioural
 //! layers alone and the whole pipeline, each in `Mode::Observe` and
 //! `Mode::Enforce`. A session counts as flagged when the engine would have
@@ -14,12 +14,13 @@
 //!
 //! Options:
 //!
+//! - `--shared-engine` interleaves all selected sessions in one engine per view.
 //! - `--expect <file>` compares every session's result with a results file and
 //!   lists the differences; `--write-expect <file>` writes that file.
 //! - `--strict` makes the run fail (for CI). With `--expect` it fails when
 //!   any result differs from the file, so known false positives stay pinned
-//!   and visible there. Without it, it fails when any `benign` session is
-//!   flagged in any view.
+//!   and visible there. Without it, any flag on a legitimate session
+//!   (`benign` or `undeclared`) fails the run.
 //! - `--split <name>` keeps only the sessions of one split (`tuning`, `heldout`).
 //! - `--sessions` prints one line per session.
 //! - `--digest <policy.json>` prints the `sha256` the policy file must declare
@@ -37,7 +38,7 @@
 
 use std::process::ExitCode;
 
-use friendorfoe_bench::replay::{replay_session_with, ReplayOptions};
+use friendorfoe_bench::replay::{replay_session_with, replay_shared, ReplayOptions};
 use friendorfoe_bench::report::{
     assumed_client_class_notice, diff_expectations, expectation_lines, render_sessions,
     render_view, Confusion, Scored, View,
@@ -45,7 +46,7 @@ use friendorfoe_bench::report::{
 use friendorfoe_bench::trace::{parse_trace, Session};
 use friendorfoe_bench::{load_policy, policy_digest};
 
-const USAGE: &str = "usage: eval_behavior --policy <policy.json> [--strict] [--sessions] \
+const USAGE: &str = "usage: eval_behavior --policy <policy.json> [--strict] [--sessions] [--shared-engine] \
 [--split <name>] [--assume-client-class] [--humans-pass-step-up] [--expect <file> | --write-expect <file>] \
 <trace.jsonl>...\n       \
 eval_behavior --digest <policy.json>";
@@ -58,6 +59,7 @@ struct Args {
     write_expect: Option<String>,
     split: Option<String>,
     strict: bool,
+    shared_engine: bool,
     sessions: bool,
     assume_client_class: bool,
     humans_pass_step_up: bool,
@@ -75,6 +77,7 @@ fn parse_args() -> Result<Args, String> {
             "--expect" => args.expect = Some(value("--expect")?),
             "--write-expect" => args.write_expect = Some(value("--write-expect")?),
             "--split" => args.split = Some(value("--split")?),
+            "--shared-engine" => args.shared_engine = true,
             "--strict" => args.strict = true,
             "--sessions" => args.sessions = true,
             "--assume-client-class" => args.assume_client_class = true,
@@ -161,6 +164,13 @@ fn run() -> Result<bool, String> {
             .map(|s| format!(", split '{s}'"))
             .unwrap_or_default()
     );
+    if args.shared_engine {
+        println!(
+            "replay   shared engine per view (--shared-engine), ordered by recorded arrival time"
+        );
+    } else {
+        println!("replay   isolated engine per session");
+    }
     if left_out > 0 {
         println!("left out {left_out} sessions marked not attempted, or with no request");
     }
@@ -169,22 +179,41 @@ fn run() -> Result<bool, String> {
     let mut ok = true;
     let mut actual: Vec<String> = Vec::new();
     for view in View::ALL {
+        let outcomes = if args.shared_engine {
+            replay_shared(&policy, &sessions, view.layers, view.mode, options)
+        } else {
+            sessions
+                .iter()
+                .map(|session| {
+                    replay_session_with(&policy, session, view.layers, view.mode, options)
+                })
+                .collect()
+        };
         let scored: Vec<Scored> = sessions
             .iter()
-            .map(|session| Scored {
+            .zip(outcomes)
+            .map(|(session, outcome)| Scored {
                 meta: session.meta.clone(),
-                outcome: replay_session_with(&policy, session, view.layers, view.mode, options),
+                outcome,
             })
             .collect();
         println!("{}", render_view(view, &scored));
         if args.sessions {
             println!("{}", render_sessions(view, &scored));
         }
-        actual.extend(expectation_lines(view, &scored));
+        // Keep existing isolated pins byte-for-byte and make shared pins distinct
+        // even when the outcomes happen to be identical.
+        actual.extend(expectation_lines(view, &scored).into_iter().map(|line| {
+            if args.shared_engine {
+                format!("shared/{line}")
+            } else {
+                line
+            }
+        }));
         let false_positives = Confusion::of(&scored).false_positives;
         if args.strict && args.expect.is_none() && false_positives > 0 {
             eprintln!(
-                "strict: {false_positives} benign session(s) flagged in {}",
+                "strict: {false_positives} legitimate session(s) flagged in {}",
                 view.name()
             );
             ok = false;

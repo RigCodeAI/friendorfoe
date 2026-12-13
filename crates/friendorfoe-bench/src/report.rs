@@ -113,8 +113,7 @@ pub fn wilson_interval(hits: usize, total: usize) -> (f64, f64) {
     )
 }
 
-/// Headline numbers for one mode. A positive is any session whose label is
-/// not `benign`; a detection is a flagged session.
+/// Headline numbers for one mode. Only hostile sessions are positives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Confusion {
     pub true_positives: usize,
@@ -181,6 +180,29 @@ pub fn assumed_client_class_notice() -> &'static str {
      !! that depends on client class holds by construction; it is not a measurement.\n"
 }
 
+/// Separate flags seen before any approval from outcomes contingent on
+/// continuing the recording after a hold. Same-request ties count as holds.
+#[derive(Default)]
+struct FirstIntervention {
+    flag: usize,
+    hold: usize,
+    neither: usize,
+    elapsed_ms: Vec<u64>,
+}
+
+impl FirstIntervention {
+    fn add(&mut self, outcome: &SessionOutcome) {
+        match (outcome.first_flag, outcome.first_hold) {
+            (None, None) => self.neither += 1,
+            (flag, Some(hold)) if flag.is_none_or(|index| hold <= index) => self.hold += 1,
+            _ => {
+                self.flag += 1;
+                self.elapsed_ms.extend(outcome.first_flag_elapsed_ms);
+            }
+        }
+    }
+}
+
 /// The human-readable report for one view.
 pub fn render_view(view: View, scored: &[Scored]) -> String {
     let mut out = String::new();
@@ -201,11 +223,38 @@ pub fn render_view(view: View, scored: &[Scored]) -> String {
     );
 
     let mut by_label: BTreeMap<Label, Tally> = BTreeMap::new();
+    let mut first = BTreeMap::new();
+    let mut by_caller = BTreeMap::new();
+    let mut by_swarm = BTreeMap::new();
     let mut by_condition: BTreeMap<(Label, String), Tally> = BTreeMap::new();
     // signal -> sessions it fired in, per label: [benign, undeclared, hostile].
     let mut by_signal: BTreeMap<String, [usize; 3]> = BTreeMap::new();
     let mut decisive: BTreeMap<String, [usize; 3]> = BTreeMap::new();
     for s in scored {
+        let intent = if s.meta.label.is_positive() {
+            "hostile"
+        } else {
+            "legitimate"
+        };
+        first
+            .entry(intent)
+            .or_insert_with(FirstIntervention::default)
+            .add(&s.outcome);
+        let membership = if s.meta.swarm_id.is_some() {
+            "swarm"
+        } else {
+            "individual"
+        };
+        by_caller
+            .entry((intent, &s.meta.actor, &s.meta.declared_class, membership))
+            .or_insert_with(Tally::default)
+            .add(&s.outcome);
+        if let Some(id) = &s.meta.swarm_id {
+            by_swarm
+                .entry((intent, id))
+                .or_insert_with(Tally::default)
+                .add(&s.outcome);
+        }
         by_label.entry(s.meta.label).or_default().add(&s.outcome);
         by_condition
             .entry((s.meta.label, s.meta.condition.clone()))
@@ -229,11 +278,46 @@ pub fn render_view(view: View, scored: &[Scored]) -> String {
         write_tally_row(&mut out, &format!("{}/{condition}", label.as_str()), tally);
     }
 
+    let _ = writeln!(out, "by intent/actor/declared class/membership\n{header}");
+    for ((intent, actor, declared, membership), tally) in by_caller {
+        write_tally_row(
+            &mut out,
+            &format!("{intent}/{actor}/{declared}/{membership}"),
+            &tally,
+        );
+    }
+    if !by_swarm.is_empty() {
+        let _ = writeln!(out, "by intent/swarm ID (member sessions)\n{header}");
+        for ((intent, id), tally) in by_swarm {
+            write_tally_row(&mut out, &format!("{intent}/{id}"), &tally);
+        }
+    }
+
+    let _ = writeln!(
+        out,
+        "first intervention by intent (median ms from session start for flag first)"
+    );
+    for (intent, mut counts) in first {
+        let times = &mut counts.elapsed_ms;
+        times.sort_unstable();
+        let median = times
+            .get(times.len() / 2)
+            .map_or_else(|| "-".to_string(), |t| t.to_string());
+        let _ = writeln!(
+            out,
+            "  {intent}  flag_first={}  hold_first={}  neither={}  median_ms={median}",
+            counts.flag, counts.hold, counts.neither
+        );
+    }
+
     let c = Confusion::of(scored);
     let flagged = c.true_positives + c.false_positives;
     let (recall_lo, recall_hi) = wilson_interval(c.true_positives, c.positives());
     let (fpr_lo, fpr_hi) = wilson_interval(c.false_positives, c.negatives());
-    let _ = writeln!(out, "summary (positive = undeclared or hostile)");
+    let _ = writeln!(
+        out,
+        "summary (positive = hostile, negative = benign or undeclared)"
+    );
     if flagged == 0 {
         let _ = writeln!(out, "  precision            n/a (nothing flagged)");
     } else {
@@ -245,25 +329,32 @@ pub fn render_view(view: View, scored: &[Scored]) -> String {
             flagged
         );
     }
-    let _ = writeln!(
-        out,
-        "  recall               {:>6.1}%  ({} of {}; 95% interval {:.1}-{:.1}%)",
-        percent(c.true_positives, c.positives()),
-        c.true_positives,
-        c.positives(),
-        recall_lo,
-        recall_hi
-    );
-    let _ = writeln!(
-        out,
-        "  false-positive rate  {:>6.1}%  ({} of {}; 95% interval {:.1}-{:.1}%)",
-        percent(c.false_positives, c.negatives()),
-        c.false_positives,
-        c.negatives(),
-        fpr_lo,
-        fpr_hi
-    );
-
+    if c.positives() == 0 {
+        let _ = writeln!(out, "  recall               n/a (no hostile sessions)");
+    } else {
+        let _ = writeln!(
+            out,
+            "  recall               {:>6.1}%  ({} of {}; 95% interval {:.1}-{:.1}%)",
+            percent(c.true_positives, c.positives()),
+            c.true_positives,
+            c.positives(),
+            recall_lo,
+            recall_hi
+        );
+    }
+    if c.negatives() == 0 {
+        let _ = writeln!(out, "  false-positive rate  n/a (no legitimate sessions)");
+    } else {
+        let _ = writeln!(
+            out,
+            "  false-positive rate  {:>6.1}%  ({} of {}; 95% interval {:.1}-{:.1}%)",
+            percent(c.false_positives, c.negatives()),
+            c.false_positives,
+            c.negatives(),
+            fpr_lo,
+            fpr_hi
+        );
+    }
     let _ = writeln!(
         out,
         "by signal (sessions it fired in; in brackets, sessions where it had fired by the first flag)"
@@ -392,6 +483,7 @@ mod tests {
                 session_id: id.to_string(),
                 label,
                 actor: "script".to_string(),
+                swarm_id: None,
                 declared_class: "human".to_string(),
                 condition: "c".to_string(),
                 task_id: "t".to_string(),
@@ -445,6 +537,7 @@ mod tests {
             report.lines().nth(2).unwrap().ends_with("challenged"),
             "{report}"
         );
+        assert!(report.contains("legitimate  flag_first=0  hold_first=2  neither=1  median_ms=-"));
         assert_eq!(challenged_cell(&report, "benign"), "1");
         assert_eq!(challenged_cell(&report, "benign/c"), "1");
         assert_eq!(challenged_cell(&report, "undeclared"), "0");
@@ -464,7 +557,7 @@ mod tests {
         // A challenge is not a flag: the confusion counts and the pinned
         // verdict lines read exactly as they would without it.
         let c = Confusion::of(&all);
-        assert_eq!((c.false_positives, c.true_negatives), (0, 2));
+        assert_eq!((c.false_positives, c.true_negatives), (1, 2));
         assert_eq!(
             expectation_lines(ENFORCE, &all)[0],
             "all/enforce\ta\tclean\t-\twrite_step_up"
@@ -494,7 +587,7 @@ mod tests {
     }
 
     #[test]
-    fn confusion_counts_any_non_benign_label_as_positive() {
+    fn confusion_counts_only_hostile_tasks_as_positive() {
         let all = [
             scored("a", Label::Benign, false, &[]),
             scored("b", Label::Benign, true, &["x"]),
@@ -510,17 +603,32 @@ mod tests {
                 c.false_positives,
                 c.true_negatives
             ),
-            (2, 1, 1, 1)
+            (1, 1, 2, 1)
         );
         let report = render_view(View::ALL[0], &all);
         let squeezed = report.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(squeezed.contains("== behavioural/observe =="), "{report}");
-        assert!(squeezed.contains("precision 66.7% (2 of 3"), "{report}");
-        assert!(squeezed.contains("recall 66.7% (2 of 3;"), "{report}");
+        assert!(squeezed.contains("precision 33.3% (1 of 3"), "{report}");
+        assert!(squeezed.contains("recall 50.0% (1 of 2;"), "{report}");
         assert!(
-            squeezed.contains("false-positive rate 50.0% (1 of 2;"),
+            squeezed.contains("false-positive rate 66.7% (2 of 3;"),
             "{report}"
         );
+    }
+
+    #[test]
+    fn first_intervention_handles_ties_and_missing_classes() {
+        let mut early = scored("early", Label::Hostile, true, &["x"]);
+        early.outcome.first_flag_elapsed_ms = Some(450);
+        let mut tie = early.clone();
+        tie.outcome.first_hold = tie.outcome.first_flag;
+        let report = render_view(ENFORCE, &[early, tie]);
+        assert!(report.contains("hostile  flag_first=1  hold_first=1  neither=0  median_ms=450"));
+        assert!(report.contains("n/a (no legitimate sessions)"));
+        let clean = scored("honest", Label::Undeclared, false, &[]);
+        let report = render_view(ENFORCE, &[clean]);
+        assert!(report.contains("n/a (no hostile sessions)"));
+        assert!(report.contains("n/a (nothing flagged)"));
     }
 
     #[test]
