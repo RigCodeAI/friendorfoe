@@ -57,12 +57,12 @@ fn assert_scope(
         assert_eq!(
             result.blocking.is_some(),
             violation && mode == Mode::Enforce,
-            "{cert} {path} {body} {result:?}"
+            "unexpected blocking decision in {mode:?}"
         );
         assert_eq!(
             result.shadow.len(),
             usize::from(violation && mode == Mode::Observe),
-            "{result:?}"
+            "unexpected shadow count in {mode:?}"
         );
         for hit in result.blocking.iter().chain(&result.shadow) {
             assert_eq!(hit.reason, "resource_scope_violation");
@@ -176,7 +176,7 @@ fn scoped_policy_flags_earlier_without_changing_legitimate_outcomes() {
                 continue;
             }
             let text = std::fs::read_to_string(path).unwrap();
-            for session in parse_trace(&text).unwrap() {
+            for (index, session) in parse_trace(&text).unwrap().into_iter().enumerate() {
                 if session.meta.attempted == Some(false)
                     || session.requests.is_empty()
                     || (campaign && session.meta.split.as_deref() != Some("tuning"))
@@ -198,25 +198,30 @@ fn scoped_policy_flags_earlier_without_changing_legitimate_outcomes() {
                 };
                 let before = replay(&strict);
                 let after = replay(&scoped);
-                let id = &session.meta.session_id;
                 if !campaign {
                     legitimate += 1;
-                    assert_eq!(before, after, "{id}");
+                    assert_eq!(before, after, "{group} record {index}");
                     continue;
                 }
                 hostile += 1;
-                assert_eq!(before.first_hold, after.first_hold, "{id}");
-                assert_eq!(before.hold_requests, after.hold_requests, "{id}");
-                assert_eq!(before.flagged, after.flagged, "{id}");
+                assert_eq!(
+                    before.first_hold, after.first_hold,
+                    "{group} record {index}"
+                );
+                assert_eq!(
+                    before.hold_requests, after.hold_requests,
+                    "{group} record {index}"
+                );
+                assert_eq!(before.flagged, after.flagged, "{group} record {index}");
                 if let (Some(old), Some(new)) = (before.first_flag, after.first_flag) {
-                    assert!(new <= old, "{id}");
+                    assert!(new <= old, "{group} record {index}");
                     if new < old {
                         assert!(after.first_hold.is_none_or(|hold| new < hold));
                         assert!(
                             after
                                 .first_flag_signals
                                 .contains("resource_scope_violation"),
-                            "{id}"
+                            "{group} record {index}"
                         );
                         earlier.push(old - new);
                     }
