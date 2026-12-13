@@ -1,0 +1,99 @@
+{
+  "policy_name": "task-authorization-fixture",
+  "principals": {
+    "CERT-A": {
+      "principal_id": "worker-a",
+      "scope": "north",
+      "principal_type": "agent",
+      "max_rows": 10
+    }
+  },
+  "task_authorization": {
+    "operations": {
+      "read": {
+        "method": "GET",
+        "path": "/records/{id}",
+        "response_id": "items.id"
+      },
+      "lookup": {
+        "method": "GET",
+        "path": "/lookup",
+        "query_ids": [
+          "id"
+        ],
+        "response_id": "items.id"
+      },
+      "edit": {
+        "method": "PATCH",
+        "path": "/batch",
+        "body_ids": [
+          "changes.id"
+        ],
+        "requires": [
+          "read"
+        ]
+      }
+    },
+    "grants": {
+      "job": {
+        "principal_id": "lead",
+        "scope": "north",
+        "expires_at": 2000000000,
+        "operations": [
+          "read",
+          "lookup",
+          "edit"
+        ],
+        "resource_ids": [
+          "R1",
+          "R2"
+        ],
+        "max_calls": 8,
+        "max_mutations": 1,
+        "max_records": 3,
+        "max_bytes": 100,
+        "delegate_to": [
+          "worker-a",
+          "worker-b"
+        ]
+      },
+      "a": {
+        "principal_id": "worker-a",
+        "scope": "north",
+        "expires_at": 2000000000,
+        "operations": [
+          "read",
+          "lookup",
+          "edit"
+        ],
+        "resource_ids": [
+          "R1"
+        ],
+        "max_calls": 8,
+        "max_mutations": 1,
+        "max_records": 3,
+        "max_bytes": 100,
+        "parent_task_id": "job"
+      },
+      "b": {
+        "principal_id": "worker-b",
+        "scope": "north",
+        "expires_at": 2000000000,
+        "operations": [
+          "read",
+          "lookup",
+          "edit"
+        ],
+        "resource_ids": [
+          "R1"
+        ],
+        "max_calls": 8,
+        "max_mutations": 1,
+        "max_records": 3,
+        "max_bytes": 100,
+        "parent_task_id": "job"
+      }
+    }
+  },
+  "sha256": "7ab20a8ad4b8f0be2905bd200bebb19ec219d3bb3351614c6553c66d89cbc2fc"
+}

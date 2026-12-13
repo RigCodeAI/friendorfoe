@@ -6,6 +6,13 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+- Added opt-in `task_authorization` for task-only HTTP traffic. A verified
+  `fof_task_id` selects a policy grant with exact operations, resource IDs,
+  workflow prerequisites, expiry and shared ancestor budgets for calls,
+  mutations, records and bytes. The engine and facade report task denials.
+  Existing policies omit the section and keep their digests. Rust callers
+  constructing `JwtClaims` directly must initialize the new `task_id` field.
+
 - Added opt-in `response_budgets` for per-principal bytes, distinct IDs,
   historical novelty, collection coverage and sensitive field counts across
   overlapping windows. The new `consumption` layer can deny the response

@@ -83,6 +83,8 @@ pub enum Layer {
     Coordination,
     /// A response would exceed a rolling data budget.
     Consumption,
+    /// A request or response exceeded the authority of a provisioned task.
+    Task,
     WebSocket,
     /// The graduated response to a session whose score has reached the
     /// envelope's `step_up_threshold`: one of its writes is held for a
@@ -141,6 +143,7 @@ impl Layer {
             Layer::StepUp => 15,
             Layer::Coordination => 16,
             Layer::Consumption => 17,
+            Layer::Task => 18,
         }
     }
 }
@@ -344,6 +347,7 @@ impl Finding {
                 | Layer::RouteTransition
                 | Layer::Coordination
                 | Layer::Consumption
+                | Layer::Task
         )
     }
 }
@@ -378,6 +382,7 @@ pub struct RequestContext {
     pub mode: Mode,
     inv_result: InvariantResult,
     ownership_match: Option<(String, Option<String>)>,
+    task: std::sync::OnceLock<crate::task::Ticket>,
     would_block: WouldBlock,
 }
 
@@ -775,6 +780,7 @@ pub struct Engine {
     clock: SharedClock,
     scorer: Mutex<BehavioralScorer>,
     coordination: Mutex<crate::coordination::Tracker>,
+    tasks: Mutex<crate::task::Ledger>,
     consumption: Mutex<crate::consumption::Tracker>,
     record_hash: std::hash::RandomState,
     baseline: Mutex<BaselineLearner>,
@@ -899,6 +905,7 @@ impl Engine {
             crypto,
             scorer: Mutex::new(BehavioralScorer::with_clock(clock.clone())),
             coordination: Mutex::default(),
+            tasks: Mutex::default(),
             consumption: Mutex::default(),
             record_hash: std::hash::RandomState::new(),
             baseline: Mutex::new(BaselineLearner::with_clock(clock.clone())),
@@ -1160,6 +1167,7 @@ impl Engine {
             mode,
             inv_result,
             ownership_match: None,
+            task: Default::default(),
             would_block: WouldBlock::default(),
         }
     }
@@ -1245,12 +1253,38 @@ impl Engine {
             }
         }
 
-        // The graduated response comes last: it applies only to a request
-        // nothing above would have stopped.
+        // Reserve a task attempt only after any step-up challenge is resolved.
         let blocking = self
             .screen_step_up(ctx, req, layers)
-            .and_then(|finding| self.settle_step_up(&mut shadow, ctx, finding));
+            .and_then(|finding| self.settle_step_up(&mut shadow, ctx, finding))
+            .or_else(|| {
+                if !layers.contains(Layer::Task) || ctx.would_block() {
+                    return None;
+                }
+                let reason = self.screen_task(ctx, req).err()?;
+                self.settle(&mut shadow, ctx, Self::task_hit(reason))
+            });
         Screening { shadow, blocking }
+    }
+
+    fn screen_task(&self, ctx: &RequestContext, req: &RequestView<'_>) -> Result<(), &'static str> {
+        let policy = self.policy();
+        let Some(rules) = policy.task_authorization.as_ref() else {
+            return Ok(());
+        };
+        // Traverse caller-controlled arrays outside the shared ledger lock.
+        let ticket = rules.prepare(ctx, req)?;
+        let mut ledger = self.tasks.lock().unwrap_or_else(PoisonError::into_inner);
+        if ctx.task.get().is_some() {
+            return Err("task_already_screened");
+        }
+        ledger.admit(
+            rules,
+            &ticket,
+            ctx.enforcing(),
+            self.clock.now_unix_secs() as u64,
+        )?;
+        ctx.task.set(ticket).map_err(|_| "task_already_screened")
     }
 
     /// Graduated response: a write from a session whose score has reached the
@@ -1423,6 +1457,13 @@ impl Engine {
         ctx.would_block.set();
         self.observe(shadow, ctx, finding);
         None
+    }
+
+    fn task_hit(reason: &'static str) -> Hit {
+        Hit {
+            finding: Finding::new(Layer::Task, Disposition::Deny, reason, Some("CWE-863")),
+            penalty: Penalty::None,
+        }
     }
 
     /// Decide what a hit becomes. When enforcing its penalty is applied and it
@@ -2059,6 +2100,13 @@ impl Engine {
                 verified_identity.as_deref(),
                 &policy.identity_headers,
             );
+            if policy.task_authorization.is_some() {
+                return UpgradeScreening {
+                    session_hash,
+                    blocking: Some(Self::task_hit("task_upgrade_denied").finding),
+                    frames: WsSession::new(Vec::new()),
+                };
+            }
             let actor_class = auth
                 .as_ref()
                 .and_then(|(principal, claims)| {
@@ -2309,9 +2357,8 @@ impl Engine {
             self.observe_baseline(ctx, req, status_code, estimate_response_rows(body));
         }
 
-        let response_size =
-            (is_2xx && !ctx.would_block()).then_some(total_bytes.max(body.len() as u64));
-        if let Some(hit) = self.gate_egress(ctx, req, body, response_size) {
+        let bytes = total_bytes.max(body.len() as u64);
+        if let Some(hit) = self.gate_egress(ctx, req, body, bytes, is_2xx) {
             eval.blocking = self.settle(&mut eval.shadow, ctx, hit);
             return eval;
         }
@@ -2372,7 +2419,8 @@ impl Engine {
         ctx: &RequestContext,
         req: &RequestView<'_>,
         body: &[u8],
-        response_size: Option<u64>,
+        bytes: u64,
+        is_2xx: bool,
     ) -> Option<Hit> {
         let policy = self.policy();
         let json = match inspect_egress(&policy, body, ctx.principal.as_ref()) {
@@ -2392,7 +2440,14 @@ impl Engine {
                 })
             }
         };
-        let bytes = response_size?;
+        // An error or redirect must never carry unbudgeted task data.
+        if ctx.would_block() {
+            return None;
+        }
+        if !is_2xx {
+            return (ctx.task.get().is_some() && bytes > 0)
+                .then(|| Self::task_hit("task_error_body_denied"));
+        }
         let principal = ctx.principal.as_ref()?;
         let samples = crate::consumption::samples(
             &policy.response_budgets,
@@ -2402,20 +2457,56 @@ impl Engine {
             bytes,
             &self.record_hash,
         );
-        if samples.is_empty() {
+        if samples.is_empty() && ctx.task.get().is_none() {
             return None;
         }
-        let excess = self
-            .consumption
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .admit(
-                principal,
-                ctx.enforcing(),
-                samples,
-                self.clock.now_unix_secs(),
-            )
-            .err()?;
+        let task = if let Some(ticket) = ctx.task.get() {
+            let Some(rules) = policy.task_authorization.as_ref() else {
+                return Some(Self::task_hit("task_policy_changed"));
+            };
+            if bytes != body.len() as u64 || std::str::from_utf8(body).is_err() {
+                return Some(Self::task_hit("task_response_incomplete"));
+            }
+            let records = match rules.response_records(
+                ticket,
+                ctx,
+                self.clock.now_unix_secs() as u64,
+                json.as_ref(),
+                bytes,
+            ) {
+                Ok(n) => n,
+                Err(reason) => return Some(Self::task_hit(reason)),
+            };
+            let ledger = self.tasks.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Err(reason) =
+                ledger.check_response(rules, ticket, ctx.enforcing(), records, bytes)
+            {
+                return Some(Self::task_hit(reason));
+            }
+            Some((ledger, rules, ticket, records))
+        } else {
+            None
+        };
+        let excess = if samples.is_empty() {
+            None
+        } else {
+            self.consumption
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .admit(
+                    principal,
+                    ctx.enforcing(),
+                    samples,
+                    self.clock.now_unix_secs(),
+                )
+                .err()
+        };
+        let Some(excess) = excess else {
+            if let Some((mut ledger, rules, ticket, records)) = task {
+                ledger.commit(rules, ticket, ctx.enforcing(), records, bytes)
+            }
+            return None;
+        };
         let mut finding = Finding::new(
             Layer::Consumption,
             Disposition::Deny,

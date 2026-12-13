@@ -29,6 +29,8 @@ pub struct JwtClaims {
     pub jti: Option<String>,
     /// When the token stops being valid (claim `exp`), if it says.
     pub exp: Option<u64>,
+    /// Verified task binding, independent of the per-token call budget.
+    pub task_id: Option<String>,
     pub token_sig_hash: String,
 }
 
@@ -438,7 +440,27 @@ pub fn verify_hs256_jwt(
         .map(|s| s.to_string());
     let token_sig_hash = sha256_hex(&sig_bytes);
 
+    // Only a complete, unambiguous binding can select a task. Policies
+    // without task authorization keep their usual JWT acceptance criteria.
+    let task_id = payload_json.get("fof_task_id").and_then(|value| {
+        let id = value
+            .as_str()
+            .filter(|s| !s.is_empty() && s.len() <= 128 && s.trim() == *s)?;
+        let mut keys = std::collections::HashSet::new();
+        let expiry = payload_json.get("exp")?.as_f64()?;
+        (payload_json
+            .as_object()?
+            .iter()
+            .all(|(k, _)| keys.insert(k))
+            && payload_json.get("sub")?.as_str()? == sub
+            && payload_json.get("principal_scope")?.as_str()? == scope
+            && expiry.fract() == 0.0
+            && expiry < 9_007_199_254_740_992.0)
+            .then(|| id.to_owned())
+    });
+
     Ok(JwtClaims {
+        task_id,
         sub,
         principal_scope: scope,
         max_rows,

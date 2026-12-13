@@ -24,6 +24,7 @@ pub mod jwt;
 pub mod policy;
 pub mod sha256;
 pub mod shunt;
+pub mod task;
 
 #[cfg(any(test, feature = "test-util"))]
 pub mod testing;

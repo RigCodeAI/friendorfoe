@@ -270,6 +270,7 @@ fn layer_name(layer: Layer) -> String {
         Layer::Envelope => "envelope",
         Layer::Coordination => "coordination",
         Layer::Consumption => "consumption",
+        Layer::Task => "task",
         Layer::WebSocket => "websocket",
         Layer::StepUp => "step_up",
         _ => "unknown",
