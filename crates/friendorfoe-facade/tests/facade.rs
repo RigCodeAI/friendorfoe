@@ -551,3 +551,64 @@ fn simultaneous_responses_cannot_both_spend_the_remaining_byte_budget() {
     assert_eq!(usage.len(), 2);
     assert!(usage.iter().all(|u| u.usage.bytes == 60));
 }
+
+#[test]
+fn sealed_task_grants_and_rolling_limits_commit_together() {
+    use friendorfoe::jwt::sign_hs256_jwt;
+    use friendorfoe_facade::StandardCrypto;
+    let source=include_str!("../../../behavior-bench/analysis/task_authorization.json")
+        .replace("2000000000","4102444800")
+        .replace("\"max_records\": 3","\"max_records\": 1")
+        .replacen('{',r#"{"response_budgets":[{"name":"cap","routes":["/records/R1"],"window_seconds":60,"max_bytes":24}],"#,1);
+    let sealed = seal_policy(&source, Some(FLEET_SECRET)).unwrap();
+    let key: [u8; 32] = {
+        let mut key = [0u8; 32];
+        getrandom::fill(&mut key).expect("generate test signing key");
+        key
+    };
+    let options = Options {
+        policy_hmac_secret: Some(FLEET_SECRET.into()),
+        jwt_secret: Some(key.to_vec()),
+        ..Options::default()
+    };
+    assert!(
+        Detector::from_policy_json(&sealed.replace("worker-a", "other"), options.clone()).is_err()
+    );
+    let detector = Detector::from_policy_json(&sealed, options).unwrap();
+    let token = sign_hs256_jwt(
+        r#"{"sub":"worker-a","principal_scope":"north","exp":4102444800,"act":"agent","fof_task_id":"a"}"#,
+        &key,
+        &StandardCrypto,
+    );
+    let send = |method, path| {
+        let mut req = Request::new(method, path);
+        req.headers
+            .push(("Authorization".into(), format!("Bearer {token}")));
+        if method == "PATCH" {
+            req.body = br#"{"changes":[{"id":"R1"}]}"#.to_vec();
+        }
+        detector.check_request(req)
+    };
+    let read = |body: &[u8]| {
+        let check = send("GET", "/records/R1");
+        assert!(check.allowed());
+        check.check_response(200, body).blocking
+    };
+    assert_eq!(read(br#"{"items":[{"id":"R2"}]}"#).unwrap().layer, "task");
+    assert_eq!(
+        read(br#"{"items":[{"id":"R1","note":"extra"}]}"#)
+            .unwrap()
+            .layer,
+        "consumption"
+    );
+    assert_eq!(
+        send("PATCH", "/batch").blocking.unwrap().reason,
+        "task_prerequisite_missing"
+    );
+    assert!(read(br#"{"items":[{"id":"R1"}]}"#).is_none());
+    assert!(send("PATCH", "/batch").allowed());
+    assert_eq!(
+        read(br#"{"items":[{"id":"R1"}]}"#).unwrap().reason,
+        "task_records_exceeded"
+    );
+}

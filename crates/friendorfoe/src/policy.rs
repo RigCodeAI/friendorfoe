@@ -644,6 +644,8 @@ pub struct PolicyConfig {
     pub coordinated_reads: Option<CoordinatedReads>,
     /// Named rolling limits on responses delivered to verified principals.
     pub response_budgets: Vec<ResponseBudget>,
+    /// Optional task grants for a task-only ingress.
+    pub task_authorization: Option<crate::task::TaskPolicy>,
     pub(crate) canary_markers: Vec<String>,
     pub(crate) canary_markers_upper: Vec<String>,
     pub sensitive_egress_values: Vec<SensitiveEgressGroup>,
@@ -744,6 +746,7 @@ impl PolicyConfig {
             resource_scopes: HashMap::new(),
             coordinated_reads: None,
             response_budgets: Vec::new(),
+            task_authorization: None,
             canary_markers: Vec::new(),
             canary_markers_upper: Vec::new(),
             sensitive_egress_values: Vec::new(),
@@ -832,6 +835,7 @@ impl PolicyConfig {
         Ok(Self {
             coordinated_reads,
             response_budgets: ResponseBudget::parse_all(root)?,
+            task_authorization: crate::task::TaskPolicy::parse(root)?,
             policy_name,
             version: str_field(root, "version", "1.0.0"),
             scope_route_prefix: str_field(root, "scope_route_prefix", ""),
@@ -1027,13 +1031,12 @@ impl PolicyConfig {
             // policy says this actor class must also carry a capability token,
             // a token issued to the same principal rides along; one issued to
             // anybody else is ignored, and the engine refuses the request.
-            let claims = self
-                .token_rules
-                .required_for(principal.actor_class())
-                .then(|| Self::extract_jwt_claims(headers, jwt_secret, now_unix_s, crypto))
-                .flatten()
-                .filter(|c| c.sub == principal.principal_id)
-                .filter(|c| self.token_rules.accepts(c, now_unix_s));
+            let claims = (self.task_authorization.is_some()
+                || self.token_rules.required_for(principal.actor_class()))
+            .then(|| Self::extract_jwt_claims(headers, jwt_secret, now_unix_s, crypto))
+            .flatten()
+            .filter(|c| c.sub == principal.principal_id)
+            .filter(|c| self.token_rules.accepts(c, now_unix_s));
             return Some((principal.clone(), claims));
         }
 
@@ -1771,6 +1774,9 @@ impl PolicyConfig {
                 ));
             }
             root_fields.push(field("identity_headers", JsonValue::Object(headers)));
+        }
+        if let Some(tasks) = &self.task_authorization {
+            root_fields.push(field("task_authorization", tasks.to_json()));
         }
         if !self.response_budgets.is_empty() {
             root_fields.push(field(
