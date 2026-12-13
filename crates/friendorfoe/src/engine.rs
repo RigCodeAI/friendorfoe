@@ -43,8 +43,8 @@ use crate::clock::{Clock, SharedClock, SystemClock};
 use crate::crypto::CryptoProvider;
 use crate::grpc_ws;
 use crate::invariants::{
-    check_egress_gate_with_policy, check_jwt_capabilities, check_request_invariants_with_policy,
-    form_url_decode, get_header_ci, Action, InvariantResult,
+    check_jwt_capabilities, check_request_invariants_with_policy, form_url_decode, get_header_ci,
+    inspect_egress, Action, InvariantResult,
 };
 use crate::json::{parse_json, JsonValue};
 use crate::jwt::{verify_step_up_proof, JwtClaims, StepUpProof};
@@ -81,6 +81,8 @@ pub enum Layer {
     Envelope,
     /// Several authenticated principals partitioning a scoped collection.
     Coordination,
+    /// A response would exceed a rolling data budget.
+    Consumption,
     WebSocket,
     /// The graduated response to a session whose score has reached the
     /// envelope's `step_up_threshold`: one of its writes is held for a
@@ -138,6 +140,7 @@ impl Layer {
             Layer::WebSocket => 14,
             Layer::StepUp => 15,
             Layer::Coordination => 16,
+            Layer::Consumption => 17,
         }
     }
 }
@@ -238,6 +241,13 @@ pub enum Detail {
     Ownership {
         owner: String,
     },
+    /// Projected usage before admitting the response, in the units of the finding.
+    Consumption {
+        budget: String,
+        window_seconds: u64,
+        projected: u64,
+        limit: u64,
+    },
     /// Group counts at the budget crossing, including the proposed read.
     Coordination {
         principals: usize,
@@ -333,6 +343,7 @@ impl Finding {
                 | Layer::Workflow
                 | Layer::RouteTransition
                 | Layer::Coordination
+                | Layer::Consumption
         )
     }
 }
@@ -764,6 +775,8 @@ pub struct Engine {
     clock: SharedClock,
     scorer: Mutex<BehavioralScorer>,
     coordination: Mutex<crate::coordination::Tracker>,
+    consumption: Mutex<crate::consumption::Tracker>,
+    record_hash: std::hash::RandomState,
     baseline: Mutex<BaselineLearner>,
     session_canaries: Mutex<SessionCanaryTracker>,
     session_canary_config: Option<SessionCanaryConfig>,
@@ -886,6 +899,8 @@ impl Engine {
             crypto,
             scorer: Mutex::new(BehavioralScorer::with_clock(clock.clone())),
             coordination: Mutex::default(),
+            consumption: Mutex::default(),
+            record_hash: std::hash::RandomState::new(),
             baseline: Mutex::new(BaselineLearner::with_clock(clock.clone())),
             clock,
             session_canaries: Mutex::new(SessionCanaryTracker::new()),
@@ -924,11 +939,15 @@ impl Engine {
         self.policy.write().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Swap in a new policy and clear the shared read history. Identity and
+    /// Swap in a new policy and clear the read and response histories. Identity and
     /// invariants already resolved by `begin` stay on the request context.
     pub fn replace_policy(&self, policy: PolicyConfig) {
         let mut current = self.policy_mut();
         *current = policy;
+        *self
+            .consumption
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Default::default();
         *self
             .coordination
             .lock()
@@ -2265,6 +2284,19 @@ impl Engine {
         status_code: u16,
         body: &[u8],
     ) -> ResponseEvaluation {
+        self.evaluate_response_with_size(ctx, req, status_code, body, body.len() as u64)
+    }
+
+    /// Evaluate a response with a trusted total body size when the host
+    /// supplies only part of it. JSON checks still need a complete body.
+    pub fn evaluate_response_with_size(
+        &self,
+        ctx: &RequestContext,
+        req: &RequestView<'_>,
+        status_code: u16,
+        body: &[u8],
+        total_bytes: u64,
+    ) -> ResponseEvaluation {
         let mut eval = ResponseEvaluation::default();
         let is_2xx = (200..300).contains(&status_code);
 
@@ -2277,8 +2309,10 @@ impl Engine {
             self.observe_baseline(ctx, req, status_code, estimate_response_rows(body));
         }
 
-        if let Some(blocking) = self.gate_egress(ctx, body, &mut eval.shadow) {
-            eval.blocking = Some(blocking);
+        let response_size =
+            (is_2xx && !ctx.would_block()).then_some(total_bytes.max(body.len() as u64));
+        if let Some(hit) = self.gate_egress(ctx, req, body, response_size) {
+            eval.blocking = self.settle(&mut eval.shadow, ctx, hit);
             return eval;
         }
 
@@ -2309,6 +2343,95 @@ impl Engine {
         }
 
         eval
+    }
+
+    /// Off-path review of one principal's admitted usage and active peers.
+    pub fn response_usage(
+        &self,
+        principal_id: &str,
+        scope: &str,
+        mode: Mode,
+    ) -> Vec<crate::consumption::ResponseUsage> {
+        let policy = self.policy();
+        self.consumption
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .usage(
+                &policy.response_budgets,
+                principal_id,
+                scope,
+                mode == Mode::Enforce,
+                self.clock.now_unix_secs(),
+            )
+    }
+
+    /// First apply the existing egress checks. Only successful responses
+    /// that would reach the caller consume budget, before decoy injection.
+    fn gate_egress(
+        &self,
+        ctx: &RequestContext,
+        req: &RequestView<'_>,
+        body: &[u8],
+        response_size: Option<u64>,
+    ) -> Option<Hit> {
+        let policy = self.policy();
+        let json = match inspect_egress(&policy, body, ctx.principal.as_ref()) {
+            Ok(json) => json,
+            Err(reason) => {
+                return Some(Hit {
+                    finding: Finding::new(
+                        Layer::Egress,
+                        Disposition::Divert,
+                        reason,
+                        Some(ctx.inferred_cwe_default),
+                    ),
+                    penalty: Penalty::Signal {
+                        delta: 100,
+                        shunt: true,
+                    },
+                })
+            }
+        };
+        let bytes = response_size?;
+        let principal = ctx.principal.as_ref()?;
+        let samples = crate::consumption::samples(
+            &policy.response_budgets,
+            principal,
+            req.path,
+            json.as_ref(),
+            bytes,
+            &self.record_hash,
+        );
+        if samples.is_empty() {
+            return None;
+        }
+        let excess = self
+            .consumption
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .admit(
+                principal,
+                ctx.enforcing(),
+                samples,
+                self.clock.now_unix_secs(),
+            )
+            .err()?;
+        let mut finding = Finding::new(
+            Layer::Consumption,
+            Disposition::Deny,
+            excess.reason,
+            Some("CWE-799"),
+        );
+        finding.detail = Detail::Consumption {
+            budget: excess.budget,
+            window_seconds: excess.window_seconds,
+            projected: excess.projected,
+            limit: excess.limit,
+        };
+        Some(Hit {
+            finding,
+            penalty: Penalty::None,
+        })
     }
 
     /// Bind resources the caller just created or first touched to that caller.
@@ -2369,34 +2492,6 @@ impl Engine {
                 },
                 None,
             );
-    }
-
-    /// Egress gate: canary, row-cap and out-of-scope leaks in the response body.
-    /// Returns the blocking finding when enforcing; records it when observing.
-    fn gate_egress(
-        &self,
-        ctx: &RequestContext,
-        body: &[u8],
-        shadow: &mut Vec<Finding>,
-    ) -> Option<Finding> {
-        let egress_reason = {
-            let policy = self.policy.read().unwrap_or_else(PoisonError::into_inner);
-            check_egress_gate_with_policy(&policy, body, ctx.principal.as_ref())
-        }
-        .err()?;
-        let hit = Hit {
-            finding: Finding::new(
-                Layer::Egress,
-                Disposition::Divert,
-                egress_reason,
-                Some(ctx.inferred_cwe_default),
-            ),
-            penalty: Penalty::Signal {
-                delta: 100,
-                shunt: true,
-            },
-        };
-        self.settle(shadow, ctx, hit)
     }
 
     /// Plant a per-session canary and/or the policy's static decoy in a list response.

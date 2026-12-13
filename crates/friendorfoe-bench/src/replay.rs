@@ -454,7 +454,13 @@ impl<'a> Replay<'a> {
                 let score_before =
                     enforcing.then(|| engine.scorer().get_score(ctx.session_hash.as_str(), None));
                 let body = record.resp_body.as_deref().unwrap_or("").as_bytes();
-                let eval = engine.evaluate_response(&ctx, &req, record.status, body);
+                let eval = engine.evaluate_response_with_size(
+                    &ctx,
+                    &req,
+                    record.status,
+                    body,
+                    record.resp_bytes,
+                );
                 eval.shadow.iter().for_each(|f| step.observed(f));
                 if let Some(finding) = &eval.blocking {
                     step.blocking(finding);

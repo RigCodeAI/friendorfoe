@@ -6,6 +6,14 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+- Added opt-in `response_budgets` for per-principal bytes, distinct IDs,
+  historical novelty, collection coverage and sensitive field counts across
+  overlapping windows. The new `consumption` layer can deny the response
+  crossing a limit. Existing policies omit the field and keep their digests.
+- Added aggregate usage and peer review to the engine and facade. Replay
+  accounts for recorded response sizes, and the Envoy adapter passes the
+  body size received before local truncation.
+
 - Added optional `coordinated_reads` to `PolicyConfig`. A new
   `Layer::Coordination` reports `coordinated_read_budget` before forwarding
   when verified principals partition a scoped collection beyond its budget.

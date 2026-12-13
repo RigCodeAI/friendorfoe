@@ -230,7 +230,7 @@ impl<'a> Exchange<'a> {
         );
         if headers.end_of_stream {
             // No body follows, so there is nothing a decoy could be added to.
-            if let Verdict::Refuse(reply) = self.check_response(&[], false) {
+            if let Verdict::Refuse(reply) = self.check_response(&[], false, 0) {
                 return reply;
             }
         }
@@ -241,7 +241,7 @@ impl<'a> Exchange<'a> {
         let cap = self.behaviour.max_body_bytes;
         let whole = part.end_of_stream && part.body.len() <= cap;
         let seen = &part.body[..part.body.len().min(cap)];
-        match self.check_response(seen, whole) {
+        match self.check_response(seen, whole, part.body.len() as u64) {
             Verdict::Pass => Reply::ResponseBody(BodyResponse::default()),
             Verdict::Refuse(reply) => reply,
             Verdict::Replace(body) => {
@@ -263,7 +263,7 @@ impl<'a> Exchange<'a> {
 
     /// Run the response-side layers on `body`. A body can only be replaced
     /// when it was seen `whole`.
-    fn check_response(&mut self, body: &[u8], whole: bool) -> Verdict {
+    fn check_response(&mut self, body: &[u8], whole: bool, received_bytes: u64) -> Verdict {
         let awaiting_response = matches!(
             self.stage,
             Stage::Forwarded {
@@ -282,7 +282,7 @@ impl<'a> Exchange<'a> {
         else {
             return Verdict::Pass;
         };
-        let Some(result) = check.finish(status, body) else {
+        let Some(result) = check.finish_with_size(status, body, received_bytes) else {
             return Verdict::Pass;
         };
         for finding in &result.observed {

@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
+pub use crate::consumption::ResponseBudget;
 use crate::crypto::{ct_eq, decode_hex_fixed, hex_lower, CryptoProvider};
 use crate::error::PolicyError;
 use crate::json::{parse_json, JsonValue};
@@ -641,6 +642,8 @@ pub struct PolicyConfig {
     pub resource_scopes: HashMap<String, String>,
     /// Shared budget for partitioned GETs on the scoped resource routes.
     pub coordinated_reads: Option<CoordinatedReads>,
+    /// Named rolling limits on responses delivered to verified principals.
+    pub response_budgets: Vec<ResponseBudget>,
     pub(crate) canary_markers: Vec<String>,
     pub(crate) canary_markers_upper: Vec<String>,
     pub sensitive_egress_values: Vec<SensitiveEgressGroup>,
@@ -740,6 +743,7 @@ impl PolicyConfig {
             principals: HashMap::new(),
             resource_scopes: HashMap::new(),
             coordinated_reads: None,
+            response_budgets: Vec::new(),
             canary_markers: Vec::new(),
             canary_markers_upper: Vec::new(),
             sensitive_egress_values: Vec::new(),
@@ -827,6 +831,7 @@ impl PolicyConfig {
         }
         Ok(Self {
             coordinated_reads,
+            response_budgets: ResponseBudget::parse_all(root)?,
             policy_name,
             version: str_field(root, "version", "1.0.0"),
             scope_route_prefix: str_field(root, "scope_route_prefix", ""),
@@ -1766,6 +1771,17 @@ impl PolicyConfig {
                 ));
             }
             root_fields.push(field("identity_headers", JsonValue::Object(headers)));
+        }
+        if !self.response_budgets.is_empty() {
+            root_fields.push(field(
+                "response_budgets",
+                JsonValue::Array(
+                    self.response_budgets
+                        .iter()
+                        .map(ResponseBudget::to_json)
+                        .collect(),
+                ),
+            ));
         }
         if let Some(rule) = &self.coordinated_reads {
             root_fields.push(field("coordinated_reads", rule.to_json()));

@@ -11,6 +11,7 @@
 pub mod baseline;
 pub mod breadcrumb;
 pub mod clock;
+pub mod consumption;
 mod coordination;
 pub mod crypto;
 pub mod engine;

@@ -178,7 +178,7 @@ Request line:
 | `query` | no | Raw query string, without the `?` |
 | `headers` | no | Headers specific to this request, added to the session's |
 | `status` | yes | The status the API answered with |
-| `resp_bytes` | no | Size of the response body |
+| `resp_bytes` | no | Response byte count. Budgets use at least this many bytes even without a recorded body. |
 | `req_body`, `resp_body` | no | The bodies, as strings |
 
 Labels come from the task a session was assigned and the identity it
@@ -376,3 +376,35 @@ This is one constructed hostile group and three controls. It checks accounting,
 attribution and policy boundaries. It cannot estimate real-world accuracy.
 The shared benchmark scores each session separately. The two additional
 flags depend on the group continuing after the first refusal.
+
+### Response consumption fixture
+
+The [policy](analysis/response_consumption.json) covers six named budgets.
+The [fixture](traces/consumption/responses.jsonl) has 25 requests across
+12 scripted sessions, including two credentials for the same principal.
+Run the pinned shared replay from the repository root.
+
+```bash
+cargo run --release -p friendorfoe-bench --bin eval_behavior -- \
+    --policy behavior-bench/analysis/response_consumption.json \
+    --shared-engine --sessions --strict --expect behavior-bench/expected/consumption.tsv \
+    behavior-bench/traces/consumption/responses.jsonl
+```
+
+| Configuration | Over-budget sessions flagged | Legitimate sessions flagged |
+|---|---:|---:|
+| Budgets disabled, shared replay | 0/6 | 0/6 |
+| Budgets enabled, isolated replay | 5/6 | 0/6 |
+| Budgets enabled, shared replay | 6/6 | 0/6 |
+
+The shared timeline catches a 61-byte response 90 seconds after a 90-byte
+download under another credential. Both are individually inside the
+100-byte minute budget. Together they exceed the 150-byte hourly budget.
+The other cases cover a short byte burst, distinct records across pages,
+one response containing too many sensitive values, collection coverage
+and a surge in newly seen records. Controls include duplicate IDs, familiar
+records and exact limit boundaries.
+
+These are constructed checks of the accounting rules. They establish no
+production recall or false-positive rate. Recorded sizes alone support byte
+accounting. Record and field checks require response bodies.
