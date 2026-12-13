@@ -10,6 +10,7 @@
 
 pub mod baseline;
 pub mod breadcrumb;
+pub mod catalog;
 pub mod clock;
 pub mod consumption;
 mod coordination;

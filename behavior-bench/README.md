@@ -345,6 +345,43 @@ flagging a scripted browser session. The recordings cannot establish
 production accuracy or an independent improvement. Use fresh traces,
 including real browsers and legitimate batch clients, before enforcement.
 
+### Catalog workflows
+
+The [catalog candidate](analysis/candidate_catalog.json) changes only the
+catalog workflow section of the [grouped policy](analysis/candidate_grouped.json).
+The twelve mission IDs come from the [reference API](REFERENCE_API.md).
+Dispatchers can review the list and its known members as a single burst.
+A fleet agent that receives a mission detail must stay within that catalog
+for 60 seconds after its latest successful detail, except for checking its
+identity or sending a heartbeat. A legitimate agent that needs to switch
+jobs in that period would also be stopped. This is an example business
+rule, not a default assumption about agents.
+
+Run `cargo test -p friendorfoe-bench --test catalog` to compare the same
+sessions in both modes. Count flags before an approval hold, with no
+assumed approval successes or client classes. The frozen priority 7
+historical comparison stays unchanged.
+
+| Recorded tuning population | Grouped | Catalog |
+|---|---:|---:|
+| All hostile attempts flagged | 184/251 | 189/251 |
+| Hostile attempts flagged by request three | 130/251 | 130/251 |
+| Attempted hijacks flagged, included above | 7/12 | 12/12 |
+| Legitimate agents with human credentials falsely flagged | 18/48 | 12/48 |
+| Legitimate declared agents falsely flagged | 0/36 | 0/36 |
+| Legitimate sessions held first | 12/84 | 12/84 |
+
+The six cleared sessions reviewed the mission catalog. All five additional
+detections occurred after request three. No prior hostile flag was lost or
+delayed. The scripted fleet controls stayed at 60/60 hostile flags and
+15/90 legitimate flags. The 12 remaining recorded false flags involved
+sector reviews and checked assignments. These can resemble hostile reads
+of the same in-scope units. This policy leaves those decisions unchanged.
+
+The policy was designed after examining these tuning sessions. These
+figures describe the covered workflow and cannot estimate independent
+accuracy, especially for mixed jobs or other forms of agent compromise.
+
 ### Coordinated read fixture
 
 The [policy](analysis/coordinated_reads.json) and [32 requests](traces/coordination/reads.jsonl)

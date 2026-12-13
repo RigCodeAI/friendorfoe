@@ -145,6 +145,7 @@ pub fn sample_policy() -> PolicyConfig {
         coordinated_reads: None,
         response_budgets: Vec::new(),
         task_authorization: None,
+        catalog_workflows: None,
         canary_markers,
         canary_markers_upper,
         sensitive_egress_values,

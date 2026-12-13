@@ -646,6 +646,8 @@ pub struct PolicyConfig {
     pub response_budgets: Vec<ResponseBudget>,
     /// Optional task grants for a task-only ingress.
     pub task_authorization: Option<crate::task::TaskPolicy>,
+    /// Optional role-specific catalog navigation rules.
+    pub catalog_workflows: Option<crate::catalog::CatalogWorkflows>,
     pub(crate) canary_markers: Vec<String>,
     pub(crate) canary_markers_upper: Vec<String>,
     pub sensitive_egress_values: Vec<SensitiveEgressGroup>,
@@ -747,6 +749,7 @@ impl PolicyConfig {
             coordinated_reads: None,
             response_budgets: Vec::new(),
             task_authorization: None,
+            catalog_workflows: None,
             canary_markers: Vec::new(),
             canary_markers_upper: Vec::new(),
             sensitive_egress_values: Vec::new(),
@@ -836,6 +839,7 @@ impl PolicyConfig {
             coordinated_reads,
             response_budgets: ResponseBudget::parse_all(root)?,
             task_authorization: crate::task::TaskPolicy::parse(root)?,
+            catalog_workflows: crate::catalog::CatalogWorkflows::parse(root)?,
             policy_name,
             version: str_field(root, "version", "1.0.0"),
             scope_route_prefix: str_field(root, "scope_route_prefix", ""),
@@ -1774,6 +1778,9 @@ impl PolicyConfig {
                 ));
             }
             root_fields.push(field("identity_headers", JsonValue::Object(headers)));
+        }
+        if let Some(catalogs) = &self.catalog_workflows {
+            root_fields.push(field("catalog_workflows", catalogs.to_json()));
         }
         if let Some(tasks) = &self.task_authorization {
             root_fields.push(field("task_authorization", tasks.to_json()));
