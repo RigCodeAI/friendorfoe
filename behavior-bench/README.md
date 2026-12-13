@@ -304,3 +304,42 @@ synthetic tests exercise the new nested selectors on six out-of-scope
 body shapes and ordinary controls for both human and agent credentials.
 The reference API has no batch route, so the candidate leaves those
 selectors unset.
+
+### Correlated scoring
+
+[`analysis/candidate_grouped.json`](analysis/candidate_grouped.json)
+extends the scope-only policy with grouping and a limit of three distinct
+GET paths per dynamic template in the route-sweep window. The agent role
+envelope is unchanged. Run the comparison from the repository root with
+
+```bash
+cargo test -p friendorfoe-bench --test correlated_scoring
+```
+
+The test replays each eligible recording on its own through all layers,
+both observing and enforcing. It runs the two candidate policies and an
+intermediate configuration with grouping alone. The legitimate replay
+assumes successful human approvals.
+
+| Configuration | Hostile flags out of 251 | False flags out of 174 |
+|---|---:|---:|
+| Scope only | 178 (70.9%) | 34 (19.5%) |
+| Grouping alone | 174 (69.3%) | 33 (19.0%) |
+| Grouping and template reads | 184 (73.3%) | 33 (19.0%) |
+
+Both modes gave the same counts. Grouping alone lost four hostile flags.
+The combined policy retained all baseline detections and added six before
+any approval hold. Of the original 178 detections, five occurred earlier
+and two later. The median elapsed time to first flag on hostile sessions
+remained 5,664 ms in enforcement. Hold counts and first hold positions
+matched the baseline for each session.
+
+The one scripted human false flag cleared. All 33 false flags on legitimate
+undeclared automation remained and happened earlier, with the median first
+flag moving from request 13 to 9. This is a cost to legitimate callers.
+
+These are tuning results. We compared several read limits and windows
+on these sessions and selected the shorter route-sweep window to avoid
+flagging a scripted browser session. The recordings cannot establish
+production accuracy or an independent improvement. Use fresh traces,
+including real browsers and legitimate batch clients, before enforcement.

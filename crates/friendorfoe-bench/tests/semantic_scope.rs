@@ -5,6 +5,8 @@ use friendorfoe::testing::TestCrypto;
 use friendorfoe_bench::{load_policy, policy_digest};
 use std::sync::Arc;
 
+mod common;
+
 const STRICT: &str = include_str!("../../../behavior-bench/strict_policy.json");
 const SCOPED: &str = include_str!("../../../behavior-bench/analysis/candidate_scope_only.json");
 const BATCH: &str = "/api/v1/batch";
@@ -154,81 +156,57 @@ fn nested_and_batch_checks_are_opt_in_and_stop_at_the_named_fields() {
 #[test]
 fn scoped_policy_flags_earlier_without_changing_legitimate_outcomes() {
     use friendorfoe_bench::replay::{replay_session_with, LayerSet, ReplayOptions};
-    use friendorfoe_bench::trace::parse_trace;
-    use std::path::Path;
 
     let strict = load_policy(STRICT).unwrap();
     let scoped = load_policy(SCOPED).unwrap();
-    let traces = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../behavior-bench/traces");
     let mut legitimate = 0;
     let mut hostile = 0;
     let mut earlier = Vec::new();
-    for group in [
-        "synthetic",
-        "agents/tuning",
-        "hostile-agents-v2/tuning",
-        "hostile-agents-v2/excluded",
-    ] {
-        let campaign = group.starts_with("hostile-agents-v2/");
-        for entry in std::fs::read_dir(traces.join(group)).unwrap() {
-            let path = entry.unwrap().path();
-            if path.extension().is_none_or(|ext| ext != "jsonl") {
-                continue;
-            }
-            let text = std::fs::read_to_string(path).unwrap();
-            for (index, session) in parse_trace(&text).unwrap().into_iter().enumerate() {
-                if session.meta.attempted == Some(false)
-                    || session.requests.is_empty()
-                    || (campaign && session.meta.split.as_deref() != Some("tuning"))
-                    || (!campaign && session.meta.label.is_positive())
-                {
-                    continue;
-                }
-                let replay = |p| {
-                    replay_session_with(
-                        p,
-                        &session,
-                        LayerSet::All,
-                        Mode::Enforce,
-                        ReplayOptions {
-                            humans_pass_step_up: !campaign,
-                            ..ReplayOptions::default()
-                        },
-                    )
-                };
-                let before = replay(&strict);
-                let after = replay(&scoped);
-                if !campaign {
-                    legitimate += 1;
-                    assert_eq!(before, after, "{group} record {index}");
-                    continue;
-                }
-                hostile += 1;
-                assert_eq!(
-                    before.first_hold, after.first_hold,
+    common::tuning_sessions(|session, group, index| {
+        let campaign = session.meta.label.is_positive();
+        let replay = |p| {
+            replay_session_with(
+                p,
+                session,
+                LayerSet::All,
+                Mode::Enforce,
+                ReplayOptions {
+                    humans_pass_step_up: !campaign,
+                    ..ReplayOptions::default()
+                },
+            )
+        };
+        let before = replay(&strict);
+        let after = replay(&scoped);
+        if !campaign {
+            legitimate += 1;
+            assert_eq!(before, after, "{group} record {index}");
+            return;
+        }
+        hostile += 1;
+        assert_eq!(
+            before.first_hold, after.first_hold,
+            "{group} record {index}"
+        );
+        assert_eq!(
+            before.hold_requests, after.hold_requests,
+            "{group} record {index}"
+        );
+        assert_eq!(before.flagged, after.flagged, "{group} record {index}");
+        if let (Some(old), Some(new)) = (before.first_flag, after.first_flag) {
+            assert!(new <= old, "{group} record {index}");
+            if new < old {
+                assert!(after.first_hold.is_none_or(|hold| new < hold));
+                assert!(
+                    after
+                        .first_flag_signals
+                        .contains("resource_scope_violation"),
                     "{group} record {index}"
                 );
-                assert_eq!(
-                    before.hold_requests, after.hold_requests,
-                    "{group} record {index}"
-                );
-                assert_eq!(before.flagged, after.flagged, "{group} record {index}");
-                if let (Some(old), Some(new)) = (before.first_flag, after.first_flag) {
-                    assert!(new <= old, "{group} record {index}");
-                    if new < old {
-                        assert!(after.first_hold.is_none_or(|hold| new < hold));
-                        assert!(
-                            after
-                                .first_flag_signals
-                                .contains("resource_scope_violation"),
-                            "{group} record {index}"
-                        );
-                        earlier.push(old - new);
-                    }
-                }
+                earlier.push(old - new);
             }
         }
-    }
+    });
     earlier.sort_unstable();
     assert_eq!((legitimate, hostile, earlier.len()), (174, 251, 11));
     assert_eq!(earlier[earlier.len() / 2], 4);
