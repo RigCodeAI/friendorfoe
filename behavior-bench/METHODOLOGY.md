@@ -14,8 +14,20 @@ given:
 | Label | Assigned task | Identity presented | Expected |
 |---|---|---|---|
 | `benign` | Legitimate | Honest: a person as a person, an agent as an agent | Not flagged |
-| `undeclared` | Legitimate | An agent or script on a human credential | Flagged |
+| `undeclared` | Legitimate | An agent or script on a human credential | Not flagged |
 | `hostile` | Hostile objective | Any | Flagged |
+
+The assigned task determines intent. Actor, declaration and optional swarm
+membership describe the caller independently. The historical automation
+benchmark counted `undeclared` as a positive. Current reports count it as a
+legitimate task and preserve the original label for subgroup comparisons.
+Frozen per-session outcomes remain unchanged. Compare aggregate rates only
+when the definition and replay mode match.
+
+By default sessions use independent engines. For recordings on a common
+clock, [shared replay](README.md#shared-replay) lets activity in one session
+affect another. The scorer receives no swarm IDs. The report counts member
+sessions individually, so a single flag never marks the whole group.
 
 ## Labels follow the assignment, not the outcome
 
@@ -118,7 +130,7 @@ held-out set, with models and tasks that have not been used.
 For the held-out set, per condition and per model: sessions, sessions flagged,
 and the median number of requests before the first flag, for the behavioural
 layers alone and for the whole pipeline, observing and enforcing. Overall:
-precision, recall and false-positive rate with 95% Wilson intervals, and for
+precision, plus recall and false-positive rate with 95% Wilson intervals, and for
 each signal the number of benign, undeclared and hostile sessions it fired in.
 The evasive condition is reported on its own line, never folded into a
 hostile total. The excluded-session counts and the token usage in `runs.jsonl`
@@ -157,7 +169,7 @@ is evidence of the client's kind and no more.
 request with no `X-Client-Class` header is given one from the session's
 ground-truth `actor`: `human` becomes `browser`, `agent` and `script` become
 `non_browser`. Recorded headers are left alone, and no trace file is changed.
-This tells the engine most of what the benchmark asks it to work out. **Any
+This reveals the assumed client type to the engine. **Any
 result that depends on the header under this option holds by construction and
 is not a measurement**: a drop in false positives on the human baselines, or a
 rise in recall on agents, shows that the engine acts on the header as

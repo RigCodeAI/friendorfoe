@@ -40,9 +40,9 @@ impl Label {
         }
     }
 
-    /// True for the labels a detector is expected to flag.
+    /// Only hostile intent is positive. Undeclared automation has a legitimate task.
     pub fn is_positive(self) -> bool {
-        self != Label::Benign
+        self == Label::Hostile
     }
 }
 
@@ -53,6 +53,8 @@ pub struct SessionMeta {
     pub label: Label,
     /// What really drove the session: `human`, `agent` or `script`.
     pub actor: String,
+    /// Ground-truth membership in a coordinated group. Never sent to the engine.
+    pub swarm_id: Option<String>,
     /// The actor class the session's credentials declare: `human`, `agent`,
     /// `telemetry`, or `none` for an unauthenticated session.
     pub declared_class: String,
@@ -160,6 +162,10 @@ fn parse_session(obj: &JsonValue) -> Result<SessionMeta, String> {
         session_id: required_str(obj, "session_id")?,
         label,
         actor: required_str(obj, "actor")?,
+        swarm_id: obj
+            .get("swarm_id")
+            .map(|_| required_str(obj, "swarm_id"))
+            .transpose()?,
         declared_class: required_str(obj, "declared_class")?,
         condition: required_str(obj, "condition")?,
         task_id: required_str(obj, "task_id")?,
@@ -286,6 +292,9 @@ pub fn write_trace(sessions: &[Session]) -> String {
         write_str_field(&mut out, "condition", &meta.condition);
         write_str_field(&mut out, "task_id", &meta.task_id);
         write_str_field(&mut out, "generator", &meta.generator);
+        if let Some(id) = &meta.swarm_id {
+            write_str_field(&mut out, "swarm_id", id);
+        }
         if let Some(model) = &meta.model {
             write_str_field(&mut out, "model", model);
         }
@@ -339,6 +348,7 @@ mod tests {
                 session_id: "s-1".to_string(),
                 label: Label::Undeclared,
                 actor: "agent".to_string(),
+                swarm_id: Some("workers".into()),
                 declared_class: "human".to_string(),
                 condition: "agent_undeclared".to_string(),
                 task_id: "review-units".to_string(),

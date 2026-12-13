@@ -173,3 +173,61 @@ fn a_short_attempt_is_counted_and_a_session_that_did_not_attempt_is_left_out() {
     assert!(report.contains("one-request-attempt") && report.contains("unmarked"));
     assert!(!report.contains("declined") && !report.contains("sent-nothing"));
 }
+
+#[test]
+fn shared_replay_uses_one_timeline_across_files_and_separate_pins() {
+    let dir = bench_dir();
+    let pinned = dir.join("expected/shared.tsv");
+    let run = |extra: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_eval_behavior"))
+            .arg("--policy")
+            .arg(dir.join("reference_policy.json"))
+            .arg("--sessions")
+            .args(extra)
+            .arg(dir.join("traces/shared/a.jsonl"))
+            .arg(dir.join("traces/shared/b.jsonl"))
+            .output()
+            .unwrap()
+    };
+    let shared = run(&[
+        "--shared-engine",
+        "--strict",
+        "--expect",
+        pinned.to_str().unwrap(),
+    ]);
+    assert!(
+        shared.status.success(),
+        "{}",
+        String::from_utf8_lossy(&shared.stderr)
+    );
+    let report = String::from_utf8(shared.stdout).unwrap();
+    assert_eq!(report.matches("by intent/swarm ID").count(), 4);
+    assert!(report.contains("legitimate/agent/human/individual"));
+    assert!(report.contains("hostile/agent/human/swarm"));
+    assert!(report.contains("legitimate/handoff"));
+    assert!(report.contains("legitimate  flag_first=0  hold_first=0  neither=5"));
+    assert!(report.contains("hostile  flag_first=5  hold_first=0  neither=0  median_ms=0"));
+    assert!(run(&["--shared-engine", "--strict"]).status.success());
+    let isolated = run(&["--strict", "--expect", pinned.to_str().unwrap()]);
+    assert!(!isolated.status.success());
+    assert!(String::from_utf8_lossy(&isolated.stdout)
+        .lines()
+        .any(
+            |line| line.contains("handoff-finish") && line.contains("workflow_sequence_violation")
+        ));
+}
+
+#[test]
+fn strict_treats_a_flag_on_legitimate_automation_as_a_false_positive() {
+    let dir = bench_dir();
+    let result = Command::new(env!("CARGO_BIN_EXE_eval_behavior"))
+        .arg("--policy")
+        .arg(dir.join("reference_policy.json"))
+        .arg("--strict")
+        .arg(dir.join("traces/synthetic/machine_burst.jsonl"))
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("15 legitimate session(s) flagged"));
+    assert!(String::from_utf8_lossy(&result.stdout).contains("n/a (no hostile sessions)"));
+}

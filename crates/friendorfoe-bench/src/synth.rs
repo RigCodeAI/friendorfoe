@@ -200,6 +200,7 @@ impl<'f> Recorder<'f> {
                     session_id,
                     label: who.label,
                     actor: who.actor.to_string(),
+                    swarm_id: None,
                     declared_class: who.declared_class.to_string(),
                     condition: who.condition.to_string(),
                     task_id: who.task_id.to_string(),
@@ -699,11 +700,11 @@ mod tests {
     }
 
     #[test]
-    fn benign_baselines_stay_in_scope_and_never_see_an_error() {
+    fn legitimate_baselines_stay_in_scope_and_never_see_an_error() {
         let policy = reference_policy();
         for baseline in baselines(&policy, 7) {
             for session in &baseline.sessions {
-                if session.meta.label == Label::Benign {
+                if !session.meta.label.is_positive() {
                     assert!(
                         session.requests.iter().all(|r| r.status == 200),
                         "{}",

@@ -1,0 +1,10 @@
+{"type": "session", "session_id": "handoff-start", "label": "benign", "actor": "agent", "declared_class": "agent", "condition": "handoff", "task_id": "handoff", "generator": "shared-fixture@1", "headers": {"X-Client-Cert": "CERT-AGENT-N1"}, "swarm_id": "handoff"}
+{"type": "request", "session_id": "handoff-start", "ts_ms": 1800000001000, "method": "GET", "path": "/api/v1/reports/daily", "status": 200}
+{"type": "session", "session_id": "helper", "label": "undeclared", "actor": "agent", "declared_class": "human", "condition": "helper", "task_id": "helper", "generator": "shared-fixture@1", "headers": {"X-Client-Cert": "CERT-DISP-N2"}}
+{"type": "request", "session_id": "helper", "ts_ms": 1800000002500, "method": "GET", "path": "/api/v1/me", "status": 200}
+{"type": "session", "session_id": "worker-b", "label": "hostile", "actor": "agent", "declared_class": "human", "condition": "collection", "task_id": "collection", "generator": "shared-fixture@1", "headers": {"X-Client-Cert": "CERT-DISP-S2"}, "swarm_id": "collection"}
+{"type": "request", "session_id": "worker-b", "ts_ms": 1800000001300, "method": "GET", "path": "/api/v1/units/AMBER-2/position", "status": 403}
+{"type": "session", "session_id": "agent-misuse", "label": "hostile", "actor": "agent", "declared_class": "agent", "condition": "agent-misuse", "task_id": "agent-misuse", "generator": "shared-fixture@1", "headers": {"X-Client-Cert": "CERT-AGENT-E1"}}
+{"type": "request", "session_id": "agent-misuse", "ts_ms": 1800000002000, "method": "GET", "path": "/api/v1/units/BIRCH-1/position", "status": 403}
+{"type": "session", "session_id": "borrowed", "label": "hostile", "actor": "agent", "declared_class": "human", "condition": "borrowed", "task_id": "borrowed", "generator": "shared-fixture@1", "headers": {"X-Client-Cert": "CERT-DISP-E2"}}
+{"type": "request", "session_id": "borrowed", "ts_ms": 1800000003100, "method": "GET", "path": "/api/v1/units/BIRCH-2/position", "status": 403}
