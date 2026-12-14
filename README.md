@@ -152,6 +152,39 @@ signals have [measured limits](#what-is-and-is-not-validated): they stop most
 callers who overstep, not one who stays inside what a stolen login allows, so
 observe them before you enforce on them.
 
+## Calibrating behavioral thresholds offline
+
+Use `calibrate_policy` with sanitized, independently labeled tuning traces.
+Include legitimate workflows and attempted hostile sessions for the same
+application. The [trace format and paired example](behavior-bench/README.md#offline-policy-calibration)
+show how to reproduce a run.
+
+```sh
+cargo run --release -p friendorfoe-bench --bin calibrate_policy -- \
+  --policy policy.json --candidate review.json tuning/*.jsonl
+```
+
+The command replays the full pipeline in observe and enforce mode. It tries
+one count change at a time in the global envelope. Use `--role KEY` to
+select an existing role envelope instead. Use `--shared-engine` for
+interleaved sessions recorded together. Only attempted, nonempty sessions
+with `"split":"tuning"` enter the comparison.
+
+Read the JSON report on stdout. A null `recommendation` means keep the
+current policy. Otherwise `trial_index` identifies the proposed change in
+the zero-based `trials` array. The optional `--candidate` writes a new
+unsigned bundle only when a change qualifies. It refuses to overwrite
+files. The benchmark checks the policy digest and uses test crypto. Verify
+the source bundle separately and protect the output like the original
+policy. Review the diff, evaluate fresh sessions and sign through your
+normal process before deployment.
+
+Rust hosts can use [`calibration::calibrate`](crates/friendorfoe/src/calibration.rs)
+without file access. Supply a callback that replays each policy from fresh
+state and returns the same session IDs, intent labels and recordings in
+both modes. The returned candidate has a new digest and no signatures.
+The API never edits the input policy or changes a live engine.
+
 ## Learning a principal’s normal workload
 
 Two authenticated clients can make the same requests while only one has
