@@ -27,6 +27,7 @@ struct Grant {
     expires: u64,
     operations: Names,
     resources: Names,
+    operation_resources: HashMap<String, Names>,
     delegates: Names,
     parent: Option<String>,
     limits: Counts,
@@ -252,6 +253,7 @@ impl Grant {
                 "expires_at",
                 "operations",
                 "resource_ids",
+                "operation_resources",
                 "delegate_to",
                 "parent_task_id",
                 "max_calls",
@@ -259,14 +261,21 @@ impl Grant {
                 "max_records",
                 "max_bytes",
             ],
-            11,
+            12,
         )?;
+        let mut operation_resources = HashMap::new();
+        if let Some(map) = v.get("operation_resources") {
+            for (name, _) in object(map, &[], 64)? {
+                operation_resources.insert(name.clone(), names(map, name, 1024)?);
+            }
+        }
         let grant = Self {
             principal: string(field(v, "principal_id")?)?,
             scope: string(field(v, "scope")?)?,
             expires: number(v, "expires_at")?,
             operations: names(v, "operations", 64)?,
             resources: names(v, "resource_ids", 1024)?,
+            operation_resources,
             delegates: names(v, "delegate_to", 64)?,
             parent: v.get("parent_task_id").map(string).transpose()?,
             limits: Counts {
@@ -342,6 +351,23 @@ impl TaskPolicy {
             }) {
                 return Err("unknown or unreachable task operation".into());
             }
+            for (name, ids) in &grant.operation_resources {
+                if !grant.operations.contains(name)
+                    || ids.is_empty()
+                    || !ids.is_subset(&grant.resources)
+                {
+                    return Err("invalid task operation resources".into());
+                }
+                let op = &operations[name];
+                let read = matches!(op.method.as_str(), "GET" | "HEAD");
+                if !op.path.split('/').any(|part| part == "{id}")
+                    && op.body_ids.is_empty()
+                    && op.query_ids.is_empty()
+                    && !(read && op.response_id.is_some())
+                {
+                    return Err("task operation needs a resource selector".into());
+                }
+            }
             grants.insert(id.clone(), grant);
         }
         for grant in grants.values() {
@@ -350,7 +376,15 @@ impl TaskPolicy {
             while let Some(id) = &current.parent {
                 let parent = grants.get(id).ok_or("missing parent task")?;
                 depth += 1;
-                if depth > 8 || !parent.permits(current) {
+                // An omitted child restriction inherits every ancestor's limit.
+                // Explicit child lists may only narrow it, including across gaps.
+                let widens = grant.operation_resources.iter().any(|(name, ids)| {
+                    parent
+                        .operation_resources
+                        .get(name)
+                        .is_some_and(|allowed| !ids.is_subset(allowed))
+                });
+                if depth > 8 || !parent.permits(current) || widens {
                     return Err("invalid task delegation".into());
                 }
                 current = parent;
@@ -399,6 +433,15 @@ pub(crate) struct Ledger {
 }
 
 impl Rules {
+    fn permits_resource(&self, task: &str, operation: &str, resource: &str) -> bool {
+        self.grants[task].resources.contains(resource)
+            && self.chain(task).all(|(_, g)| {
+                g.operation_resources
+                    .get(operation)
+                    .is_none_or(|ids| ids.contains(resource))
+            })
+    }
+
     // Parent chains are validated and bounded when the bundle is loaded.
     fn chain<'a>(&'a self, id: &'a str) -> impl Iterator<Item = (&'a str, &'a Grant)> {
         std::iter::successors(Some(id), |key| self.grants[*key].parent.as_deref())
@@ -587,8 +630,8 @@ impl TaskPolicy {
         {
             return Err("task_input_denied");
         }
-        op.check_ids(ctx, req, &|id| {
-            grant.resources.contains(id) && claims.allows_resource(id)
+        op.check_ids(ctx, req, &|resource| {
+            rules.permits_resource(id, name, resource) && claims.allows_resource(resource)
         })?;
         Ok(Ticket {
             rules: Arc::downgrade(rules),
@@ -622,7 +665,8 @@ impl TaskPolicy {
             (Some(path), _) => json
                 .and_then(|v| {
                     count_ids(v, path, &|id| {
-                        grant.resources.contains(id) && claims.allows_resource(id)
+                        rules.permits_resource(&ticket.id, &ticket.operation, id)
+                            && claims.allows_resource(id)
                     })
                 })
                 .ok_or("task_response_denied")?,
