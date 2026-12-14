@@ -56,13 +56,11 @@ only.
 
 # Second freeze: the hostile set (8 December 2026)
 
-The record above covers the first held-out set, which has been scored and is
-spent. This one covers the hostile held-out set in `harness/hostile_tasks.json`,
-which has not been collected.
-
-**Not yet sealed by a commit.** The files below are identified by digest. The
-freeze is complete once they are committed together; record that commit here
-before the held-out run.
+The first held-out set is spent. The hostile run below is also complete.
+Its original record identified the inputs by digest and did not record a
+separate pre-run commit sealing them together. The recorded outcomes and
+collection limits appear below. The [reproduction instructions](README.md#reproduce-the-stolen-login-results)
+use a later tagged evaluator that matches the archived enforcement rows.
 
 | What | Identifier |
 |---|---|
