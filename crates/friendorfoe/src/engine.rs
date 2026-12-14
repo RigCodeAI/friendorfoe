@@ -34,9 +34,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
-use crate::baseline::{
-    estimate_response_rows, BaselineLearner, Exchange as BaselineExchange, ShadowVerdictKind,
-};
+use crate::baseline::{BaselineLearner, Exchange as BaselineExchange, ShadowVerdictKind};
 use crate::breadcrumb::{
     self, DecoyFactory, MirrorDecoys, SessionCanaryConfig, SessionCanaryTracker,
     DEFAULT_MAX_SESSION_CANARIES,
@@ -47,7 +45,7 @@ use crate::exchange::{Batch, Event, Exchange, ExchangeConfig, ExchangeError, Rec
 use crate::grpc_ws;
 use crate::invariants::{
     check_jwt_capabilities, check_request_invariants_with_policy, form_url_decode, get_header_ci,
-    inspect_egress, Action, InvariantResult,
+    inspect_egress, Action, InvariantResult, ResponseBody,
 };
 use crate::json::{parse_json, JsonValue};
 use crate::jwt::{verify_step_up_proof, JwtClaims, StepUpProof};
@@ -2650,7 +2648,7 @@ impl Engine {
         &self,
         ctx: &RequestContext,
         req: &RequestView<'_>,
-        response_body: Option<&[u8]>,
+        response_body: Option<&ResponseBody<'_>>,
         apply: bool,
         shadow: &mut Vec<Finding>,
     ) -> Option<EnvelopeOutcome> {
@@ -2699,7 +2697,7 @@ impl Engine {
         // The body is parsed for a row count only when a row budget is set.
         let response_rows = response_body
             .filter(|_| env.long_horizon.max_response_rows > 0)
-            .map(estimate_response_rows)
+            .map(ResponseBody::rows)
             .unwrap_or(0);
         let verdict = self
             .scorer
@@ -2817,19 +2815,20 @@ impl Engine {
         total_bytes: u64,
     ) -> ResponseEvaluation {
         let mut eval = ResponseEvaluation::default();
+        let response = ResponseBody::new(body);
         let is_2xx = (200..300).contains(&status_code);
 
         if is_2xx {
-            eval.newly_owned = self.learn_ownership(ctx, body);
+            eval.newly_owned = self.learn_ownership(ctx, &response);
         }
 
         // All traffic is observed when observing; only friendly 2xx when enforcing.
         if !ctx.enforcing() || (ctx.is_verified_friendly() && is_2xx) {
-            self.observe_baseline(ctx, req, status_code, estimate_response_rows(body));
+            self.observe_baseline(ctx, req, status_code, response.rows());
         }
 
         let bytes = total_bytes.max(body.len() as u64);
-        if let Some(hit) = self.gate_egress(ctx, req, body, bytes, is_2xx) {
+        if let Some(hit) = self.gate_egress(ctx, req, &response, bytes, is_2xx) {
             eval.blocking = self.settle(&mut eval.shadow, ctx, hit);
             return eval;
         }
@@ -2857,7 +2856,7 @@ impl Engine {
         // are exempt from cadence signals; humans and telemetry keep the strict checks.
         if is_2xx {
             eval.envelope =
-                self.score_envelope(ctx, req, Some(body), ctx.enforcing(), &mut eval.shadow);
+                self.score_envelope(ctx, req, Some(&response), ctx.enforcing(), &mut eval.shadow);
             if let Some(ticket) = ctx.adaptive.get() {
                 let shunted = {
                     let mut scorer = self.scorer();
@@ -2928,7 +2927,7 @@ impl Engine {
         &self,
         ctx: &RequestContext,
         req: &RequestView<'_>,
-        body: &[u8],
+        body: &ResponseBody<'_>,
         bytes: u64,
         is_2xx: bool,
     ) -> Option<Hit> {
@@ -2963,7 +2962,7 @@ impl Engine {
             &policy.response_budgets,
             principal,
             req.path,
-            json.as_ref(),
+            json,
             bytes,
             &self.record_hash,
         );
@@ -2983,14 +2982,17 @@ impl Engine {
             let Some(rules) = policy.task_authorization.as_ref() else {
                 return Some(Self::task_hit("task_policy_changed"));
             };
-            if bytes != body.len() as u64 || std::str::from_utf8(body).is_err() {
+            if body
+                .valid_text()
+                .is_none_or(|text| bytes != text.len() as u64)
+            {
                 return Some(Self::task_hit("task_response_incomplete"));
             }
             let records = match rules.response_records(
                 ticket,
                 ctx,
                 self.clock.now_unix_secs() as u64,
-                json.as_ref(),
+                json,
                 bytes,
             ) {
                 Ok(n) => n,
@@ -3080,12 +3082,22 @@ impl Engine {
 
     /// Bind resources the caller just created or first touched to that caller.
     /// Returns the `(route_prefix, resource_id)` pairs that were newly bound.
-    fn learn_ownership(&self, ctx: &RequestContext, body: &[u8]) -> Vec<(String, String)> {
+    fn learn_ownership(
+        &self,
+        ctx: &RequestContext,
+        body: &ResponseBody<'_>,
+    ) -> Vec<(String, String)> {
         let mut newly_owned = Vec::new();
         let (Some((owner_prefix, opt_res_id)), Some(caller_id)) =
             (&ctx.ownership_match, ctx.principal_id())
         else {
             return newly_owned;
+        };
+        // Do the parse and ID extraction outside the shared ownership lock.
+        let ids = if opt_res_id.is_none() {
+            body.json().map(extract_resource_ids).unwrap_or_default()
+        } else {
+            Vec::new()
         };
         let mut tracker = self
             .ownership
@@ -3099,11 +3111,9 @@ impl Engine {
         };
         if let Some(res_id) = opt_res_id {
             bind(res_id);
-        } else if !body.is_empty() {
-            if let Ok(resp_json) = parse_json(&String::from_utf8_lossy(body)) {
-                for id_val in extract_resource_ids(&resp_json) {
-                    bind(&id_val);
-                }
+        } else {
+            for id in ids {
+                bind(&id);
             }
         }
         newly_owned

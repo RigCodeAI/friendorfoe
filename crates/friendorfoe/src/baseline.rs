@@ -883,10 +883,14 @@ pub fn estimate_response_rows(body_bytes: &[u8]) -> usize {
     let Ok(parsed) = crate::json::parse_json(text) else {
         return 0;
     };
+    parsed_rows(&parsed)
+}
+
+pub(crate) fn parsed_rows(parsed: &JsonValue) -> usize {
     match parsed {
         JsonValue::Array(items) => items.len(),
         JsonValue::Object(entries) => {
-            for (k, v) in &entries {
+            for (k, v) in entries {
                 if matches!(
                     k.as_str(),
                     "units"

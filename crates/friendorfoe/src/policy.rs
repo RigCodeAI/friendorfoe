@@ -1222,19 +1222,18 @@ impl PolicyConfig {
     /// collapses repeated slashes (`//` -> `/`), drops `.` segments (`/./`),
     /// strips per-segment matrix parameters (`;foo`), and trims trailing `/`.
     pub fn canonicalize_route_path(norm_path: &str) -> String {
-        let mut parts: Vec<&str> = Vec::new();
+        let mut path = String::new();
         for seg in norm_path.split('/') {
-            let clean = seg.split(';').next().unwrap_or("");
-            if clean.is_empty() || clean == "." {
-                continue;
+            let clean = seg.split_once(';').map_or(seg, |(part, _)| part);
+            if !clean.is_empty() && clean != "." {
+                path.push('/');
+                path.push_str(clean);
             }
-            parts.push(clean);
         }
-        if parts.is_empty() {
-            "/".to_string()
-        } else {
-            format!("/{}", parts.join("/"))
+        if path.is_empty() {
+            path.push('/');
         }
+        path
     }
 
     /// Extract `{resource_id}` from `<scope_route_prefix>{resource_id}<scope_route_suffix>`
