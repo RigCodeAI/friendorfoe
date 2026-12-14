@@ -161,6 +161,12 @@ def intake(directory, expected):
         plan.get("prior_sequences") == digest(encode(sorted(known)).encode()),
         "prior corpus changed",
     )
+    inputs, manifest = sealed_inputs(directory, expected)
+    cases, excluded = blind_cases(*inputs, known)
+    return plan["profile"], cases, excluded, manifest
+
+
+def sealed_inputs(directory, expected):
     manifest = read_object(directory / "manifest.json")
     require(manifest.get("plan_sha256") == expected, "wrong study")
     require(
@@ -176,8 +182,7 @@ def intake(directory, expected):
         raw = (directory / (key + ".jsonl")).read_bytes()
         require(digest(raw) == manifest.get(key + "_sha256"), "sealed input changed")
         inputs.append(raw.decode())
-    cases, excluded = blind_cases(*inputs, known)
-    return plan["profile"], cases, excluded, manifest
+    return inputs, manifest
 
 
 def score(directory, expected):

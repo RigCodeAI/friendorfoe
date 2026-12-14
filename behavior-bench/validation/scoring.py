@@ -16,7 +16,7 @@ class Result:
     layer: str
 
 
-def replay(binary, policy, secret, cases):
+def replay(binary, policy, secret, cases, observe=None):
     events = list(timeline(cases))
     payload = "\n".join([secret, encode(policy)] + [encode(r) for _, _, r in events]) + "\n"
     process = subprocess.run([binary], input=payload, text=True, capture_output=True)
@@ -26,7 +26,7 @@ def replay(binary, policy, secret, cases):
     results, times = {}, defaultdict(list)
     counts = Counter()
     first = {}
-    for i, _, record in events:
+    for i, index, record in events:
         if i in stopped:
             continue
         case = cases[i]
@@ -35,6 +35,9 @@ def replay(binary, policy, secret, cases):
         require(len(fields) == 4 and fields[0] == str(i), "replay output misaligned")
         _, action, layer, ns = fields
         require(action in ("allow", "hold", "flag", "conflict"), "unknown decision")
+        if observe:
+            phase, layer = layer.split(":", 1)
+            observe(i, index, phase, action)
         times[case.cohort].append(int(ns))
         if case.cohort == "legitimate_agent" and case.declared:
             times["declared_" + case.declared].append(int(ns))

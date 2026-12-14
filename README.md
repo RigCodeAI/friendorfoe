@@ -96,6 +96,13 @@ context to distinguish their intent.
 - [Measure completed writes, disclosures and refused work](behavior-bench/DAMAGE.md)
 - [Run the benchmark on your own traces](behavior-bench/README.md)
 
+## Help validate FriendOrFoe
+
+Can you run a local comparison on a different API? We’re looking for real
+users, automated jobs and independently labeled tasks. Your recordings
+stay with you. [Join a pilot](https://github.com/RigCodeAI/friendorfoe/issues/35)
+or [review the local protocol](behavior-bench/validation/STUDY.md).
+
 ## Development
 
 See the [Rust setup](docs/integration.md#rust), [workspace and fuzzing guide](docs/development.md),
