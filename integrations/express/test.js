@@ -58,3 +58,69 @@ test('serialized write is released on failure and large bodies never reach the h
   assert.equal((await post('x'.repeat(65537))).status, 413)
   assert.equal(calls, 2)
 })
+
+test('packaged JSON middleware buffers results and observes live policy changes', async t => {
+  const express = require('express')
+  const { Detector, sealPolicy } = require('@rigcodeai/friendorfoe')
+  const { checkedJson } = require('@rigcodeai/friendorfoe/express')
+  const makePolicy = maxRows => sealPolicy(JSON.stringify({
+    policy_name: 'orders', serialized_routes: ['/orders'],
+    principals: { A: { principal_id: 'alice', scope: 'north', max_rows: maxRows } },
+  }))
+  const detector = new Detector(makePolicy(2))
+  const app = express()
+  app.use(express.raw({ type: () => true, inflate: false, limit: 64 }))
+  app.use((req, res, next) => { res.locals.actor = 'A'; next() })
+  app.post('/orders', checkedJson(detector, locals => ({ 'X-Client-Cert': locals.actor }),
+    ({ principalId, body }) => {
+      assert.equal(principalId, 'alice')
+      return body.toString() === 'large' ? 'x'.repeat(100) : [1, 2]
+    }, { limit: 64 }))
+  const server = app.listen(0, '127.0.0.1')
+  t.after(() => server.close())
+  await once(server, 'listening')
+  const send = body => fetch(`http://127.0.0.1:${server.address().port}/orders`, {
+    method: 'POST', body, headers: { 'X-Client-Cert': 'imposter' },
+  })
+  assert.equal((await send('large')).status, 502)
+  assert.deepEqual(await (await send('ok')).json(), [1, 2])
+  detector.replacePolicy(makePolicy(1))
+  const denied = await send('ok')
+  assert.equal(denied.status, 403)
+  assert.equal(await denied.text(), '')
+})
+
+test('only bounded raw buffers reach the detector', async () => {
+  const { EventEmitter } = require('node:events')
+  const { checkedJson } = require('@rigcodeai/friendorfoe/express')
+  const route = checkedJson({ checkRequest: assert.fail }, () => ({}), assert.fail, { limit: 4 })
+  const res = Object.assign(new EventEmitter(), {
+    set() {}, status(code) { return { end: () => code } },
+  })
+  const send = body => route({ body, get() {} }, res, assert.fail)
+  for (const value of ['text', [], { length: 1 }]) {
+    assert.equal(await send(value), 415)
+  }
+  assert.equal(await send(Buffer.from('abcde')), 413)
+})
+
+test('a cancelled handler releases its serialized lease after it settles', async () => {
+  const { EventEmitter } = require('node:events')
+  const { Detector, sealPolicy } = require('@rigcodeai/friendorfoe')
+  const { checkedJson } = require('@rigcodeai/friendorfoe/express')
+  const detector = new Detector(sealPolicy(JSON.stringify({
+    policy_name: 'notes', serialized_routes: ['/notes'],
+    principals: { A: { principal_id: 'alice', scope: 'north' } },
+  })))
+  const res = Object.assign(new EventEmitter(), { set() {}, locals: {} })
+  const req = { originalUrl: '/notes', method: 'POST', socket: {}, get() {} }
+  const route = checkedJson(detector, () => ({ 'X-Client-Cert': 'A' }), async ({ signal }) => {
+    res.emit('close')
+    assert.equal(signal.aborted, true)
+  })
+  await route(req, res, assert.fail)
+  const check = detector.checkRequest({
+    path: '/notes', method: 'POST', headers: { 'X-Client-Cert': 'A' },
+  })
+  try { assert.equal(check.allowed, true) } finally { check.release() }
+})

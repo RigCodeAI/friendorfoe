@@ -61,6 +61,8 @@ route and check both an allowed request and one outside the caller's scope.
 3. Check the complete response before sending bytes. Apply any replacement
    body and update its headers. Withholding a response cannot undo a write.
 
+For new source integrations see [ASGI, Express and agent tools](docs/adapters.md)
+and [durable Rust authorization](integrations/shared/README.md).
 See the [handler lifecycle](docs/integration.md), [policy guides](POLICY.md)
 and [upgrade notes](POLICY.md#upgrading-from-050). The Rust core uses only
 the standard library, forbids unsafe code and performs no I/O. The facade

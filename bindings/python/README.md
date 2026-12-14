@@ -203,3 +203,9 @@ pytest
 
 Copyright 2026 Cortex Coding, Corp. Licensed under
 [PolyForm Shield 1.0.0](https://github.com/RigCodeAI/friendorfoe/blob/main/LICENSE.md).
+
+## Buffered HTTP and agent tools
+
+In the source checkout after 0.6.0, use `friendorfoe.asgi.BufferedHTTP`
+for authenticated JSON endpoints and `friendorfoe.tools.ToolGateway`
+for registered async tool calls. See [setup and limits](https://github.com/RigCodeAI/friendorfoe/blob/main/docs/adapters.md).
