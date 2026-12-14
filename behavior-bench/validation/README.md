@@ -1,5 +1,7 @@
 # Paired validation across detector revisions
 
+For new studies, [compare two policies on the current engine](STUDY.md).
+
 This runner compares seven historical revisions through `4fa599c`. For results
 from the current checkout, use the [matched workloads](../DAMAGE.md).
 The protocol digest includes the CLI source, even changes to help text. Run

@@ -45,6 +45,6 @@ for the effects of approvals, withheld responses and missing labels.
 - [Policy tuning and failed calibration trials](TUNING.md)
 - [Comparison across seven revisions](validation/RESULTS.md)
 
-Independent validation is pending. The [historical evaluator](validation/README.md)
+Independent results are pending. [Run a local comparison](validation/STUDY.md). The [historical evaluator](validation/README.md)
 ends at `4fa599c` and scores first interventions. It cannot validate current
 damage or refusal metrics. Keep fresh evaluation data separate from tuning.

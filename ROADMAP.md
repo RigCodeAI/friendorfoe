@@ -4,8 +4,8 @@
 
 We need recordings from real users and automated jobs on a second API.
 The [existing studies](behavior-bench/EVIDENCE.md) use one dispatch service
-and scripted humans. Before scoring new traffic, extend the [blind evaluator](behavior-bench/validation/README.md)
-to compare a frozen candidate with a baseline on the current engine.
+and scripted humans. The [local study runner](behavior-bench/validation/STUDY.md)
+compares two frozen policies on the current engine. [Pilot recruitment](https://github.com/RigCodeAI/friendorfoe/issues/35) is open.
 Include [damage and lost work](behavior-bench/DAMAGE.md), detection time,
 errors by caller type and the assumed frequency of abuse. Keep all tuning
 data separate, including cases that informed `candidate_strict_v3.json`.

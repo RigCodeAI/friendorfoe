@@ -93,6 +93,8 @@ fn main() -> Result<(), &'static str> {
         let bytes = number("resp_bytes")?;
         let start = Instant::now();
         let mut ctx = engine.begin(&view, Some(secret.as_bytes()), Mode::Enforce);
+        #[cfg(study)]
+        let mut phase = "request";
         let (action, layer) = if let Some(f) = engine.screen(&ctx, &view).blocking {
             verdict(&f)
         } else {
@@ -104,6 +106,16 @@ fn main() -> Result<(), &'static str> {
                 let response = engine.evaluate_response_with_size(&ctx, &view, status, body, bytes);
                 #[cfg(not(with_size))]
                 let response = engine.evaluate_response(&ctx, &view, status, body);
+                #[cfg(study)]
+                {
+                    phase = if response.blocking.is_some() {
+                        "withheld"
+                    } else if response.rewritten_body.is_some() {
+                        "rewritten"
+                    } else {
+                        "delivered"
+                    };
+                }
                 if let Some(f) = response.blocking.as_ref() {
                     verdict(f)
                 } else if response.envelope.as_ref().is_some_and(|e| e.shunted)
@@ -119,6 +131,8 @@ fn main() -> Result<(), &'static str> {
         if action != "allow" {
             stopped.insert(id);
         }
+        #[cfg(study)]
+        let layer = format!("{phase}:{layer}");
         println!("{id}\t{action}\t{layer}\t{ns}");
     }
     Ok(())
