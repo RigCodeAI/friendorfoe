@@ -268,6 +268,7 @@ fn layer_name(layer: Layer) -> String {
         Layer::Race => "race",
         Layer::Egress => "egress",
         Layer::Envelope => "envelope",
+        Layer::Prospective => "prospective",
         Layer::Campaign => "campaign",
         Layer::Coordination => "coordination",
         Layer::Consumption => "consumption",

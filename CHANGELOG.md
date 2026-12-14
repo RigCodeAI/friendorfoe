@@ -6,6 +6,11 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+- Added optional `prospective_scoring` to divert a verified caller before
+  forwarding a selected request that would cross the short-window score
+  threshold. Existing policies retain their behavior and canonical digests.
+  Replay reports how many first flags occurred before forwarding.
+
 - Added opt-in `campaign` screening for ordered reads of overlapping
   records by verified principals. The engine and facade expose aggregate
   evidence. Policies omitting the rule retain their canonical digests.

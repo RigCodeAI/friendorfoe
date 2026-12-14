@@ -64,6 +64,10 @@ swarm ID. Each session contributes once to the headline metrics. The first
 intervention table counts flags before any hold, holds first (including ties)
 and sessions with neither. Elapsed milliseconds run from the first recorded
 request of that session to its first flag, only for sessions flagged first.
+The `before_forward` count is the subset of those first flags already
+visible at request screening or guarding. In observe mode it means the
+engine would intervene at that stage. A timestamp alone cannot distinguish
+a response-side flag from a request-side flag on the same exchange.
 Both median columns use the upper middle observation for even counts.
 
 Two things to keep in mind when reading the output:
@@ -381,6 +385,37 @@ of the same in-scope units. This policy leaves those decisions unchanged.
 The policy was designed after examining these tuning sessions. These
 figures describe the covered workflow and cannot estimate independent
 accuracy, especially for mixed jobs or other forms of agent compromise.
+
+### Prospective scoring
+
+Run `cargo test -p friendorfoe-bench --test prospective` from the repository
+root. The [candidate](analysis/candidate_prospective.json) adds only
+`prospective_scoring` to the [catalog policy](analysis/candidate_catalog.json).
+The comparison uses isolated sessions through all layers in both modes and
+counts flags strictly before any approval.
+
+| Tuning outcome | Catalog | Prospective |
+|---|---:|---:|
+| Hostile sessions flagged | 189/251 | 189/251 |
+| Hostile sessions flagged before forwarding the triggering request | 121/251 | 123/251 |
+| Hostile sessions flagged by request three | 130/251 | 130/251 |
+| Recorded legitimate sessions flagged | 12/84 | 12/84 |
+| Scripted legitimate sessions flagged | 15/90 | 15/90 |
+
+Two direct collection sessions moved from after request eight to before
+request five. The recorded arrival times differ by only 2 ms in each
+session. Enforcing would withhold requests five through eight from the
+application if the recording continued unchanged. All other outcomes,
+including the first approval positions, matched. With the original cadence sample, prospective screening alone moved
+both decisions from after request eight to before request eight. The
+shorter sample combined with template fanout moved both to request five.
+
+An exploratory preview on all routes with the original cadence count
+moved 13 hostile flags and all 27 legitimate false flags ahead of
+forwarding. That cost motivated the narrower route selection and deferral
+after a successful search. The candidate was tuned on these recordings.
+Independent accuracy, real upstream time saved and production processing
+latency remain unmeasured.
 
 ### Coordinated read fixture
 

@@ -148,6 +148,7 @@ pub fn sample_policy() -> PolicyConfig {
         catalog_workflows: None,
         adaptive_baselines: None,
         campaign: None,
+        prospective_scoring: None,
         canary_markers,
         canary_markers_upper,
         sensitive_egress_values,

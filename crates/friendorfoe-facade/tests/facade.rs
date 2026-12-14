@@ -720,3 +720,39 @@ fn signed_campaign_exposes_only_aggregate_overlap() {
         }
     }
 }
+
+#[test]
+fn prospective_finding_diverts_before_the_host_calls_upstream() {
+    let raw = include_str!("../../../behavior-bench/analysis/candidate_prospective.json");
+    let signed = seal_policy(raw, Some(FLEET_SECRET)).unwrap();
+    let detector = Detector::from_policy_json(
+        &signed,
+        Options {
+            mode: Mode::Enforce,
+            policy_hmac_secret: Some(FLEET_SECRET.into()),
+            ..Options::default()
+        },
+    )
+    .unwrap();
+    let mut forwarded = 0;
+    for n in 0..=4 {
+        let path = if n == 0 {
+            "/api/v1/me".to_string()
+        } else {
+            format!("/api/v1/units/AMBER-{n}/status")
+        };
+        let mut req = Request::new("GET", &path);
+        req.headers
+            .push(("X-Client-Cert".into(), "CERT-DISP-N1".into()));
+        let check = detector.check_request(req);
+        if let Some(hit) = check.blocking.as_ref() {
+            assert_eq!(hit.layer, "prospective");
+            assert_eq!(hit.disposition, "divert");
+            assert_eq!(hit.score, 75);
+            break;
+        }
+        forwarded += 1;
+        assert!(check.check_response(200, b"").allowed());
+    }
+    assert_eq!(forwarded, 4);
+}

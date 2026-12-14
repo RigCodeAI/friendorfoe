@@ -91,6 +91,8 @@ pub enum Layer {
     Adaptive,
     /// Overlapping authenticated workflows on scoped records.
     Campaign,
+    /// Projected short-window score before forwarding.
+    Prospective,
     WebSocket,
     /// The graduated response to a session whose score has reached the
     /// envelope's `step_up_threshold`: one of its writes is held for a
@@ -153,6 +155,7 @@ impl Layer {
             Layer::Catalog => 19,
             Layer::Adaptive => 20,
             Layer::Campaign => 21,
+            Layer::Prospective => 22,
         }
     }
 }
@@ -371,6 +374,7 @@ impl Finding {
                 | Layer::Catalog
                 | Layer::Adaptive
                 | Layer::Campaign
+                | Layer::Prospective
         )
     }
 }
@@ -1305,6 +1309,10 @@ impl Engine {
                 self.settle(&mut shadow, ctx, Self::task_hit(reason))
             })
             .or_else(|| {
+                let hit = self.screen_prospective(ctx, req, layers)?;
+                self.settle(&mut shadow, ctx, hit)
+            })
+            .or_else(|| {
                 let hit = self.screen_campaign(ctx, req, layers)?;
                 self.settle(&mut shadow, ctx, hit)
             })
@@ -1834,6 +1842,69 @@ impl Engine {
                 "sticky_session_shunt",
                 Some(ctx.inferred_cwe_default),
             ),
+            penalty: Penalty::None,
+        })
+    }
+
+    fn screen_prospective(
+        &self,
+        ctx: &RequestContext,
+        req: &RequestView<'_>,
+        layers: Layers,
+    ) -> Option<Hit> {
+        if !layers.contains(Layer::Prospective) || ctx.would_block() {
+            return None;
+        }
+        let principal = ctx.principal.as_ref()?;
+        let policy = self.policy();
+        let rule = policy.prospective_scoring.as_ref()?;
+        let env = policy
+            .effective_envelope(ctx.principal_role(), &ctx.actor_class)
+            .filter(|e| e.enabled)?;
+        let catalog = ctx
+            .catalog
+            .get()
+            .and(policy.catalog_workflows.as_ref())
+            .and_then(|rules| rules.group(ctx, req, &self.record_hash));
+        let mut inherited;
+        let effective = if let Some(wide) = policy.behavioral_envelope.as_ref().filter(|w| {
+            w.enabled && !w.console_only_roles.is_empty() && env.console_only_roles.is_empty()
+        }) {
+            inherited = env.clone();
+            inherited
+                .console_only_roles
+                .clone_from(&wide.console_only_roles);
+            &inherited
+        } else {
+            env
+        };
+        let (signals, score) = self.scorer().prospective_crossing(
+            &Caller {
+                session_hash: &ctx.session_hash,
+                principal: Some(principal),
+                actor_class: &ctx.actor_class,
+                is_verified_friendly: true,
+            },
+            &TrafficStep {
+                method: req.method,
+                path: req.path,
+                query_params: req.query_params,
+                response_rows: 0,
+            },
+            ctx.client_class,
+            effective,
+            ctx.enforcing(),
+            (catalog, rule),
+        )?;
+        let mut finding = Finding::new(
+            Layer::Prospective,
+            Disposition::Divert,
+            &signals,
+            Some("CWE-799"),
+        );
+        finding.score = score;
+        Some(Hit {
+            finding,
             penalty: Penalty::None,
         })
     }
