@@ -360,7 +360,7 @@ test('missing caller data isolates the exchange and a starter policy accepts ord
 test('the README quick start and buffered wrapper run against this addon', () => {
   const { execFileSync } = require('node:child_process')
   const cwd = path.resolve(__dirname, '..')
-  const readme = fs.readFileSync(path.join(cwd, 'README.md'), 'utf8')
+  const readme = fs.readFileSync(path.join(cwd, 'README.md'), 'utf8').replace(/\r\n/g, '\n')
   function run(section) {
     const code = readme.split('## ' + section + '\n')[1].split('```js\n')[1].split('```')[0]
     return execFileSync(process.execPath, ['-e', code.replace("'@rigcodeai/friendorfoe'", "'./'")], {
