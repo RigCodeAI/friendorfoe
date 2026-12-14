@@ -675,3 +675,44 @@ impl TaskPolicy {
         Ok(records)
     }
 }
+impl TaskPolicy {
+    pub(crate) fn shared(
+        &self,
+        plan: &mut crate::shared::Plan,
+        ticket: &Ticket,
+        bytes: u64,
+        records: Option<u64>,
+    ) {
+        let rules = &self.0;
+        let op = &rules.operations[&ticket.operation];
+        plan.expire(ticket.exp);
+        for (id, grant) in rules.chain(&ticket.id) {
+            plan.expire(grant.expires);
+            let limits = grant.limits;
+            plan.charge(&["task", id, "calls"], 0, limits.calls, 1, 0, true);
+            if !matches!(op.method.as_str(), "GET" | "HEAD") {
+                plan.charge(&["task", id, "mutations"], 0, limits.mutations, 1, 0, true);
+            }
+            plan.charge(
+                &["task", id, "records"],
+                0,
+                limits.records,
+                records.unwrap_or(op.reserve_records),
+                0,
+                false,
+            );
+            plan.charge(
+                &["task", id, "bytes"],
+                0,
+                limits.bytes,
+                if records.is_some() {
+                    bytes
+                } else {
+                    op.reserve_bytes
+                },
+                0,
+                false,
+            );
+        }
+    }
+}

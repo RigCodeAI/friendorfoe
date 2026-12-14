@@ -290,8 +290,8 @@ fn visit(value: &JsonValue, path: Option<&str>, f: &mut impl FnMut(&JsonValue)) 
 #[derive(Default)]
 pub(crate) struct Sample {
     bytes: u64,
-    sensitive: u64,
-    ids: HashSet<u64>,
+    pub(crate) sensitive: u64,
+    pub(crate) ids: HashSet<u64>,
 }
 
 /// Match the same routes and principal for request screening and response accounting.

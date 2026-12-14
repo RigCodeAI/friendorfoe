@@ -41,6 +41,20 @@ jobs:
       - name: Library has no dependencies
         run: test "$(cargo tree -p friendorfoe --edges normal --prefix none | wc -l)" -eq 1
 
+  durable-authorization:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: integrations/shared
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+
   axum:
     runs-on: ubuntu-latest
     defaults:
