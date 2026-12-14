@@ -329,6 +329,7 @@ impl PolicyConfig {
             ("raw_text_fields", &self.raw_text_fields),
             ("scope_resource_fields", &self.scope_resource_fields),
             ("scope_value_fields", &self.scope_value_fields),
+            ("required_scope_query", &self.required_scope_query),
             ("scope_resource_paths", &self.scope_resource_paths),
             ("scope_value_paths", &self.scope_value_paths),
         ] {

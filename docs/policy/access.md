@@ -100,3 +100,20 @@ reviewing false alarms.
 [Node](../../bindings/node/README.md#step-up) describe the step-up proof format.
 Use a separate signing key, bind high-impact approvals to the exact action,
 and test expired and missing proofs before enforcing the policy.
+
+### Require an explicit query scope
+
+Available from source. If a search without a tenant filter would return
+every tenant, require the filter before the handler runs.
+
+```json
+{"required_scope_query":{"/api/v1/units/search":["sector"]}}
+```
+
+All methods on the named route require exactly one occurrence of each
+configured key in the query. Key spelling must match. Case variants and
+duplicates fail. The nonblank value must equal the verified principal’s
+scope. A body field cannot substitute for the query. Configure this only
+where the handler uses the same decoded parameters. Other filters remain
+the application’s responsibility. The older `scope_value_fields` still
+checks supplied values without requiring them.

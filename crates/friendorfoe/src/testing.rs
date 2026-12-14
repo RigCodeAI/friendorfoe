@@ -146,6 +146,7 @@ pub fn sample_policy() -> PolicyConfig {
         scope_route_suffixes: Vec::new(),
         scope_resource_fields: HashMap::new(),
         scope_value_fields: HashMap::new(),
+        required_scope_query: HashMap::new(),
         scope_resource_paths: HashMap::new(),
         scope_value_paths: HashMap::new(),
         default_max_rows: None,

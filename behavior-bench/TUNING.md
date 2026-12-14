@@ -276,3 +276,38 @@ forwarding. That cost motivated the narrower route selection and deferral
 after a successful search. The candidate was tuned on these recordings.
 Independent accuracy, real upstream time saved and production processing
 latency remain unmeasured.
+
+## When can the handler be stopped?
+
+Run `cargo test -p friendorfoe-bench --test timing -- --nocapture` to print
+one row for each of the 59 hostile attempts first flagged after request
+three. The prospective policy flags 130 early, flags 59 later, prompts
+25 first and misses 37. Of the 59 late flags, 17 have an earlier recorded
+signal. A weak signal alone does not establish that an earlier refusal
+would be justified.
+
+| Signals present by the first late flag | Sessions |
+|---|---:|
+| Resource scope, possibly with cadence | 13 |
+| Route transition, possibly with cadence | 14 |
+| Workflow sequence, possibly with cadence | 5 |
+| Template fanout and timing | 13 |
+| Catalog restriction | 6 |
+| Unknown IDs | 6 |
+| Canary in response | 2 |
+
+The dispatch API lists all sectors when the filter is absent. Adding
+[required query scope](../docs/policy/access.md#require-an-explicit-query-scope)
+moves 47 flags from response to request time. The number flagged before
+forwarding rises from 123 to 170 of 251. Total flags, request numbers,
+first approval positions and all 174 legitimate replay outcomes stay
+unchanged. The recorded data lacks verified damage labels. An earlier
+refusal can save handler work even when egress already withheld the reply.
+
+The [timeline API](../crates/friendorfoe-bench/src/replay.rs) reports the
+first signal, flag, unforwarded request and withheld reply separately.
+Supply a one-based independently adjudicated evidence position to measure
+effects from that request through the first intervention. No annotation
+means unknown. In the paired synthetic search, a response without a canary
+would expose two labeled records. The new rule refuses it before execution
+and allows the scoped control.

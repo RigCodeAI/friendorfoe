@@ -1065,12 +1065,31 @@ fn check_resource_scope(req: &InvariantInput<'_>) -> Option<InvariantResult> {
     let check_paths = req.body_json.is_some()
         && (!policy.scope_resource_paths.is_empty() || !policy.scope_value_paths.is_empty());
     if !check_paths
+        && policy.required_scope_query.is_empty()
         && policy.scope_resource_fields.is_empty()
         && policy.scope_value_fields.is_empty()
     {
         return None;
     }
     let route = PolicyConfig::canonicalize_route_path(req.norm_path).to_ascii_lowercase();
+    if let Some(keys) = policy.required_scope_query.get(&route) {
+        for key in keys {
+            let mut matching = req
+                .query_params
+                .iter()
+                .filter(|(name, _)| name.eq_ignore_ascii_case(key));
+            let Some((name, value)) = matching.next() else {
+                return Some(deny());
+            };
+            if name != key
+                || matching.next().is_some()
+                || value.trim().is_empty()
+                || foreign_scope(value)
+            {
+                return Some(deny());
+            }
+        }
+    }
     if let Some(body) = req.body_json.filter(|_| check_paths) {
         let resources = policy.scope_resource_paths.get(&route);
         let scopes = policy.scope_value_paths.get(&route);
