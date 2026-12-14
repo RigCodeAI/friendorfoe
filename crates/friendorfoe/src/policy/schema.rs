@@ -115,6 +115,7 @@ const ROOT: Shape = Object(&[
     ("scope_route_suffixes", STRINGS),
     ("scope_resource_fields", ROUTES),
     ("scope_value_fields", ROUTES),
+    ("required_scope_query", ROUTES),
     ("scope_resource_paths", ROUTES),
     ("scope_value_paths", ROUTES),
     ("principals", Map(KeyKind::Exact, &PRINCIPAL)),

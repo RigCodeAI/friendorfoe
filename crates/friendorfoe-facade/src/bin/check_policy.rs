@@ -93,7 +93,8 @@ fn inspect(raw: &str) -> Result<(), String> {
         p.scope_resource_paths.len()
             + p.scope_value_paths.len()
             + p.scope_resource_fields.len()
-            + p.scope_value_fields.len(),
+            + p.scope_value_fields.len()
+            + p.required_scope_query.len(),
         p.ownership_routes.len(),
         p.serialized_routes.len()
     );

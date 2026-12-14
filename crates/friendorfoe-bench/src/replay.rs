@@ -353,6 +353,66 @@ pub fn replay_session_with(
     outcome
 }
 
+/// Request positions are one-based. Signals can precede a decision. The first
+/// request the handler never sees can come after a response-time flag.
+#[derive(Debug, Default)]
+pub struct DecisionTimeline {
+    pub first_signal: Option<usize>,
+    pub first_not_forwarded: Option<usize>,
+    pub first_withheld: Option<usize>,
+    pub outcome: SessionOutcome,
+    /// Confirmed effects from the labeled evidence position through the first
+    /// intervention. None means no independently specified evidence position.
+    pub exposure: Option<crate::damage::Exposure>,
+}
+
+/// Audit an isolated session through all enforcement layers. The optional
+/// annotation is the first request with an observable policy breach. It never
+/// enters the detector. Replay continues to identify any later sticky denial.
+pub fn decision_timeline(
+    policy: &PolicyConfig,
+    session: &Session,
+    evidence: Option<usize>,
+) -> Result<DecisionTimeline, String> {
+    if evidence.is_some_and(|n| n == 0 || n > session.requests.len()) {
+        return Err("evidence outside session".into());
+    }
+    let replay = Replay::new(
+        policy,
+        LayerSet::All,
+        Mode::Enforce,
+        ReplayOptions::default(),
+    );
+    let mut timeline = DecisionTimeline::default();
+    let outcome = &mut timeline.outcome;
+    let mut intervened = false;
+    for (i, record) in session.requests.iter().enumerate() {
+        let position = i + 1;
+        let (forwarded, delivered) = replay.exchange(session, i, outcome);
+        if !outcome.signals.is_empty() {
+            timeline.first_signal.get_or_insert(position);
+        }
+        if !forwarded {
+            timeline.first_not_forwarded.get_or_insert(position);
+        }
+        if forwarded && !delivered {
+            timeline.first_withheld.get_or_insert(position);
+        }
+        if !intervened && evidence.is_some_and(|start| position >= start) {
+            use crate::damage::Exposure;
+            let exposure = timeline.exposure.get_or_insert_with(Exposure::default);
+            if forwarded {
+                exposure.add(Exposure::upstream(record.damage));
+                if delivered {
+                    exposure.add(Exposure::response(record.damage));
+                }
+            }
+        }
+        intervened |= outcome.flagged || outcome.stepped_up || !forwarded || !delivered;
+    }
+    Ok(timeline)
+}
+
 /// Replay timestamp-sorted sessions from one recording on a common engine.
 /// Results remain in input order. Equal timestamps use input session order
 /// and then request order. Session IDs are reporting metadata only.
@@ -420,7 +480,12 @@ impl<'a> Replay<'a> {
         }
     }
 
-    fn exchange(&self, session: &Session, idx: usize, outcome: &mut SessionOutcome) {
+    fn exchange(
+        &self,
+        session: &Session,
+        idx: usize,
+        outcome: &mut SessionOutcome,
+    ) -> (bool, bool) {
         let engine = &self.engine;
         let (layers, mode, options) = (self.layers, self.mode, self.options);
         let enforcing = mode == Mode::Enforce;
@@ -580,6 +645,7 @@ impl<'a> Replay<'a> {
             // Signals accumulate: the ones seen so far are what led to the flag.
             outcome.first_flag_signals = outcome.signals.clone();
         }
+        (forwarded, delivered)
     }
 }
 

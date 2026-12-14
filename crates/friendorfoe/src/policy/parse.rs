@@ -96,6 +96,7 @@ impl PolicyConfig {
             principals: parse_principals(root)?,
             scope_resource_fields: route_field_map(root, "scope_resource_fields", false),
             scope_value_fields: route_field_map(root, "scope_value_fields", false),
+            required_scope_query: required_scope_query(root)?,
             scope_resource_paths: scope_paths(root, "scope_resource_paths")?,
             scope_value_paths: scope_paths(root, "scope_value_paths")?,
             resource_scopes: parse_resource_scopes(root)?,
@@ -426,6 +427,45 @@ pub(super) fn scope_paths(
         }
         if out.insert(canonical, selectors).is_some() {
             return Err(format!("duplicate {key} route {route}"));
+        }
+    }
+    Ok(out)
+}
+
+fn required_scope_query(root: &JsonValue) -> Result<HashMap<String, Vec<String>>, String> {
+    let mut out = HashMap::new();
+    if let Some(entries) = root
+        .get("required_scope_query")
+        .and_then(JsonValue::as_object)
+    {
+        for (path, list) in entries {
+            let names = list
+                .as_array()
+                .filter(|v| !v.is_empty() && v.len() <= 16)
+                .ok_or("expected 1..16 required scope query keys")?;
+            let mut fields = Vec::new();
+            for name in names {
+                let key = name
+                    .as_str()
+                    .filter(|s| {
+                        !s.is_empty()
+                            && s.len() <= 128
+                            && s.bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+                    })
+                    .ok_or("invalid scope query key")?;
+                if fields.iter().any(|s: &String| s.eq_ignore_ascii_case(key)) {
+                    return Err("ambiguous scope query key".into());
+                }
+                fields.push(key.to_owned());
+            }
+            let route = PolicyConfig::canonicalize_route_path(path).to_ascii_lowercase();
+            if !path.starts_with('/')
+                || path.contains(['?', '#'])
+                || out.insert(route, fields).is_some()
+            {
+                return Err("invalid or repeated scope query route".into());
+            }
         }
     }
     Ok(out)

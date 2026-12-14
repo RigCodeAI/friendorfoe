@@ -628,6 +628,8 @@ pub struct PolicyConfig {
     /// `route -> [field]`: as `scope_resource_fields`, but the field holds a
     /// scope name itself, which must be the caller's own. Empty by default.
     pub scope_value_fields: HashMap<String, Vec<String>>,
+    /// Exact query keys required to equal the verified scope on each route.
+    pub required_scope_query: HashMap<String, Vec<String>>,
     /// Exact route to dot-separated JSON paths holding resource IDs. Arrays
     /// are traversed at every level. Only string leaves are checked.
     pub scope_resource_paths: HashMap<String, Vec<String>>,
@@ -750,6 +752,7 @@ impl PolicyConfig {
             scope_route_suffixes: Vec::new(),
             scope_resource_fields: HashMap::new(),
             scope_value_fields: HashMap::new(),
+            required_scope_query: HashMap::new(),
             scope_resource_paths: HashMap::new(),
             scope_value_paths: HashMap::new(),
             default_max_rows: None,
