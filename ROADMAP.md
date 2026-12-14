@@ -14,17 +14,17 @@ These are the gaps in the evidence, in the order we mean to close them.
    policy, before any figure for it can be quoted.
 2. **Recorded human sessions.** The honest sessions in the benchmark are
    scripted. The false-alarm rate on real people is not known.
-3. **A second application.** Every figure comes from one small reference API.
+3. **A second application.** The held-out agent results cover one small reference API.
 4. **Prompt injection of an authorised agent.** Too few held-out sessions
    followed the planted instruction to rate this.
-5. **Traffic we did not generate.** Running a frozen policy once over public
-   third-party data.
+5. **Independent session traces.** Run a frozen policy once on new, independently
+   labelled sessions using the [validation protocol](behavior-bench/validation/README.md).
 
 ## Library
 
 - Decide whether an authorised agent should be exempt from approval holds, as
   it is today, or be refused on approval routes.
-- A slow, patient attacker: budgets that reach across hours, not minutes.
+- Validate long-window budgets on slow collection across real workloads.
 - Stable names for findings and policy fields, then 1.0.
 
 ## Integrations

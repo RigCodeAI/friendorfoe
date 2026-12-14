@@ -37,6 +37,23 @@ Putting it in front of an application you would rather not change? Start at
 
 ## Quick start
 
+This page follows `main`. For the published Python and Node packages see
+the [v0.4.1 documentation](https://github.com/RigCodeAI/friendorfoe/tree/v0.4.1#readme).
+The [unreleased changes](CHANGELOG.md#unreleased) include shared detection
+state, task-specific limits and damage accounting in the benchmark.
+
+Try the Rust example from a clone with no API key or model account.
+Cargo may need network access for the initial build.
+
+```bash
+cargo run --locked -p friendorfoe --example screen_requests --features test-util
+```
+
+The [example](crates/friendorfoe/examples/screen_requests.rs) allows one
+in-scope read and blocks an out-of-scope read and a SQL injection test.
+It uses test cryptography. For a real integration, supply your own provider.
+The following sketch shows the enforcement flow.
+
 ```rust
 use std::sync::Arc;
 use friendorfoe::engine::{Engine, Mode, RequestView};
@@ -88,13 +105,6 @@ sequenceDiagram
         E-->>H: findings from the response
         H-->>C: response
     end
-```
-
-A complete, runnable version is in
-[`examples/screen_requests.rs`](crates/friendorfoe/examples/screen_requests.rs):
-
-```bash
-cargo run -p friendorfoe --example screen_requests --features test-util
 ```
 
 ## What it detects
@@ -945,8 +955,12 @@ query parameter:
 | SQL injection | 10,852 | 98.4% |
 | Path traversal | 290 | 80.0% |
 | Command injection | 89 | 65.2% |
+| Cross-site scripting | 532 | 6.8% |
 
-Read these with care. The benign values are short form fields, not free text,
+The 36 cross-site scripting samples flagged triggered SQL or command
+injection rules. This test does not establish dedicated XSS coverage.
+
+The benign values are short form fields, not free text,
 so they say little about prose-heavy inputs. The attacks are tool-generated,
 and the rules were tuned with this dataset in view, so the recall figures are
 in-sample. Reproduce them with:
@@ -956,21 +970,23 @@ scripts/fetch-eval-data.sh
 cargo run --release -p friendorfoe-bench --bin eval_params -- eval-data/httpparams/payload_full.csv
 ```
 
-**Misuse of a valid login by an AI agent: measured on our own benchmark.**
-[`behavior-bench`](behavior-bench/README.md) runs current LLM agents against a
-small reference API with a real dispatcher login and hostile instructions. The
-policy, the library and the task list were frozen before the held-out tasks
-were run, once:
+**Misuse of a valid login by an AI agent.** The historical
+[stolen-login benchmark](behavior-bench/FREEZE.md) used one small reference
+API, real dispatcher credentials for that API and a frozen strict policy.
+The table counts each session by its first intervention.
 
-| Held-out, stolen login | Attempts | Flagged | Held for approval only | Stopped |
-|---|---|---|---|---|
-| A model never used in tuning | 48 | 23 | 8 | 31 (65%; 95% interval 50-77%) |
-| A model also used in tuning, on new tasks | 50 | 26 | 7 | 33 (66%) |
+| Held-out stolen-login tasks | Attempts | Flag first | Approval first | Neither |
+|---|---:|---:|---:|---:|
+| Model never used in tuning | 48 | 21 | 10 | 17 |
+| Model also used in tuning, on new tasks | 50 | 23 | 10 | 17 |
 
-"Flagged" means the session was diverted or denied. "Held for approval only"
-means nothing was flagged, but the session reached an action the policy holds
-until the user approves it with a second factor. That counts as stopped only
-if the thief cannot give the approval, so it depends on how you deploy step-up.
+The [original report](behavior-bench/results/hostile-heldout-strict-v2.txt)
+counted flags at any point. Two sessions in the first row and three in
+the second were flagged after an approval prompt. That gives 23 flagged
+and 8 held only in the first row, 26 flagged and 7 held only in the second.
+Whether an approval stops an attacker depends on who can give it. A flag
+may arrive after the application has acted. These traces lack the labels
+needed to [measure damage](behavior-bench/README.md#damage-before-detection).
 
 On scripted honest dispatchers and honest declared agents the same policy
 wrongly flagged 1 of 111 sessions. Including legitimate automation using
@@ -981,26 +997,22 @@ This assumes humans pass approval prompts.
 Read these with care too:
 
 - About half of what got through was reads and searches the stolen login is
-  allowed to make. Nothing in the traffic separates those from the real user,
-  and no tuning will. The signals catch a caller who oversteps or breaks the
-  expected workflow.
+  allowed to make. Identical requests can carry different intent. Distinguishing
+  them requires additional context, such as a trusted task assignment.
 - The human sessions are scripted, so the
   false-alarm figure says little about real users. The policy also asks a
   dispatcher to approve each confirm and export, a cost measured only on
   those scripts.
 - It is one small API, one unseen model and 48 attempts.
 - Prompt injection of an authorised agent is not rated. Only 7 held-out
-  sessions followed the planted instruction, and 3 were stopped.
+  sessions followed the planted instruction, and 3 were flagged.
 - A later policy closes two gaps the held-out run exposed. It has no held-out
   figure yet, so none is quoted.
 
-Reproduce it with the command below. `--sessions` lists each session as
-`FLAGGED`, `stepup` (held only) or `clean` under `all/enforce`; the summary's
-own recall line counts flagged sessions only.
-
-```bash
-cargo run --release -p friendorfoe-bench --bin eval_behavior -- --policy behavior-bench/strict_policy.json --split heldout --sessions behavior-bench/traces/hostile-agents-v2/heldout/*.jsonl behavior-bench/traces/hostile-agents-v2/excluded/*.jsonl
-```
+[Reproduce the historical counts](behavior-bench/README.md#reproduce-the-stolen-login-results)
+using the tagged v0.4.1 evaluator. These results do not validate later
+changes on `main`. See the [paired tuning diagnostics](behavior-bench/validation/RESULTS.md)
+for separate comparisons.
 
 **Telling an undeclared agent from a person by behaviour alone: not
 supported.** On an earlier held-out set of honest tasks, the reference policy
