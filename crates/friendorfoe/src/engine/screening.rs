@@ -46,12 +46,13 @@ impl Engine {
 
         // Built-in layers, in evaluation order. A later layer never runs once an
         // earlier one blocks, which matters for the layers that keep state.
-        const BUILT_IN: [ScreenStep; 12] = [
+        const BUILT_IN: [ScreenStep; 13] = [
             Engine::screen_invariants,
             Engine::screen_session_canary,
             Engine::screen_static_canary,
             Engine::screen_token_required,
             Engine::screen_jwt_capability,
+            Engine::screen_write_budget,
             Engine::screen_jwt_call_budget,
             Engine::screen_sticky_shunt,
             Engine::screen_long_horizon,
@@ -111,6 +112,45 @@ impl Engine {
                 self.settle(&mut shadow, ctx, hit)
             });
         Screening { shadow, blocking }
+    }
+
+    fn screen_write_budget(
+        &self,
+        ctx: &RequestContext,
+        req: &RequestView<'_>,
+        layers: Layers,
+    ) -> Option<Hit> {
+        if !layers.contains(Layer::Consumption)
+            || ctx.would_block()
+            || !["POST", "PUT", "PATCH", "DELETE"]
+                .iter()
+                .any(|m| req.method.eq_ignore_ascii_case(m))
+        {
+            return None;
+        }
+        let principal = ctx.principal.as_ref()?;
+        let policy = self.policy();
+        if !policy
+            .response_budgets
+            .iter()
+            .any(|r| r.min_remaining_bytes_for_write > 0)
+        {
+            return None;
+        }
+        let rules: Vec<_> =
+            crate::consumption::matching(&policy.response_budgets, principal, req.path)
+                .filter(|rule| rule.min_remaining_bytes_for_write > 0)
+                .collect();
+        if rules.is_empty() {
+            return None;
+        }
+        let now = self.clock.now_unix_secs();
+        let excess = self
+            .consumption
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .check_write(principal, ctx.enforcing(), &rules, now)?;
+        Some(Self::consumption_hit(excess))
     }
 
     pub(super) fn adaptive_hit(error: crate::adaptive::Rejection) -> Hit {

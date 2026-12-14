@@ -196,3 +196,92 @@ fn partial_labels_are_lower_bounds_and_known_zero_is_distinct() {
     assert!(text.contains("total sessions=4 labeled=6/7"));
     assert!(text.contains("through_first sessions affected=2 zero=1 unknown=1"));
 }
+
+const GUARDED: &str = include_str!("../../../behavior-bench/analysis/write_budget.json");
+
+#[test]
+fn write_guard_changes_when_we_intervene_without_reading_effects() {
+    let base = load_policy(POLICY).unwrap();
+    let candidate = load_policy(GUARDED).unwrap();
+    let mut expected = base.clone();
+    expected.response_budgets[0].min_remaining_bytes_for_write = 50;
+    assert_eq!(
+        candidate.canonical_unsigned_json(),
+        expected.canonical_unsigned_json()
+    );
+    let sessions = parse_trace(TRACE).unwrap();
+    let mut blind = sessions.clone();
+    for r in blind.iter_mut().flat_map(|s| &mut s.requests) {
+        r.damage = None;
+    }
+    for view in View::ALL {
+        let run =
+            |p, s: &[_]| replay_shared(p, s, view.layers, view.mode, ReplayOptions::default());
+        let before = run(&base, &sessions);
+        let after = run(&candidate, &sessions);
+        let without_labels = run(&candidate, &blind);
+        for (i, (mut result, unknown)) in after.iter().cloned().zip(without_labels).enumerate() {
+            assert_eq!(result.flagged, before[i].flagged);
+            assert_eq!(result.hold_requests, 0);
+            if i != 2 {
+                assert_eq!(result, before[i]);
+            }
+            result.damage = unknown.damage.clone();
+            assert_eq!(result, unknown);
+        }
+        let worker = &after[2];
+        assert!(!before[2].first_flag_before_forward);
+        assert!(worker.first_flag_before_forward);
+        assert!(worker
+            .first_flag_signals
+            .contains("write_insufficient_response_budget"));
+        assert_eq!(worker.damage.before_flag, Exposure::default());
+        assert_eq!(
+            worker.blocked_requests,
+            usize::from(view.mode == Mode::Enforce)
+        );
+        assert_eq!(
+            worker.damage.full.malicious_actions,
+            if view.mode == Mode::Enforce { 0 } else { 2 }
+        );
+        assert!(!after[4].flagged);
+        assert_eq!(after[3].damage.full.malicious_actions, 1);
+        assert!(!replay_session(&candidate, &sessions[2], view.layers, view.mode).flagged);
+    }
+}
+
+#[test]
+fn cli_pins_reduction_in_completed_actions_on_the_original_trace() {
+    let output = Command::new(env!("CARGO_BIN_EXE_eval_behavior"))
+        .current_dir(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../behavior-bench"))
+        .args([
+            "--policy",
+            "analysis/write_budget.json",
+            "--shared-engine",
+            "--strict",
+            "--require-damage",
+            "--expect",
+            "expected/write_budget.tsv",
+            "traces/damage/effects.jsonl",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(
+        report
+            .matches("full          bytes=88 records=8 actions=1")
+            .count(),
+        2
+    );
+    assert_eq!(
+        report
+            .matches("full          bytes=146 records=12 actions=3")
+            .count(),
+        2
+    );
+}

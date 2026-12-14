@@ -70,6 +70,9 @@ fn response_budgets_round_trip_and_reject_invalid_rules_and_tampering() {
     assert!(load_policy(&signed.replace("max_bytes\":100", "max_bytes\":101")).is_err());
     for fields in [
         r#""max_bytes":-1"#,
+        r#""min_remaining_bytes_for_write":1,"max_distinct_records":1,"record_id_paths":["id"]"#,
+        r#""max_bytes":10,"min_remaining_bytes_for_write":11"#,
+        r#""max_bytes":10,"min_remaining_bytes_for_write":1.5"#,
         r#""max_bytes":1.5"#,
         r#""max_bytes":0"#,
         r#""max_sensitive_values":1"#,
@@ -187,4 +190,112 @@ fn observe_failures_and_egress_rejections_do_not_charge_enforcement() {
     assert!(engine
         .response_usage("same-operator", "north", Mode::Observe)
         .is_empty());
+}
+
+#[test]
+fn write_floor_is_inclusive_scoped_and_never_charges_an_attempt() {
+    use friendorfoe::engine::Layers;
+    let mut policy = load_policy(POLICY).unwrap();
+    let rule = &mut policy.response_budgets[0];
+    rule.min_remaining_bytes_for_write = 50;
+    rule.roles = vec!["operator".into()];
+    let mut other = policy.principals["CERT-SECOND-SHIFT"].clone();
+    other.role = "reporter".into();
+    policy
+        .principals
+        .insert("different-role".into(), other.clone());
+    other.role = "operator".into();
+    other.scope = "south".into();
+    policy.principals.insert("different-scope".into(), other);
+    let clock = Arc::new(ReplayClock::default());
+    let engine = Engine::with_clock(policy, Arc::new(TestCrypto), clock.clone());
+    let screen = |method, path, cert: &str, mode, layers| {
+        let headers = vec![("X-Client-Cert".into(), cert.into())];
+        let req = RequestView {
+            method,
+            path,
+            query_params: &[],
+            headers: &headers,
+            body: &[],
+            client_ip: "192.0.2.2",
+        };
+        let ctx = engine.begin(&req, None, mode);
+        engine.screen_layers(&ctx, &req, layers)
+    };
+    let write = || {
+        screen(
+            "POST",
+            "/files/5",
+            "CERT-SECOND-SHIFT",
+            Mode::Enforce,
+            Layers::ALL,
+        )
+    };
+    assert!(exchange(&engine, Mode::Enforce, "/files/1", 200, &[], 50)
+        .blocking
+        .is_none());
+    assert!(write().blocking.is_none());
+    assert!(exchange(&engine, Mode::Enforce, "/files/2", 200, &[], 1)
+        .blocking
+        .is_none());
+    for method in ["POST", "PUT", "patch", "DELETE"] {
+        let hit = screen(
+            method,
+            "/files/5",
+            "CERT-SECOND-SHIFT",
+            Mode::Enforce,
+            Layers::ALL,
+        )
+        .blocking
+        .unwrap();
+        assert_eq!(hit.reason, "write_insufficient_response_budget");
+        assert_eq!(hit.layer, Layer::Consumption);
+        assert_eq!(
+            hit.detail,
+            Detail::Consumption {
+                budget: "downloads".into(),
+                window_seconds: 60,
+                projected: 101,
+                limit: 100
+            }
+        );
+    }
+    for (method, path, cert) in [
+        ("GET", "/files/5", "CERT-SECOND-SHIFT"),
+        ("POST", "/updates", "CERT-SECOND-SHIFT"),
+        ("POST", "/files/5", "CERT-FAMILIAR"),
+        ("POST", "/files/5", "unknown"),
+        ("POST", "/files/5", "different-role"),
+        ("POST", "/files/5", "different-scope"),
+    ] {
+        assert!(screen(method, path, cert, Mode::Enforce, Layers::ALL)
+            .blocking
+            .is_none());
+    }
+    assert!(screen(
+        "POST",
+        "/files/5",
+        "CERT-SECOND-SHIFT",
+        Mode::Enforce,
+        Layers::none()
+    )
+    .blocking
+    .is_none());
+    assert!(screen(
+        "POST",
+        "/files/5",
+        "CERT-SECOND-SHIFT",
+        Mode::Observe,
+        Layers::ALL
+    )
+    .shadow
+    .is_empty());
+    assert_eq!(
+        engine.response_usage("same-operator", "north", Mode::Enforce)[0]
+            .usage
+            .bytes,
+        51
+    );
+    clock.set_ms(60_000);
+    assert!(write().blocking.is_none());
 }
