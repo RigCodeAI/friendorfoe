@@ -329,6 +329,13 @@ impl Ledger {
     }
 }
 
+impl Ticket {
+    pub(crate) fn shared(&self, plan: &mut crate::shared::Plan) {
+        plan.expire(self.expires);
+        plan.charge(&["action", &self.id], 0, 1, 1, 0, true);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

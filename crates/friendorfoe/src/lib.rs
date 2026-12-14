@@ -30,6 +30,7 @@ pub mod jwt;
 pub mod policy;
 mod reservation;
 pub mod sha256;
+pub mod shared;
 pub mod shunt;
 pub mod task;
 

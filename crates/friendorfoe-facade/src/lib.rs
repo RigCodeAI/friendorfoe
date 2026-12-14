@@ -30,6 +30,7 @@
 //! traffic should use [`friendorfoe::engine::Engine`] directly.
 
 mod crypto;
+pub mod shared;
 
 use std::fmt;
 use std::sync::Arc;

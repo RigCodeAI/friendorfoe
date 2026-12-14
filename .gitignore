@@ -20,3 +20,4 @@ __pycache__/
 /bindings/node/artifacts
 /bindings/node/*.node
 /integrations/envoy/target
+/integrations/shared/target

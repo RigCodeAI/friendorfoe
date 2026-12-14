@@ -494,7 +494,7 @@ pub struct RequestContext {
     adaptive: std::sync::OnceLock<crate::adaptive::Ticket>,
     catalog: std::sync::OnceLock<()>,
     reservations: crate::reservation::Pending,
-    task: std::sync::OnceLock<crate::task::Ticket>,
+    pub(crate) task: std::sync::OnceLock<crate::task::Ticket>,
     would_block: WouldBlock,
 }
 

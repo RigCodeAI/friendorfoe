@@ -75,3 +75,6 @@ engine. Rebuild it to resume sharing.
 
 See the [three-replica replay](../../behavior-bench/FIXTURES.md#three-replica-replay)
 and [integration tests](../../crates/friendorfoe-bench/tests/exchange.rs).
+
+For durable grants and in-flight response limits use the separate
+[shared authorization adapter](../../integrations/shared/README.md).
