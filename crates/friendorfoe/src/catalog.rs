@@ -7,6 +7,8 @@ use crate::policy::PolicyConfig;
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, RandomState};
 
+mod review;
+
 const MAX_ACTIVE: usize = 4096;
 
 #[derive(Clone, Debug)]
@@ -24,6 +26,7 @@ struct Catalog {
 pub struct CatalogWorkflows {
     raw: Json,
     rules: Vec<Catalog>,
+    reviews: Vec<review::Review>,
     digest: String,
 }
 
@@ -85,12 +88,24 @@ impl CatalogWorkflows {
             return Err("duplicate catalog_workflows".into());
         }
         let mut rules = vec![];
+        let mut reviews = Vec::new();
+        let mut credentials = HashSet::new();
         let mut roles = HashSet::new();
         for spec in raw
             .as_array()
             .filter(|a| !a.is_empty() && a.len() <= 32)
             .ok_or("expected 1..32 catalog rules")?
         {
+            if let Some(value) = spec.get("assigned_review") {
+                let review = review::Review::parse(value, root)?;
+                if spec.as_object().map(|v| v.len()) != Some(1)
+                    || !credentials.insert(review.credential.clone())
+                {
+                    return Err("a credential may select only one review".into());
+                }
+                reviews.push(review);
+                continue;
+            }
             let mut keys = HashSet::new();
             for (k, _) in spec.as_object().ok_or("expected catalog object")? {
                 if !matches!(
@@ -150,6 +165,7 @@ impl CatalogWorkflows {
         }
         Ok(Some(Self {
             rules,
+            reviews,
             raw: raw.clone(),
             digest: crate::sha256::sha256_hex(crate::policy::canonical_json_string(raw).as_bytes()),
         }))
@@ -164,16 +180,27 @@ impl CatalogWorkflows {
         ctx: &RequestContext,
         req: &RequestView<'_>,
         hash: &RandomState,
+        headers: &crate::policy::IdentityHeaders,
+        now: u64,
     ) -> Option<Read> {
         let principal = ctx.principal.as_ref()?;
-        if req.method != "GET"
-            || !req.query_params.is_empty()
-            || !req.body.is_empty()
-            || ctx.body_json.is_some()
-        {
+        if req.method != "GET" || !req.body.is_empty() || ctx.body_json.is_some() {
             return None;
         }
         if principal.principal_id.trim().is_empty() || principal.scope.trim().is_empty() {
+            return None;
+        }
+        for review in &self.reviews {
+            if let Some(index) = review.position(ctx, req, headers, now) {
+                return Some(Read {
+                    tag: hash.hash_one((&self.digest, &review.credential, ctx.enforcing())),
+                    list: index == 0,
+                    limit: review.size(),
+                    position: Some(index),
+                });
+            }
+        }
+        if !req.query_params.is_empty() {
             return None;
         }
         let role = principal.role.trim().to_ascii_lowercase();
@@ -192,6 +219,7 @@ impl CatalogWorkflows {
             )),
             list,
             limit: rule.members.len(),
+            position: None,
         })
     }
 
@@ -223,6 +251,7 @@ impl Catalog {
 pub(crate) struct Read {
     pub tag: u64,
     pub list: bool,
+    pub position: Option<usize>,
     pub limit: usize,
 }
 

@@ -65,6 +65,8 @@ impl EvidenceScore {
             "valid_cred_resource_fanout"
             | "valid_cred_route_fanout"
             | "read_template_fanout"
+            | "assigned_review_burst"
+            | "assigned_review_cadence"
             | "catalog_read_burst" => Self {
                 collection: delta,
                 ..Self::default()
