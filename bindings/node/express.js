@@ -24,7 +24,7 @@ function checkedJson(detector, identity, handler, { limit = 65536, report = () =
         return res.status(400).end()
       }
       if (body !== undefined && !Buffer.isBuffer(body)) return res.status(415).end()
-      if (body?.length > limit) return res.status(413).end()
+      if (body !== undefined && Buffer.byteLength(body) > limit) return res.status(413).end()
       const [rawPath, ...rest] = req.originalUrl.split('?')
       if (/%2f|%5c/i.test(rawPath)) return res.status(400).end()
       let path
