@@ -2,7 +2,7 @@
 
 [Policy guide](../../POLICY.md) · [Validate a policy](../../POLICY.md#validate-and-deploy)
 
-This feature requires a source checkout newer than 0.6.0.
+This feature requires 0.7.0 or later.
 
 Use `action_authorization` when knowing a caller's identity or task is
 insufficient to approve a particular change. A trusted service records the

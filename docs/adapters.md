@@ -1,7 +1,7 @@
 # Protect one route or tool
 
-These adapters ship from the source checkout after 0.6.0. Use the local
-[Python build](../integrations/fastapi/README.md) or [Node build](../integrations/express/README.md).
+Install the 0.7.0 adapters with `python -m pip install friendorfoe-detect==0.7.0`
+or `npm install @rigcodeai/friendorfoe@0.7.0`.
 The Python adapter uses the standard library and the Node adapter runs
 inside Express. Both require an authenticated identity even during observation.
 Install them inside your authentication boundary and before compression.

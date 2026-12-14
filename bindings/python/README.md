@@ -206,6 +206,6 @@ Copyright 2026 Cortex Coding, Corp. Licensed under
 
 ## Buffered HTTP and agent tools
 
-In the source checkout after 0.6.0, use `friendorfoe.asgi.BufferedHTTP`
+Starting in 0.7.0, use `friendorfoe.asgi.BufferedHTTP`
 for authenticated JSON endpoints and `friendorfoe.tools.ToolGateway`
 for registered async tool calls. See [setup and limits](https://github.com/RigCodeAI/friendorfoe/blob/main/docs/adapters.md).

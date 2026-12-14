@@ -1,42 +1,24 @@
-# Roadmap
+# Evaluation limits
 
-## Can an ordinary workload trigger a false alarm?
+The [published studies](behavior-bench/EVIDENCE.md) cover one dispatch API
+and scripted human sessions. They cannot estimate how often an ordinary
+job in another service will trigger a false alarm.
 
-We need recordings from real users and automated jobs on a second API.
-The [existing studies](behavior-bench/EVIDENCE.md) use one dispatch service
-and scripted humans. The [local study runner](behavior-bench/validation/STUDY.md)
-compares two frozen policies on the current engine. [Pilot recruitment](https://github.com/RigCodeAI/friendorfoe/issues/35) is open.
-Include [damage and lost work](behavior-bench/DAMAGE.md), detection time,
-errors by caller type and the assumed frequency of abuse. Keep all tuning
-data separate, including cases that informed `candidate_strict_v3.json`.
+## Check your workload
 
-For compromised agents, compare ordinary tool use with independently assigned
-misuse attempts. Record when an agent declined an instruction before making a
-request. Compare task grants, separate approval and refusal on routes where
-the caller cannot answer a human prompt.
+1. Run the [matched example](behavior-bench/README.md) to see how a policy
+   affects both unauthorized actions and legitimate work.
+2. [Compare two policies locally](behavior-bench/validation/STUDY.md).
+   Include real users and automation using human credentials. Keep the
+   recordings separate from policy tuning. Record which writes completed
+   and what data callers received before any intervention.
+3. [Measure latency](behavior-bench/REPLAY.md#calibrate-overlapping-limits-under-load)
+   on your deployment hardware. Include simultaneous requests and the cost
+   of buffering replies in the [HTTP adapters](docs/adapters.md).
 
-## What remains before 1.0?
+## Deployment boundaries
 
-- [Shared authorization](integrations/shared/README.md) includes a single-host
-  SQLite implementation. Test multi-host backends under partitions, failover
-  and recovery before promising global limits across machines.
-- [Load measurements](behavior-bench/REPLAY.md#calibrate-overlapping-limits-under-load)
-  show variable scorer lock contention. Repeat on target hardware with
-  representative traffic and test calibration on untouched data.
-- Exercise the [HTTP adapters and tool gateway](docs/adapters.md) in real
-  applications. Check buffering costs, cancellation and version conflicts.
-- Use the [compatibility contract](docs/compatibility.md) to review changes
-  with adopters. Publish independent results before selecting defaults.
-
-## Where help is most useful
-
-Each of these can be contributed without touching the detection core. See
-[CONTRIBUTING.md](CONTRIBUTING.md).
-
-- **Traces.** Recorded sessions, from people or from agents, in the format
-  described in [the trace format](behavior-bench/REPLAY.md#trace-format).
-- **Hostile tasks** for the reference API, sent privately so they can be used
-  as a held-out set.
-- **Bypasses.** A way past a policy, reported as [SECURITY.md](SECURITY.md)
-  describes.
-- **Example policies** for common frameworks and API shapes.
+The [SQLite adapter](integrations/shared/README.md) coordinates workers on
+one host. A multi-host store needs separate tests for partitions, failover
+and recovery. Review the [capacity limits](docs/compatibility.md) and
+verify how the application handles a refusal before enabling enforcement.

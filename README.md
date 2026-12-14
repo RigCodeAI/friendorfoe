@@ -22,7 +22,7 @@ From a checkout with Python 3.9+ and a virtual environment, run
 a local policy and an in-memory list in place of a database.
 
 ```sh
-python -m pip install friendorfoe-detect==0.6.0
+python -m pip install friendorfoe-detect==0.7.0
 python examples/shared_budget.py
 ```
 
@@ -61,10 +61,10 @@ route and check both an allowed request and one outside the caller's scope.
 3. Check the complete response before sending bytes. Apply any replacement
    body and update its headers. Withholding a response cannot undo a write.
 
-For new source integrations see [ASGI, Express and agent tools](docs/adapters.md)
+For more integrations see [ASGI, Express and agent tools](docs/adapters.md)
 and [durable Rust authorization](integrations/shared/README.md).
 See the [handler lifecycle](docs/integration.md), [policy guides](POLICY.md)
-and [upgrade notes](POLICY.md#upgrading-from-050). The Rust core uses only
+and [upgrade notes](docs/compatibility.md#upgrading-from-060). The Rust core uses only
 the standard library, forbids unsafe code and performs no I/O. The facade
 and bindings supply cryptography.
 
@@ -79,7 +79,7 @@ and bindings supply cryptography.
 
 The [layer reference](docs/integration.md#what-it-detects) also covers
 payload checks, workflow rules, approvals and decoys. Check the
-[changelog](CHANGELOG.md) for features only available from source.
+[changelog](CHANGELOG.md) for changes by version.
 
 ## What is and is not validated
 
@@ -96,25 +96,12 @@ context to distinguish their intent.
 
 - [Reproduce the results and see the limitations](behavior-bench/EVIDENCE.md)
 - [Measure completed writes, disclosures and refused work](behavior-bench/DAMAGE.md)
-- [Run the benchmark on your own traces](behavior-bench/README.md)
-
-## Help validate FriendOrFoe
-
-Can you run a local comparison on a different API? We’re looking for real
-users, automated jobs and independently labeled tasks. Your recordings
-stay with you. [Join a pilot](https://github.com/RigCodeAI/friendorfoe/issues/35)
-or [review the local protocol](behavior-bench/validation/STUDY.md).
+- [Compare two policies on your own traces](behavior-bench/validation/STUDY.md)
 
 ## Development
 
 See [compatibility and limits](docs/compatibility.md), the [Rust setup](docs/integration.md#rust), [workspace and fuzzing guide](docs/development.md),
-[contributing guide](CONTRIBUTING.md) and [roadmap](ROADMAP.md).
-
-## Who builds this
-
-[Rig](https://rig.ai) (Cortex Coding, Corp.) maintains FriendOrFoe.
-Your application acts on the library’s findings. [Rig Shield](RIG_SHIELD.md)
-is a paid proxy that can divert sessions to a decoy environment.
+[contributing guide](CONTRIBUTING.md) and [evaluation limits](ROADMAP.md).
 
 ## Licence
 
@@ -124,8 +111,6 @@ Copyright 2026 Cortex Coding, Corp. Licensed under
 systems, except to provide a product that competes with it or with a product
 the licensor offers using it. This is a source-available licence, not an
 OSI-approved open-source one.
-
-To embed `friendorfoe` in a product you sell, ask about a commercial licence.
 
 ## Security
 
