@@ -1,0 +1,103 @@
+{
+  "policy_name": "peer-workloads",
+  "version": "1.0.0",
+  "principals": {
+    "CERT-PEER-0": {
+      "principal_id": "peer-0",
+      "scope": "north",
+      "role": "reviewer",
+      "principal_type": "agent",
+      "max_rows": 10
+    },
+    "CERT-PEER-1": {
+      "principal_id": "peer-1",
+      "scope": "north",
+      "role": "reviewer",
+      "principal_type": "agent",
+      "max_rows": 10
+    },
+    "CERT-PEER-2": {
+      "principal_id": "peer-2",
+      "scope": "north",
+      "role": "reviewer",
+      "principal_type": "agent",
+      "max_rows": 10
+    },
+    "CERT-BUSY": {
+      "principal_id": "busy",
+      "scope": "north",
+      "role": "reviewer",
+      "principal_type": "agent",
+      "max_rows": 10
+    },
+    "CERT-LIGHT-TRAINING": {
+      "principal_id": "light",
+      "scope": "north",
+      "role": "reviewer",
+      "principal_type": "agent",
+      "max_rows": 10
+    },
+    "CERT-NORMAL-CHANGE": {
+      "principal_id": "light",
+      "scope": "north",
+      "role": "reviewer",
+      "principal_type": "agent",
+      "max_rows": 10
+    },
+    "CERT-NEW-NORMAL": {
+      "principal_id": "new-normal",
+      "scope": "north",
+      "role": "reviewer",
+      "principal_type": "agent",
+      "max_rows": 10
+    },
+    "CERT-VOLUME": {
+      "principal_id": "volume",
+      "scope": "north",
+      "role": "reviewer",
+      "principal_type": "agent",
+      "max_rows": 10
+    },
+    "CERT-WRITES": {
+      "principal_id": "writes",
+      "scope": "north",
+      "role": "reviewer",
+      "principal_type": "agent",
+      "max_rows": 10
+    },
+    "CERT-PATHS": {
+      "principal_id": "paths",
+      "scope": "north",
+      "role": "reviewer",
+      "principal_type": "agent",
+      "max_rows": 10
+    },
+    "CERT-BYTES": {
+      "principal_id": "bytes",
+      "scope": "north",
+      "role": "reviewer",
+      "principal_type": "agent",
+      "max_rows": 10
+    }
+  },
+  "adaptive_baselines": [
+    {
+      "name": "review",
+      "routes": [
+        "/jobs/{id}"
+      ],
+      "window_seconds": 60,
+      "history_seconds": 600,
+      "min_windows": 3,
+      "request_floor": 2,
+      "write_floor": 1,
+      "path_floor": 2,
+      "byte_floor": 50,
+      "peer_profile": {
+        "min_peers": 3,
+        "mode": "corroborate"
+      }
+    }
+  ],
+  "sha256": "91f59025b1ab8552302164c3788e0ab45dc1861c92bc9f41d2f0cb72120f027d"
+}

@@ -307,17 +307,35 @@ fn flatten_detail(detail: Detail) -> Vec<(String, DetailValue)> {
             ("max_calls", Number(max_calls as u64)),
             ("used", Number(used as u64)),
         ],
-        Detail::Adaptive { usage, projected } => vec![
-            ("workload", Text(usage.workload)),
-            ("metric", Text(usage.metric.into())),
-            ("window_seconds", Number(usage.window_seconds)),
-            ("windows", Number(usage.windows as u64)),
-            ("current", Number(usage.current)),
-            ("median", Number(usage.median)),
-            ("mad", Number(usage.mad)),
-            ("projected", Number(projected)),
-            ("limit", Number(usage.limit.unwrap_or_default())),
-        ],
+        Detail::Adaptive { usage, projected } => {
+            let mut fields = vec![
+                ("workload", Text(usage.workload)),
+                ("metric", Text(usage.metric.into())),
+                ("window_seconds", Number(usage.window_seconds)),
+                ("windows", Number(usage.windows as u64)),
+                ("current", Number(usage.current)),
+                ("median", Number(usage.median)),
+                ("mad", Number(usage.mad)),
+                ("projected", Number(projected)),
+                ("limit", Number(usage.limit.unwrap_or_default())),
+            ];
+            if let Some(peer) = usage.peer {
+                fields.push(("peer_mode", Text(peer.mode.as_str().into())));
+                fields.push(("peer_count", Number(peer.count as u64)));
+                fields.push(("min_peers", Number(peer.minimum as u64)));
+                for (name, value) in [
+                    ("personal_limit", peer.personal_limit),
+                    ("peer_median", peer.median),
+                    ("peer_mad", peer.mad),
+                    ("peer_limit", peer.limit),
+                ] {
+                    if let Some(n) = value {
+                        fields.push((name, Number(n)));
+                    }
+                }
+            }
+            fields
+        }
         Detail::Consumption {
             budget,
             window_seconds,

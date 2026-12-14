@@ -1332,7 +1332,16 @@ impl Engine {
             Rejection::Capacity => ("adaptive_capacity", Detail::None),
             Rejection::Stale => ("adaptive_stale_request", Detail::None),
             Rejection::Deviation(usage, projected) => {
-                ("adaptive_deviation", Detail::Adaptive { usage, projected })
+                let peer_crossing = usage.peer.as_ref().is_some_and(|p| {
+                    p.limit.is_some_and(|limit| projected > limit)
+                        && p.personal_limit.is_none_or(|limit| projected <= limit)
+                });
+                let reason = if peer_crossing {
+                    "peer_deviation"
+                } else {
+                    "adaptive_deviation"
+                };
+                (reason, Detail::Adaptive { usage, projected })
             }
         };
         let mut finding = Finding::new(Layer::Adaptive, Disposition::Deny, reason, Some("CWE-799"));
@@ -1347,7 +1356,7 @@ impl Engine {
         let principal = ctx.principal.as_ref()?;
         let policy = self.policy();
         let rules = policy.adaptive_baselines.as_ref()?;
-        let sample = rules.sample(principal, req, &self.record_hash)?;
+        let sample = rules.sample(principal, &ctx.actor_class, req, &self.record_hash)?;
         let mut tracker = self.adaptive[usize::from(ctx.enforcing())]
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
