@@ -25,7 +25,8 @@ fn late_decisions() {
     let p = required();
     let mut categories = BTreeMap::new();
     let mut counts = [0usize; 9];
-    common::tuning_sessions(|s, group, index| {
+    let mut late_count = 0;
+    common::tuning_sessions(|s, _, _| {
         let a = decision_timeline(&base, s, None).unwrap();
         let b = decision_timeline(&p, s, None).unwrap();
         let (old, new) = (&a.outcome, &b.outcome);
@@ -42,14 +43,10 @@ fn late_decisions() {
                 .collect::<Vec<_>>()
                 .join(",");
             *categories.entry(signals.clone()).or_insert(0usize) += 1;
+            late_count += 1;
             eprintln!(
-                "{} {index} {} signal={:?} flag={:?} refused={:?} withheld={:?} {signals}",
-                group,
-                s.meta.session_id,
-                a.first_signal,
-                old.first_flag,
-                a.first_not_forwarded,
-                a.first_withheld
+                "late={late_count} signal={:?} flag={:?} refused={:?} withheld={:?} {signals}",
+                a.first_signal, old.first_flag, a.first_not_forwarded, a.first_withheld
             );
         }
         let first = |o: &friendorfoe_bench::replay::SessionOutcome| {
