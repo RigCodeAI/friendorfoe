@@ -18,14 +18,20 @@ fn test_load_signed_fleet_and_logistics_policies_and_reject_tamper() {
         "/fixtures/logistics_policy.json"
     );
 
-    let fleet = load_fixture(fleet_path, Some("fixture-policy-hmac-secret-v1"))
+    // These two checked-in signatures share a public test vector.
+    let fixture_key = fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/fixtures/policy-test-key.txt"
+    ))
+    .unwrap();
+    let fleet = load_fixture(fleet_path, Some(fixture_key.trim()))
         .expect("signed fleet_policy.json must verify");
     assert_eq!(fleet.policy_name, "fleet-tracking-v1");
     assert_eq!(fleet.principals.len(), 5);
     assert_eq!(fleet.scope_route_prefix, "/api/v1/units/");
     assert_eq!(fleet.scope_route_suffix, "/position");
 
-    let log = load_fixture(log_path, Some("fixture-policy-hmac-secret-v1"))
+    let log = load_fixture(log_path, Some(fixture_key.trim()))
         .expect("signed logistics_policy.json must verify");
     assert_eq!(log.policy_name, "logistics-depot-v1");
     assert_eq!(log.scope_route_prefix, "/api/v2/depots/");
@@ -50,9 +56,12 @@ fn test_load_signed_fleet_and_logistics_policies_and_reject_tamper() {
     assert!(err.to_string().contains("sha256 verification failed"));
 
     // Wrong HMAC secret MUST fail HMAC verification even with valid SHA-256
-    let hmac_err =
-        PolicyConfig::from_json_str_with_secret(&raw_log, Some("wrong-secret"), &TestCrypto)
-            .expect_err("wrong secret must fail HMAC");
+    let hmac_err = PolicyConfig::from_json_str_with_secret(
+        &raw_log,
+        Some(&crate::crypto::hex_lower(&crate::testing::test_key())),
+        &TestCrypto,
+    )
+    .expect_err("wrong secret must fail HMAC");
     assert_eq!(hmac_err, PolicyError::HmacMismatch);
     assert!(hmac_err
         .to_string()
@@ -62,7 +71,7 @@ fn test_load_signed_fleet_and_logistics_policies_and_reject_tamper() {
 #[test]
 fn test_authenticate_principal_cert_and_jwt_fallback() {
     let policy = crate::testing::sample_policy();
-    let secret = b"policy-unit-jwt-secret";
+    let secret = &crate::testing::test_key();
     let now_s = crate::testing::unix_now();
 
     // Cert header takes precedence and works even without JWT secret
@@ -405,7 +414,7 @@ fn test_agent_discrimination_schema_extensions_and_backward_compat() {
     assert!(cfg.per_session_canaries);
 
     // authenticate_with_claims populates role, principal_type, and capability JwtClaims
-    let secret = b"agent-policy-jwt-secret";
+    let secret = &crate::testing::test_key();
     let now_s = crate::testing::unix_now();
     let tok = crate::jwt::sign_hs256_jwt(
         &format!(

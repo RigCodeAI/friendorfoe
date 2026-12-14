@@ -793,7 +793,7 @@ fn test_raw_text_fields_exempts_only_declared_fields_for_sqli_and_cmdi() {
 #[test]
 fn test_jwt_capability_scopes_and_resource_ids() {
     let policy = default_policy();
-    let secret = b"test-capability-secret";
+    let secret = &crate::testing::test_key();
     let payload = r#"{
         "sub": "agent-triage-1",
         "scope": "NORTH-1",

@@ -774,7 +774,10 @@ const AMBER: [(&str, &str); 1] = [("X-Client-Cert", "CERT-AMBER-1")];
 const AGENT: [(&str, &str); 1] = [("X-Client-Cert", "CERT-AMBER-2")];
 
 const PROOF_HEADER: &str = "X-Step-Up-Proof";
-const STEP_UP_KEY: &[u8] = b"step-up-test-key";
+fn step_up_key() -> &'static [u8] {
+    static KEY: std::sync::LazyLock<[u8; 32]> = std::sync::LazyLock::new(crate::testing::test_key);
+    KEY.as_slice()
+}
 const PING: &str = "/api/v1/diag/ping";
 const TRACE: &str = "/api/v1/diag/trace";
 
@@ -951,7 +954,7 @@ fn a_shunted_session_is_diverted_not_challenged() {
 }
 
 /// A clocked engine on `step_up_policy` that verifies proofs signed with
-/// `STEP_UP_KEY`, and AMBER-1's session in it, already at a score of 40
+/// `step_up_key()`, and AMBER-1's session in it, already at a score of 40
 /// in the ledger `mode` reads.
 fn step_up_engine(
     mode: Mode,
@@ -961,7 +964,7 @@ fn step_up_engine(
         step_up_policy(p);
         configure(p);
     });
-    engine.set_step_up_secret(STEP_UP_KEY);
+    engine.set_step_up_secret(step_up_key());
     let session = session_of(&engine, &AMBER);
     if mode == Mode::Enforce {
         engine
@@ -986,7 +989,7 @@ fn mint(clock: &ManualClock, extra: &str) -> String {
 }
 
 fn sign(payload: &str) -> String {
-    crate::jwt::sign_hs256_jwt(payload, STEP_UP_KEY, &crate::testing::TestCrypto)
+    crate::jwt::sign_hs256_jwt(payload, step_up_key(), &crate::testing::TestCrypto)
 }
 
 fn bound_to(clock: &ManualClock, challenge: &str) -> String {
@@ -1201,7 +1204,11 @@ fn a_proof_that_does_not_hold_is_rejected() {
         now + 60
     );
 
-    let forged = crate::jwt::sign_hs256_jwt(&good, b"not-the-key", &crate::testing::TestCrypto);
+    let forged = crate::jwt::sign_hs256_jwt(
+        &good,
+        &crate::testing::test_key(),
+        &crate::testing::TestCrypto,
+    );
     let rejected = [
         ("wrong signature", forged),
         (
@@ -1294,13 +1301,13 @@ fn a_proof_that_does_not_hold_is_rejected() {
         r#"{{"fof_step_up":true,"sub":"AMBER-1","iat":{now},"exp":{}}}"#,
         now + 60
     );
-    for key in [STEP_UP_KEY, b""] {
+    for key in [step_up_key(), Default::default()] {
         let token = crate::jwt::sign_hs256_jwt(&no_acr, key, &crate::testing::TestCrypto);
         let held = write(&engine, Mode::Enforce, "/api/notes", b"", Some(&token));
         assert!(is_step_up(&held));
     }
     // Nor does a proof in a header the policy does not name.
-    engine.set_step_up_secret(STEP_UP_KEY);
+    engine.set_step_up_secret(step_up_key());
     engine.policy_mut().identity_headers.step_up_proof.clear();
     let held = write(
         &engine,
@@ -1366,7 +1373,7 @@ fn approval_engine(route: &str) -> (Engine, Arc<ManualClock>, SessionHash) {
         envelope.step_up_threshold = 0;
         envelope.approval_routes = vec![route.to_string()];
     });
-    engine.set_step_up_secret(STEP_UP_KEY);
+    engine.set_step_up_secret(step_up_key());
     let session = session_of(&engine, &AMBER);
     (engine, clock, session)
 }
