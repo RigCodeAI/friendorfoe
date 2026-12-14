@@ -1,6 +1,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+import unittest.mock
 
 import study
 from collect import project
@@ -110,6 +111,13 @@ class Study(unittest.TestCase):
             )
             with self.assertRaisesRegex(ValueError, "registration changed"):
                 study.score(directory, "wrong")
+            with unittest.mock.patch.object(
+                study, "compare", side_effect=AssertionError("no scoring")
+            ):
+                coverage = study.score(directory, plan, preflight=True)["coverage"]
+                self.assertEqual(coverage["malicious_human"]["status"], "insufficient")
+                self.assertEqual(coverage["declared_human"]["status"], "missing")
+                self.assertFalse((directory / "started.json").exists())
             report = study.score(directory, plan)
             self.assertEqual(
                 report["baseline"]["through_intervention"]["hostile"][
@@ -125,3 +133,16 @@ class Study(unittest.TestCase):
             )
             with self.assertRaisesRegex(ValueError, "already consumed"):
                 study.score(directory, plan)
+
+    def test_counts_campaigns_and_separates_automation(self):
+        from corpus import Case
+
+        a = Case("group", "swarm", [{}] * 50, "team")
+        b = Case("group", "legitimate_agent", [{}], declared="human")
+        result = study.coverage([a, a] + [b] * 3837)
+        self.assertEqual(result["swarm"]["units"], 1)
+        self.assertEqual(result["declared_human"]["status"], "insufficient")
+        self.assertEqual(result["declared_agent"]["status"], "missing")
+        self.assertEqual(
+            study.coverage([b] * 3838)["declared_human"]["status"], "possible"
+        )
