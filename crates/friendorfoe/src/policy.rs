@@ -749,6 +749,8 @@ pub struct PolicyConfig {
     pub response_budgets: Vec<ResponseBudget>,
     /// Optional task grants for a task-only ingress.
     pub task_authorization: Option<crate::task::TaskPolicy>,
+    /// Require a trusted, single-use action grant for each write.
+    pub action_authorization: Option<crate::action::ActionPolicy>,
     /// Optional role-specific catalog navigation rules.
     pub catalog_workflows: Option<crate::catalog::CatalogWorkflows>,
     /// Ordered reads of overlapping records by several principals.
@@ -860,6 +862,7 @@ impl PolicyConfig {
             independent_evidence: false,
             response_budgets: Vec::new(),
             task_authorization: None,
+            action_authorization: None,
             catalog_workflows: None,
             adaptive_baselines: None,
             campaign: None,

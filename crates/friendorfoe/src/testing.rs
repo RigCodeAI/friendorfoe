@@ -155,6 +155,7 @@ pub fn sample_policy() -> PolicyConfig {
         independent_evidence: false,
         response_budgets: Vec::new(),
         task_authorization: None,
+        action_authorization: None,
         catalog_workflows: None,
         adaptive_baselines: None,
         campaign: None,

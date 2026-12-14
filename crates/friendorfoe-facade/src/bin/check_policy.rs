@@ -139,6 +139,7 @@ fn inspect(raw: &str) -> Result<(), String> {
         ("per_session_canaries", p.per_session_canaries),
         ("coordinated_reads", p.coordinated_reads.is_some()),
         ("campaign", p.campaign.is_some()),
+        ("action_authorization", p.action_authorization.is_some()),
         ("task_authorization", p.task_authorization.is_some()),
         ("token_rules", p.token_rules != TokenRules::default()),
         ("catalog_workflows", p.catalog_workflows.is_some()),
@@ -156,6 +157,9 @@ fn inspect(raw: &str) -> Result<(), String> {
         if p.identity_headers.step_up_proof.is_empty() {
             println!("  WARNING: identity_headers.step_up_proof is empty. Callers cannot satisfy challenges.");
         }
+    }
+    if p.action_authorization.is_some() {
+        println!("  Writes need a single-use action grant and an upstream If-Match check.");
     }
     if p.task_authorization.is_some() {
         println!("  Every request requires a task grant and a host-verified JWT.");

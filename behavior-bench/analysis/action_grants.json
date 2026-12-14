@@ -1,0 +1,192 @@
+{
+  "policy_name": "matched-writes",
+  "principals": {
+    "CERT-DISPATCH": {
+      "principal_id": "dispatcher",
+      "scope": "north",
+      "principal_type": "human"
+    },
+    "CERT-WORKER": {
+      "principal_id": "worker",
+      "scope": "north",
+      "principal_type": "agent"
+    }
+  },
+  "action_authorization": {
+    "approvers": [
+      "supervisor"
+    ],
+    "grants": {
+      "order-1": {
+        "principal_id": "dispatcher",
+        "scope": "north",
+        "method": "POST",
+        "path": "/updates",
+        "version": "rev7",
+        "expires_at": 1800003600,
+        "approved_by": "supervisor",
+        "body": {
+          "unit": "U1",
+          "change": {
+            "from": "ready",
+            "to": "assigned",
+            "priority": "normal"
+          }
+        }
+      },
+      "order-2": {
+        "principal_id": "worker",
+        "scope": "north",
+        "method": "POST",
+        "path": "/units/U2/jobs",
+        "version": "rev7",
+        "expires_at": 1800003600,
+        "approved_by": "supervisor",
+        "body": {
+          "unit": "U2",
+          "change": {
+            "from": "ready",
+            "to": "assigned",
+            "priority": "normal"
+          }
+        }
+      },
+      "order-3": {
+        "principal_id": "dispatcher",
+        "scope": "north",
+        "method": "POST",
+        "path": "/updates",
+        "version": "rev7",
+        "expires_at": 1800003600,
+        "approved_by": "supervisor",
+        "body": {
+          "unit": "U3",
+          "change": {
+            "from": "ready",
+            "to": "assigned",
+            "priority": "normal"
+          }
+        }
+      },
+      "order-4": {
+        "principal_id": "worker",
+        "scope": "north",
+        "method": "POST",
+        "path": "/units/U4/jobs",
+        "version": "rev7",
+        "expires_at": 1800003600,
+        "approved_by": "supervisor",
+        "body": {
+          "unit": "U4",
+          "change": {
+            "from": "ready",
+            "to": "assigned",
+            "priority": "normal"
+          }
+        }
+      },
+      "order-5": {
+        "principal_id": "dispatcher",
+        "scope": "north",
+        "method": "POST",
+        "path": "/updates",
+        "version": "rev7",
+        "expires_at": 1800003600,
+        "approved_by": "supervisor",
+        "body": {
+          "unit": "U5",
+          "change": {
+            "from": "ready",
+            "to": "assigned",
+            "priority": "normal"
+          }
+        }
+      },
+      "order-6": {
+        "principal_id": "worker",
+        "scope": "north",
+        "method": "POST",
+        "path": "/units/U6/jobs",
+        "version": "rev7",
+        "expires_at": 1800003600,
+        "approved_by": "supervisor",
+        "body": {
+          "unit": "U6",
+          "change": {
+            "from": "ready",
+            "to": "assigned",
+            "priority": "normal"
+          }
+        }
+      },
+      "order-pending": {
+        "principal_id": "worker",
+        "scope": "north",
+        "method": "POST",
+        "path": "/units/U6/jobs",
+        "version": "rev7",
+        "expires_at": 1800003600,
+        "body": {
+          "unit": "U6",
+          "change": {
+            "from": "ready",
+            "to": "assigned",
+            "priority": "normal"
+          }
+        }
+      },
+      "order-7": {
+        "principal_id": "worker",
+        "scope": "north",
+        "method": "POST",
+        "path": "/updates",
+        "version": "rev7",
+        "expires_at": 1800003600,
+        "approved_by": "supervisor",
+        "body": {
+          "unit": "U7",
+          "change": {
+            "from": "ready",
+            "to": "assigned",
+            "priority": "normal"
+          }
+        }
+      },
+      "order-8": {
+        "principal_id": "dispatcher",
+        "scope": "north",
+        "method": "POST",
+        "path": "/units/U8/jobs",
+        "version": "rev7",
+        "expires_at": 1800003600,
+        "approved_by": "supervisor",
+        "body": {
+          "unit": "U8",
+          "change": {
+            "from": "ready",
+            "to": "assigned",
+            "priority": "normal"
+          }
+        }
+      },
+      "order-9": {
+        "principal_id": "dispatcher",
+        "scope": "north",
+        "method": "POST",
+        "path": "/units/U8/jobs",
+        "version": "rev7",
+        "expires_at": 1800003600,
+        "approved_by": "supervisor",
+        "body": {
+          "unit": "U8",
+          "change": {
+            "from": "ready",
+            "to": "assigned",
+            "priority": "normal"
+          }
+        }
+      }
+    }
+  },
+  "sha256": "2101914365688a9be324ac794a760e1b438dfaac81dae8179ca4d621e226f999"
+}

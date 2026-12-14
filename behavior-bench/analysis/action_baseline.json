@@ -1,0 +1,16 @@
+{
+  "policy_name": "matched-writes",
+  "principals": {
+    "CERT-DISPATCH": {
+      "principal_id": "dispatcher",
+      "scope": "north",
+      "principal_type": "human"
+    },
+    "CERT-WORKER": {
+      "principal_id": "worker",
+      "scope": "north",
+      "principal_type": "agent"
+    }
+  },
+  "sha256": "b7024dcbf27bfc5986c01806d7b3ff104f94a9673b24478cf3d19e9430e1664b"
+}
