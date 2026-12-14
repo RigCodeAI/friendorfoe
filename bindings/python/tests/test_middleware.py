@@ -29,7 +29,7 @@ def test_buffered_http():
     detector = Detector(bundle(serialized_routes=["/orders"]))
     calls = []
 
-    async def invoke(output, request=b"x", cancel=False):
+    async def invoke(output, request=b"x", cancel=False, *, status=200, **scope):
         sent = []
 
         async def app(scope, receive, send):
@@ -38,7 +38,7 @@ def test_buffered_http():
             await send(
                 {
                     "type": "http.response.start",
-                    "status": 200,
+                    "status": status,
                     "headers": [(b"etag", b"old")],
                 }
             )
@@ -65,6 +65,7 @@ def test_buffered_http():
                 "headers": [(b"x-client-cert", b"unknown")],
                 "method": "POST",
                 "path": "/orders",
+                **scope,
             },
             receive,
             send,
@@ -72,13 +73,18 @@ def test_buffered_http():
         assert b"etag" not in dict(sent[0]["headers"])
         return sent[0]["status"], sent[1]["body"]
 
+    for name in (b"X-HTTP-Method-Override", b"X-Method-Override", b"X-HTTP-Method"):
+        assert asyncio.run(invoke(b"[]", headers=[(name, b"DELETE")])) == (400, b"")
+    assert asyncio.run(invoke(b"[]", raw_path=b"/orders%2F1")) == (400, b"")
+    assert not calls
+    assert asyncio.run(invoke(b"[]", status=206)) == (502, b"")
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(invoke(b"[]", cancel=True))
     assert asyncio.run(invoke(b"[]")) == (200, b"[]")
     assert asyncio.run(invoke(b"[]", b"x" * 17)) == (413, b"")
     assert asyncio.run(invoke(b"x" * 17)) == (502, b"")
     assert asyncio.run(invoke(b"[1,2]")) == (403, b"")
-    assert calls == ["alice"] * 4
+    assert calls == ["alice"] * 5
 
 
 def test_trusted_issuance_and_upstream_version_check():

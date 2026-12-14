@@ -13,6 +13,9 @@ function checkedJson(detector, identity, handler, { limit = 65536, report = () =
       res.set('Cache-Control', 'private, no-store')
       const trusted = identity(res.locals)
       if (!trusted) return res.status(401).end()
+      for (const name of ['x-http-method-override', 'x-method-override', 'x-http-method']) {
+        if (req.get(name) !== undefined) return res.status(400).end()
+      }
       if (req.get('content-encoding') && req.get('content-encoding').toLowerCase() !== 'identity') {
         return res.status(415).end()
       }

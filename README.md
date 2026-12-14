@@ -107,7 +107,7 @@ or [review the local protocol](behavior-bench/validation/STUDY.md).
 
 ## Development
 
-See the [Rust setup](docs/integration.md#rust), [workspace and fuzzing guide](docs/development.md),
+See [compatibility and limits](docs/compatibility.md), the [Rust setup](docs/integration.md#rust), [workspace and fuzzing guide](docs/development.md),
 [contributing guide](CONTRIBUTING.md) and [roadmap](ROADMAP.md).
 
 ## Who builds this

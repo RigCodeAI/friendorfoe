@@ -1,0 +1,14 @@
+{
+  "policy": {
+    "policy_name":"orders",
+    "principals":{"A":{"principal_id":"alice","scope":"north","max_rows":1}},
+    "scope_value_fields":{"/orders":["sector"]},
+    "sha256":"6ddb45b825a1e0ecea829f7ffbcb9a0f574351c4b31b34ab6ce255548ca691b0"
+  },
+  "cases":[
+    {"query":"sector=north","response":"[1]","decision":"allow"},
+    {"query":"sector=south","response":"[]","decision":"request invariant deny resource_scope_violation"},
+    {"query":"","response":"[1,2]","decision":"response egress divert row_cap_exceeded"},
+    {"query":"","response":"[]","decision":"allow"}
+  ]
+}

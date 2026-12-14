@@ -79,9 +79,12 @@ test('packaged JSON middleware buffers results and observes live policy changes'
   const server = app.listen(0, '127.0.0.1')
   t.after(() => server.close())
   await once(server, 'listening')
-  const send = body => fetch(`http://127.0.0.1:${server.address().port}/orders`, {
-    method: 'POST', body, headers: { 'X-Client-Cert': 'imposter' },
+  const send = (body, extra = {}) => fetch(`http://127.0.0.1:${server.address().port}/orders`, {
+    method: 'POST', body, headers: { 'X-Client-Cert': 'imposter', ...extra },
   })
+  for (const name of ['X-HTTP-Method-Override', 'X-Method-Override', 'X-HTTP-Method']) {
+    assert.equal((await send('ok', { [name]: 'DELETE' })).status, 400)
+  }
   assert.equal((await send('large')).status, 502)
   assert.deepEqual(await (await send('ok')).json(), [1, 2])
   detector.replacePolicy(makePolicy(1))

@@ -370,3 +370,23 @@ test('the README quick start and buffered wrapper run against this addon', () =>
   assert.match(run('Try it'), /false sql_injection$/)
   assert.equal(run('Use'), '200 []')
 })
+
+test('published policy and finding contract', () => {
+  const fixture = JSON.parse(fs.readFileSync(path.join(fixtures, 'contract-v060.json'), 'utf8'))
+  for (const row of fixture.cases) {
+    const detector = new Detector(JSON.stringify(fixture.policy))
+    assert.equal(detector.mode, 'enforce')
+    assert.equal(detector.policySha256, fixture.policy.sha256)
+    const check = detector.checkRequest({
+      method: 'GET', path: '/orders', query: row.query, headers: { 'X-Client-Cert': 'A' },
+    })
+    try {
+      assert.equal(check.principalId, 'alice')
+      const phase = check.allowed ? 'response' : 'request'
+      const hit = check.blocking ?? check.checkResponse(200, row.response).blocking
+      assert.equal(hit ? [phase, hit.layer, hit.disposition, hit.reason].join(' ') : 'allow', row.decision)
+    } finally {
+      check.release()
+    }
+  }
+})
