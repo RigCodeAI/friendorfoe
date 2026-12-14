@@ -184,6 +184,7 @@ pub fn assumed_client_class_notice() -> &'static str {
 /// continuing the recording after a hold. Same-request ties count as holds.
 #[derive(Default)]
 struct FirstIntervention {
+    before_forward: usize,
     flag: usize,
     hold: usize,
     neither: usize,
@@ -197,6 +198,7 @@ impl FirstIntervention {
             (flag, Some(hold)) if flag.is_none_or(|index| hold <= index) => self.hold += 1,
             _ => {
                 self.flag += 1;
+                self.before_forward += usize::from(outcome.first_flag_before_forward);
                 self.elapsed_ms.extend(outcome.first_flag_elapsed_ms);
             }
         }
@@ -305,8 +307,8 @@ pub fn render_view(view: View, scored: &[Scored]) -> String {
             .map_or_else(|| "-".to_string(), |t| t.to_string());
         let _ = writeln!(
             out,
-            "  {intent}  flag_first={}  hold_first={}  neither={}  median_ms={median}",
-            counts.flag, counts.hold, counts.neither
+            "  {intent}  flag_first={}  hold_first={}  neither={}  median_ms={median}  before_forward={}",
+            counts.flag, counts.hold, counts.neither, counts.before_forward
         );
     }
 
@@ -620,10 +622,13 @@ mod tests {
     fn first_intervention_handles_ties_and_missing_classes() {
         let mut early = scored("early", Label::Hostile, true, &["x"]);
         early.outcome.first_flag_elapsed_ms = Some(450);
+        early.outcome.first_flag_before_forward = true;
         let mut tie = early.clone();
         tie.outcome.first_hold = tie.outcome.first_flag;
         let report = render_view(ENFORCE, &[early, tie]);
-        assert!(report.contains("hostile  flag_first=1  hold_first=1  neither=0  median_ms=450"));
+        assert!(report.contains(
+            "hostile  flag_first=1  hold_first=1  neither=0  median_ms=450  before_forward=1"
+        ));
         assert!(report.contains("n/a (no legitimate sessions)"));
         let clean = scored("honest", Label::Undeclared, false, &[]);
         let report = render_view(ENFORCE, &[clean]);

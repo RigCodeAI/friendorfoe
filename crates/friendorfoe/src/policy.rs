@@ -344,6 +344,95 @@ impl TokenRules {
     }
 }
 
+/// Request-side evaluation on selected routes. Histories still contain
+/// only successful steps. A recent discovery GET defers reads to egress.
+#[derive(Debug, Clone)]
+pub struct ProspectiveScoring {
+    raw: JsonValue,
+    pub(crate) routes: Vec<String>,
+    pub(crate) defer_reads_after: Vec<String>,
+    pub(crate) direct_read_burst_count: Option<usize>,
+}
+
+impl ProspectiveScoring {
+    fn parse(root: &JsonValue) -> Result<Option<Self>, String> {
+        let Some(raw) = root.get("prospective_scoring") else {
+            return Ok(None);
+        };
+        if root
+            .as_object()
+            .unwrap_or_default()
+            .iter()
+            .filter(|(k, _)| k == "prospective_scoring")
+            .count()
+            != 1
+        {
+            return Err("duplicate prospective_scoring".into());
+        }
+        let mut seen = std::collections::HashSet::new();
+        for (key, _) in raw
+            .as_object()
+            .ok_or("expected prospective_scoring object")?
+        {
+            if !matches!(
+                key.as_str(),
+                "routes" | "defer_reads_after" | "direct_read_burst_count"
+            ) || !seen.insert(key)
+            {
+                return Err(format!(
+                    "invalid or duplicate prospective_scoring field {key}"
+                ));
+            }
+        }
+        let paths = |key: &str| -> Result<Vec<String>, String> {
+            let mut out = Vec::new();
+            let Some(value) = raw.get(key) else {
+                return Ok(out);
+            };
+            for item in value
+                .as_array()
+                .filter(|v| !v.is_empty() && v.len() <= 32)
+                .ok_or("expected 1..32 prospective paths")?
+            {
+                let path = item.as_str().ok_or("expected path")?.to_ascii_lowercase();
+                if path.len() > 256
+                    || !path.starts_with('/')
+                    || path.contains(['?', '#', '%'])
+                    || path.chars().any(char::is_whitespace)
+                    || PolicyConfig::canonicalize_route_path(&path) != path
+                    || out.contains(&path)
+                    || path.split('/').any(|s| {
+                        s == ".." || (s.contains(['{', '}']) && (key != "routes" || s != "{id}"))
+                    })
+                {
+                    return Err(format!("invalid or duplicate prospective path in {key}"));
+                }
+                out.push(path);
+            }
+            Ok(out)
+        };
+        let direct_read_burst_count = raw
+            .get("direct_read_burst_count")
+            .map(|v| {
+                v.as_f64()
+                    .filter(|n| n.fract() == 0. && (3.0..=256.0).contains(n))
+                    .map(|n| n as usize)
+                    .ok_or("invalid direct_read_burst_count")
+            })
+            .transpose()?;
+        let routes = paths("routes")?;
+        if routes.is_empty() {
+            return Err("prospective_scoring requires routes".into());
+        }
+        Ok(Some(Self {
+            raw: raw.clone(),
+            routes,
+            defer_reads_after: paths("defer_reads_after")?,
+            direct_read_burst_count,
+        }))
+    }
+}
+
 /// Valid-credential behavioral envelope for detecting
 /// "every step looks legitimate" agent attacks on 200 OK traffic.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -650,6 +739,8 @@ pub struct PolicyConfig {
     pub catalog_workflows: Option<crate::catalog::CatalogWorkflows>,
     /// Ordered reads of overlapping records by several principals.
     pub campaign: Option<crate::campaign::Campaign>,
+    /// Optional screening of proposed steps before forwarding.
+    pub prospective_scoring: Option<ProspectiveScoring>,
     /// Opt-in online per-principal workload profiles.
     pub adaptive_baselines: Option<crate::adaptive::AdaptiveBaselines>,
     pub(crate) canary_markers: Vec<String>,
@@ -756,6 +847,7 @@ impl PolicyConfig {
             catalog_workflows: None,
             adaptive_baselines: None,
             campaign: None,
+            prospective_scoring: None,
             canary_markers: Vec::new(),
             canary_markers_upper: Vec::new(),
             sensitive_egress_values: Vec::new(),
@@ -847,6 +939,7 @@ impl PolicyConfig {
             task_authorization: crate::task::TaskPolicy::parse(root)?,
             catalog_workflows: crate::catalog::CatalogWorkflows::parse(root)?,
             campaign: crate::campaign::Campaign::parse(root)?,
+            prospective_scoring: ProspectiveScoring::parse(root)?,
             adaptive_baselines: crate::adaptive::AdaptiveBaselines::parse(root)?,
             policy_name,
             version: str_field(root, "version", "1.0.0"),
@@ -1790,6 +1883,9 @@ impl PolicyConfig {
                 ));
             }
             root_fields.push(field("identity_headers", JsonValue::Object(headers)));
+        }
+        if let Some(rule) = &self.prospective_scoring {
+            root_fields.push(field("prospective_scoring", rule.raw.clone()));
         }
         if let Some(rule) = &self.campaign {
             root_fields.push(field("campaign", rule.to_json()));

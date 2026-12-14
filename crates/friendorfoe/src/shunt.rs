@@ -519,6 +519,8 @@ struct WindowStats {
     distinct_resources: usize,
     distinct_routes: usize,
     most_reads_on_template: usize,
+    /// Distinct reads on the final step’s template if it added a new path.
+    new_read_count: usize,
     /// Timestamps of requests that were not repeats of an earlier read.
     non_dup_timestamps: Vec<f64>,
     /// Timestamps at which the session moved to a different route or resource.
@@ -531,9 +533,10 @@ struct WindowStats {
 }
 
 impl WindowStats {
-    fn of(hist: &VecDeque<ValidTrafficEntry>, read_cutoff: Option<f64>) -> Self {
+    fn of<'a>(hist: impl Iterator<Item = &'a ValidTrafficEntry>, read_cutoff: Option<f64>) -> Self {
         let mut reads: HashMap<&str, HashSet<&str>> = HashMap::new();
         let mut most_reads_on_template = 0;
+        let mut new_read_count = 0;
         let mut res_set: HashSet<&str> = HashSet::new();
         let mut route_set: HashSet<&str> = HashSet::new();
         let mut seen_pair: HashSet<(&str, &str)> = HashSet::new();
@@ -544,13 +547,28 @@ impl WindowStats {
         let mut write_dwells_ms: Vec<f64> = Vec::new();
         let mut prev_ts: Option<f64> = None;
 
+        let mut total_reqs = 0;
+        let mut group = None;
         for e in hist {
+            if total_reqs == 0 {
+                group = e.catalog.filter(|read| read.list);
+            } else if let Some(first) = group {
+                if total_reqs > first.limit
+                    || !e
+                        .catalog
+                        .is_some_and(|next| !next.list && next.tag == first.tag)
+                {
+                    group = None;
+                }
+            }
+            total_reqs += 1;
             if let (true, Some(prev)) = (e.is_write, prev_ts) {
                 write_dwells_ms.push(((e.ts - prev) * 1000.0).max(0.0));
             }
             prev_ts = Some(e.ts);
             res_set.insert(e.resource_key.as_str());
             route_set.insert(e.route_template.as_str());
+            new_read_count = 0;
             // Only concrete GET paths under an ID-bearing route count.
             // Re-reading the same path with new query options adds nothing.
             if read_cutoff.is_some_and(|cutoff| e.ts >= cutoff)
@@ -558,7 +576,9 @@ impl WindowStats {
                 && e.route_template.split('/').any(|part| part == "{id}")
             {
                 let paths = reads.entry(&e.route_template).or_default();
-                paths.insert(&e.canon_path_lower);
+                if paths.insert(&e.canon_path_lower) {
+                    new_read_count = paths.len();
+                }
                 most_reads_on_template = most_reads_on_template.max(paths.len());
             }
             if e.is_write {
@@ -575,22 +595,16 @@ impl WindowStats {
         }
         // Only the complete short window can qualify. Preserve every raw
         // event so expiry, a mixed route, or a write restores normal timing.
-        let catalog = hist.front().and_then(|e| e.catalog).is_some_and(|first| {
-            first.list
-                && hist.len() <= first.limit + 1
-                && hist.iter().skip(1).all(|e| {
-                    e.catalog
-                        .is_some_and(|next| !next.list && next.tag == first.tag)
-                })
-        });
+        let catalog = group.is_some();
         Self {
             catalog,
             distinct_resources: res_set.len(),
             distinct_routes: route_set.len(),
             most_reads_on_template,
+            new_read_count,
             non_dup_timestamps,
             switch_timestamps,
-            total_reqs: hist.len(),
+            total_reqs,
             write_reqs,
             write_dwells_ms,
         }
@@ -611,10 +625,12 @@ fn sort_f64(values: &mut [f64]) {
 
 /// Machine-tempo burst: the median gap between distinct requests is at or below
 /// the envelope's floor. Retries of the same read are not counted.
-fn is_machine_tempo_burst(stats: &WindowStats, envelope: &BehavioralEnvelope) -> bool {
-    if envelope.cadence_burst_count <= 1
-        || envelope.min_machine_cadence_ms == 0
-        || stats.non_dup_timestamps.len() < envelope.cadence_burst_count
+fn is_machine_tempo_burst(
+    stats: &WindowStats,
+    envelope: &BehavioralEnvelope,
+    count: usize,
+) -> bool {
+    if count <= 1 || envelope.min_machine_cadence_ms == 0 || stats.non_dup_timestamps.len() < count
     {
         return false;
     }
@@ -697,6 +713,7 @@ fn envelope_candidates(
     envelope: &BehavioralEnvelope,
     is_authorized_agent: bool,
     non_console_client: bool,
+    burst_count: usize,
 ) -> Vec<(&'static str, i32)> {
     let mut candidates = Vec::new();
 
@@ -713,7 +730,7 @@ fn envelope_candidates(
     if template_fanout {
         candidates.push(("read_template_fanout", 40));
     }
-    if !is_authorized_agent && is_machine_tempo_burst(stats, envelope) {
+    if !is_authorized_agent && is_machine_tempo_burst(stats, envelope, burst_count) {
         // An expected catalog burst and its template fanout describe the
         // same reads. Retain both signals. Use a distinct name so a later
         // mixed workflow can immediately earn independent timing points.
@@ -1957,6 +1974,115 @@ impl BehavioralScorer {
         )
     }
 
+    /// Evaluate the proposed step against successful history without recording
+    /// a visit. Only a crossing commits points. All other attempts are scored
+    /// normally if the upstream response succeeds.
+    pub(crate) fn prospective_crossing(
+        &mut self,
+        caller: &Caller<'_>,
+        step: &TrafficStep<'_>,
+        client: ClientClass,
+        env: &BehavioralEnvelope,
+        enforce: bool,
+        (catalog, rule): (
+            Option<crate::catalog::Read>,
+            &crate::policy::ProspectiveScoring,
+        ),
+    ) -> Option<(String, i32)> {
+        let id = caller.session_hash;
+        let ts = self.clock.now_unix_secs();
+        let cutoff = ts - env.window_seconds.max(5) as f64;
+        let mut next = ValidTrafficEntry::new(ts, step);
+        if !rule.routes.iter().any(|route| {
+            route == &next.canon_path_lower || route.eq_ignore_ascii_case(&next.route_template)
+        }) {
+            return None;
+        }
+        next.catalog = catalog;
+        let hist = self.valid_history.get(id);
+        if next.method == "GET"
+            && !rule.defer_reads_after.is_empty()
+            && hist.is_some_and(|history| {
+                history
+                    .iter()
+                    .rev()
+                    .take_while(|e| e.ts >= cutoff)
+                    .any(|e| {
+                        e.method == "GET" && rule.defer_reads_after.contains(&e.canon_path_lower)
+                    })
+            })
+        {
+            return None;
+        }
+        let skip = usize::from(hist.is_some_and(|h| h.len() >= MAX_VALID_HISTORY_PER_SESSION));
+        let projected = hist
+            .into_iter()
+            .flatten()
+            .skip(skip)
+            .skip_while(|entry| entry.ts < cutoff)
+            .chain(std::iter::once(&next));
+        let stats = WindowStats::of(
+            projected,
+            (env.max_distinct_reads_per_template > 0).then_some(ts - self.route_sweep_window),
+        );
+        // Shorten the cadence sample only when this read also supplies
+        // independent template fanout. Preserve disabled cadence checks.
+        let burst_count = rule
+            .direct_read_burst_count
+            .filter(|&n| {
+                env.max_distinct_reads_per_template > 0
+                    && stats.new_read_count > env.max_distinct_reads_per_template
+                    && n < env.cadence_burst_count
+            })
+            .unwrap_or(env.cadence_burst_count);
+        let mut candidates = envelope_candidates(
+            &stats,
+            env,
+            is_authorized_agent(caller.is_verified_friendly, caller.actor_class),
+            is_non_console_client(env, caller.principal, client),
+            burst_count,
+        );
+        let fired = self.fired_envelope_signals.get(id);
+        candidates.retain(|(name, _)| {
+            fired
+                .and_then(|m| m.get(*name))
+                .is_none_or(|at| *at < cutoff)
+        });
+        if candidates.is_empty() {
+            return None;
+        }
+        let since = ts - self.window_seconds;
+        let mut points = window_points(self.signals.get(id), since);
+        if !enforce {
+            points = points.combine(window_points(self.shadow_signals.get(id), since));
+        }
+        for &(name, delta) in &candidates {
+            points = points.combine(Points::envelope(name, delta, env.group_correlated_signals));
+        }
+        if points.total() < self.shunt_threshold {
+            return None;
+        }
+        // A projected shadow refusal is never a successful visit. Marking its
+        // signals fired in shared history would suppress a later real crossing.
+        let signals = if enforce {
+            self.unfired_envelope_signals(id, candidates, cutoff, ts)
+        } else {
+            candidates
+        };
+        let mut names = Vec::new();
+        let mut score = 0;
+        for (name, delta) in signals {
+            names.push(name);
+            score = self.record_points(
+                id,
+                Some(Points::envelope(name, delta, env.group_correlated_signals)),
+                enforce,
+                ts,
+            );
+        }
+        Some((names.join(","), score))
+    }
+
     pub(crate) fn evaluate_catalog_traffic(
         &mut self,
         caller: &Caller<'_>,
@@ -2024,8 +2150,13 @@ impl BehavioralScorer {
             cutoff,
             (envelope.max_distinct_reads_per_template > 0).then_some(ts - self.route_sweep_window),
         );
-        let mut candidates =
-            envelope_candidates(&stats, envelope, is_authorized_agent, non_console_client);
+        let mut candidates = envelope_candidates(
+            &stats,
+            envelope,
+            is_authorized_agent,
+            non_console_client,
+            envelope.cadence_burst_count,
+        );
         if let Some(usage) = long_usage {
             candidates.extend(long_horizon_candidates(&usage, &envelope.long_horizon));
         }
@@ -2195,7 +2326,7 @@ impl BehavioralScorer {
             hist.pop_front();
         }
         hist.push_back(entry);
-        WindowStats::of(hist, read_cutoff)
+        WindowStats::of(hist.iter(), read_cutoff)
     }
 
     /// Keep only the candidates that have not already fired inside the window,

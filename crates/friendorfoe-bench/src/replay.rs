@@ -64,6 +64,7 @@ impl LayerSet {
                 .with(Layer::Catalog)
                 .with(Layer::Adaptive)
                 .with(Layer::Campaign)
+                .with(Layer::Prospective)
                 .with(Layer::Workflow)
                 .with(Layer::RouteTransition)
                 .with(Layer::StepUp),
@@ -194,6 +195,8 @@ pub struct SessionOutcome {
     pub diverted: bool,
     /// 1-based index of the request at which the session was first flagged.
     pub first_flag: Option<usize>,
+    /// First flag occurred in request screening or guarding, before upstream.
+    pub first_flag_before_forward: bool,
     /// Milliseconds from the session's first request to its first flag.
     pub first_flag_elapsed_ms: Option<u64>,
     /// Every signal that fired, including envelope signals that scored below
@@ -442,6 +445,7 @@ impl<'a> Replay<'a> {
             screening = engine.screen_layers(&ctx, &req, layers.screening());
         }
         screening.shadow.iter().for_each(|f| step.observed(f));
+        let mut before_forward = true;
         if let Some(finding) = &screening.blocking {
             step.blocking(finding);
         } else {
@@ -454,6 +458,7 @@ impl<'a> Replay<'a> {
             if let Some(finding) = guarding.as_ref().and_then(|g| g.blocking.as_ref()) {
                 step.blocking(finding);
             } else {
+                before_forward = step.flagged;
                 let score_before =
                     enforcing.then(|| engine.scorer().get_score(ctx.session_hash.as_str(), None));
                 let body = record.resp_body.as_deref().unwrap_or("").as_bytes();
@@ -521,6 +526,7 @@ impl<'a> Replay<'a> {
         if step.flagged && !outcome.flagged {
             outcome.flagged = true;
             outcome.first_flag = Some(idx + 1);
+            outcome.first_flag_before_forward = before_forward;
             outcome.first_flag_elapsed_ms = Some(record.ts_ms.saturating_sub(started_ms));
             // Signals accumulate: the ones seen so far are what led to the flag.
             outcome.first_flag_signals = outcome.signals.clone();

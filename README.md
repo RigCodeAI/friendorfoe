@@ -561,6 +561,55 @@ inserted scope or least recently started pair is evicted, which can miss
 a campaign. Policy replacement and restarts clear history. Replicas do
 not share it. See the [scripted comparison](behavior-bench/README.md#campaign-replay).
 
+## Checking a proposed action before forwarding
+
+Ordinarily the behavioral envelope scores a request after a successful
+response. On sensitive routes you can ask the engine to evaluate the
+proposed action against the session's recent successful steps during
+request screening. Add this top-level section alongside an enabled envelope.
+
+```json
+{
+  "prospective_scoring": {
+    "routes": ["/api/v1/units/{id}/status", "/api/v1/units/{id}/position"],
+    "defer_reads_after": ["/api/v1/units/search"],
+    "direct_read_burst_count": 5
+  }
+}
+```
+
+The [complete example](behavior-bench/analysis/candidate_prospective.json)
+allows three distinct reads per template. A dispatcher who visits their
+profile then rapidly reads four different unit statuses can cross the
+threshold on request five. A recent successful search leaves those reads
+on the usual response-side scoring path. Searches grant no authority and
+do not bypass scope, task, campaign or response limits.
+
+- `routes` takes 1–32 canonical paths or templates from the scorer's
+  `normalize_route_template`. Matching ignores ASCII case and query strings.
+  Each selected path applies to all HTTP methods.
+- Optional `defer_reads_after` takes 1–32 exact paths. A successful GET
+  there in the same session's envelope window defers prospective GET
+  scoring. Writes are still checked.
+- Optional `direct_read_burst_count` (3–256) can shorten the machine-tempo
+  sample when a new GET path exceeds its template's distinct read limit.
+  The sample includes distinct steps across the session. The normal
+  timing threshold, authorized agent exemptions, catalog grouping and
+  correlated-signal caps still apply. Omit it to keep the usual sample.
+
+Only verified callers with an enabled effective envelope qualify. A
+crossing returns a `prospective` diversion with the contributing signal
+names and score. Observe mode records the projected diversion in shadow.
+A preview below threshold adds no points or visits. The normal response
+path still scores successful calls and checks response-dependent evidence.
+
+Start in observe mode. A projected request might have failed upstream,
+and an ordinary review can resemble collection. Concurrent requests can
+arrive before earlier responses enter history. This check uses the existing
+bounded history and adds a scan on selected requests. The
+[paired replay](behavior-bench/README.md#prospective-scoring) measures
+intervention timing. It does not measure added processing cost.
+
 ## Grouping correlated behavior signals
 
 A single burst can trigger several timing rules. To prevent that burst from
