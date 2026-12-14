@@ -60,7 +60,16 @@ class BufferedHTTP:
         if not trusted:
             return await reply(401)
         headers = dict(trusted)
+        raw_path = (scope.get("raw_path") or b"").lower()
+        if b"%2f" in raw_path or b"%5c" in raw_path:
+            return await reply(400)
         for name, value in scope["headers"]:
+            if name.lower() in (
+                b"x-http-method-override",
+                b"x-method-override",
+                b"x-http-method",
+            ):
+                return await reply(400)
             if name.lower() == b"content-encoding" and value.lower() != b"identity":
                 return await reply(415)
             if name.lower() == b"content-type":
@@ -101,7 +110,7 @@ class BufferedHTTP:
             ):
                 start = dict(event)
                 start["headers"] = list(event.get("headers", ()))
-                if any(
+                if start["status"] == 206 or any(
                     k.lower() in (b"content-encoding", b"content-range")
                     for k, _ in start["headers"]
                 ):

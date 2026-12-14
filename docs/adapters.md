@@ -5,6 +5,9 @@ These adapters ship from the source checkout after 0.6.0. Use the local
 The Python adapter uses the standard library and the Node adapter runs
 inside Express. Both require an authenticated identity even during observation.
 Install them inside your authentication boundary and before compression.
+Disable method and path rewrites after screening. Both reject HTTP method
+override headers and encoded path separators with 400. ASGI needs the
+server to expose `raw_path` to check encoded separators.
 
 ## ASGI
 
