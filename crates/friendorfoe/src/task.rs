@@ -10,6 +10,8 @@ type Decision<T> = Result<T, &'static str>;
 
 #[derive(Debug)]
 struct Operation {
+    reserve_bytes: u64,
+    reserve_records: u64,
     method: String,
     path: String,
     query_ids: Names,
@@ -131,10 +133,21 @@ impl Operation {
                 "body_ids",
                 "response_id",
                 "requires",
+                "reserve_bytes",
+                "reserve_records",
             ],
-            6,
+            8,
         )?;
+        let optional = |k| {
+            if v.get(k).is_some() {
+                number(v, k)
+            } else {
+                Ok(0)
+            }
+        };
         let op = Self {
+            reserve_bytes: optional("reserve_bytes")?,
+            reserve_records: optional("reserve_records")?,
             method: string(field(v, "method")?)?,
             path: string(field(v, "path")?)?,
             query_ids: names(v, "query_ids", 16)?,
@@ -142,6 +155,9 @@ impl Operation {
             response_id: v.get("response_id").map(string).transpose()?,
             requires: names(v, "requires", 64)?,
         };
+        if op.response_id.is_none() && (op.reserve_bytes > 0 || op.reserve_records > 0) {
+            return Err("task reservations require response_id");
+        }
         if !matches!(
             op.method.as_str(),
             "GET" | "HEAD" | "POST" | "PATCH" | "PUT" | "DELETE"
@@ -318,9 +334,11 @@ impl TaskPolicy {
         for (id, v) in object(field(raw, "grants")?, &[], 1024)? {
             let grant = Grant::parse(v)?;
             if !grant.operations.iter().all(|op| {
-                operations
-                    .get(op)
-                    .is_some_and(|o| o.requires.is_subset(&grant.operations))
+                operations.get(op).is_some_and(|o| {
+                    o.requires.is_subset(&grant.operations)
+                        && o.reserve_bytes <= grant.limits.bytes
+                        && o.reserve_records <= grant.limits.records
+                })
             }) {
                 return Err("unknown or unreachable task operation".into());
             }
@@ -367,6 +385,8 @@ impl std::fmt::Debug for Ticket {
 
 #[derive(Default)]
 struct Usage {
+    reserved_bytes: crate::reservation::Counter,
+    reserved_records: crate::reservation::Counter,
     counts: Counts,
     completed: Names,
 }
@@ -412,6 +432,7 @@ impl Ledger {
         ticket: &Ticket,
         enforcing: bool,
         now: u64,
+        holds: &mut crate::reservation::Holds,
     ) -> Decision<()> {
         let rules = &policy.0;
         let id = &ticket.id;
@@ -427,6 +448,32 @@ impl Ledger {
             if !op.requires.is_subset(&usage.completed) {
                 return Err("task_prerequisite_missing");
             }
+            for (used, pending, ask, limit, reason) in [
+                (
+                    usage.counts.bytes,
+                    usage.reserved_bytes.pending(),
+                    op.reserve_bytes,
+                    g.limits.bytes,
+                    "task_bytes_exceeded",
+                ),
+                (
+                    usage.counts.records,
+                    usage.reserved_records.pending(),
+                    op.reserve_records,
+                    g.limits.records,
+                    "task_records_exceeded",
+                ),
+            ] {
+                if ask > 0 {
+                    let remaining = limit.saturating_sub(used);
+                    if ask > remaining {
+                        return Err(reason);
+                    }
+                    if ask > remaining.saturating_sub(pending) {
+                        return Err("task_budget_busy");
+                    }
+                }
+            }
             if usage.counts.calls >= g.limits.calls {
                 return Err("task_calls_exceeded");
             }
@@ -435,7 +482,14 @@ impl Ledger {
             }
         }
         for (key, _) in rules.chain(id) {
-            let c = &mut self.accounts.get_mut(key).unwrap()[mode].counts;
+            let usage = &mut self.accounts.get_mut(key).unwrap()[mode];
+            usage
+                .reserved_bytes
+                .reserve(op.reserve_bytes, &mut holds.tasks);
+            usage
+                .reserved_records
+                .reserve(op.reserve_records, &mut holds.tasks);
+            let c = &mut usage.counts;
             c.calls += 1;
             c.mutations += mutation;
         }
@@ -452,12 +506,23 @@ impl Ledger {
     ) -> Decision<()> {
         let rules = &policy.0;
         for (key, g) in rules.chain(&ticket.id) {
-            let c = &self.accounts.get(key).ok_or("task_policy_changed")?[usize::from(enforcing)]
-                .counts;
-            if c.records + records > g.limits.records {
+            let usage =
+                &self.accounts.get(key).ok_or("task_policy_changed")?[usize::from(enforcing)];
+            let c = &usage.counts;
+            if records
+                > g.limits
+                    .records
+                    .saturating_sub(c.records)
+                    .saturating_sub(usage.reserved_records.pending())
+            {
                 return Err("task_records_exceeded");
             }
-            if bytes > g.limits.bytes.saturating_sub(c.bytes) {
+            if bytes
+                > g.limits
+                    .bytes
+                    .saturating_sub(c.bytes)
+                    .saturating_sub(usage.reserved_bytes.pending())
+            {
                 return Err("task_bytes_exceeded");
             }
         }

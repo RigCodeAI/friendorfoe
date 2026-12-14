@@ -481,3 +481,143 @@ fn action_grants_narrow_delegated_operations_and_do_not_replace_task_checks() {
         );
     }
 }
+
+fn reserved_engine(bytes: u64, records: u64) -> Arc<Engine> {
+    let raw = POLICY.replacen(
+        r#""response_id": "items.id""#,
+        &format!(r#""response_id":"items.id","reserve_bytes":{bytes},"reserve_records":{records}"#),
+        1,
+    );
+    Arc::new(Engine::with_clock(
+        load_policy(&seal(&raw)).unwrap(),
+        Arc::new(TestCrypto),
+        Arc::new(ReplayClock::default()),
+    ))
+}
+
+#[test]
+fn concurrent_delegates_reserve_across_the_parent_before_forwarding() {
+    for (bytes, records, expected) in [(50, 0, 2), (0, 1, 3), (25, 2, 1)] {
+        let engine = reserved_engine(bytes, records);
+        let barrier = Arc::new(std::sync::Barrier::new(12));
+        let jobs: Vec<_> = (0..12)
+            .map(|n| {
+                let e = engine.clone();
+                let b = barrier.clone();
+                std::thread::spawn(move || {
+                    let h = headers(&payload(if n % 2 == 0 { "a" } else { "b" }));
+                    let req = read(&h);
+                    let ctx = e.begin(&req, Some(&*SECRET), Mode::Enforce);
+                    b.wait();
+                    let screen = e.screen(&ctx, &req);
+                    b.wait();
+                    drop(ctx);
+                    match screen.blocking {
+                        Some(f) => {
+                            assert_eq!(f.reason, "task_budget_busy");
+                            assert_eq!(f.disposition, friendorfoe::engine::Disposition::Conflict);
+                            0
+                        }
+                        None => 1,
+                    }
+                })
+            })
+            .collect();
+        assert_eq!(
+            jobs.into_iter().map(|j| j.join().unwrap()).sum::<usize>(),
+            expected
+        );
+        // A cancellation returns the reserved bytes and records, not an admitted attempt.
+        let h = headers(&payload("a"));
+        for _ in expected..8 {
+            assert_eq!(run(&engine, read(&h), Mode::Enforce, None), None);
+        }
+        assert_eq!(
+            run(&engine, read(&h), Mode::Enforce, None).as_deref(),
+            Some("task_calls_exceeded")
+        );
+    }
+}
+
+#[test]
+fn competing_response_cannot_take_another_delegates_reservation() {
+    let e = reserved_engine(25, 1);
+    let a = headers(&payload("a"));
+    let b = headers(&payload("b"));
+    let req = read(&a);
+    let ctx = e.begin(&req, Some(&*SECRET), Mode::Enforce);
+    assert!(e.screen(&ctx, &req).blocking.is_none());
+    assert_eq!(
+        run(
+            &e,
+            read(&b),
+            Mode::Enforce,
+            Some((200, &format!("{ONE:76}")))
+        )
+        .as_deref(),
+        Some("task_bytes_exceeded")
+    );
+    assert_eq!(run(&e, read(&b), Mode::Enforce, Some((200, ONE))), None);
+    assert!(e
+        .evaluate_response(&ctx, &req, 200, ONE.as_bytes())
+        .blocking
+        .is_none());
+    assert_eq!(run(&e, read(&b), Mode::Enforce, Some((200, ONE))), None);
+    assert_eq!(
+        run(&e, read(&b), Mode::Enforce, None).as_deref(),
+        Some("task_records_exceeded")
+    );
+    assert_eq!(run(&e, read(&b), Mode::Observe, None), None);
+}
+
+#[test]
+fn task_rejection_rolls_back_principal_reservation_and_invalid_costs_are_rejected() {
+    for raw in [
+        POLICY.replacen(
+            "\"response_id\":",
+            "\"reserve_records\":4,\"response_id\":",
+            1,
+        ),
+        POLICY.replacen(
+            "\"response_id\":",
+            "\"reserve_bytes\":101,\"response_id\":",
+            1,
+        ),
+        POLICY.replacen("\"body_ids\":", "\"reserve_records\":1,\"body_ids\":", 1),
+    ] {
+        assert!(load_policy(&seal(&raw)).is_err());
+    }
+    let mut policy = load_policy(POLICY).unwrap();
+    policy
+        .response_budgets
+        .push(friendorfoe::consumption::ResponseBudget {
+            name: "one-at-a-time".into(),
+            routes: vec!["/records/r1".into()],
+            window_seconds: 60,
+            max_bytes: 100,
+            reserve_bytes: 100,
+            ..Default::default()
+        });
+    let e = Engine::with_clock(
+        policy,
+        Arc::new(TestCrypto),
+        Arc::new(ReplayClock::default()),
+    );
+    let bad = payload("a").replace("\"a\"", "\"other\"");
+    let h = headers(&bad);
+    let req = read(&h);
+    let denied = e.begin(&req, Some(&*SECRET), Mode::Enforce);
+    assert_eq!(
+        e.screen(&denied, &req).blocking.unwrap().reason,
+        "task_unknown"
+    );
+    let good = headers(&payload("a"));
+    let req = read(&good);
+    let ctx = e.begin(&req, Some(&*SECRET), Mode::Enforce);
+    assert!(e.screen(&ctx, &req).blocking.is_none());
+    let retry = e.begin(&req, Some(&*SECRET), Mode::Enforce);
+    assert_eq!(
+        e.screen(&retry, &req).blocking.unwrap().reason,
+        "response_budget_busy"
+    );
+}

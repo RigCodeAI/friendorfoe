@@ -493,6 +493,7 @@ pub struct RequestContext {
     ownership_match: Option<(String, Option<String>)>,
     adaptive: std::sync::OnceLock<crate::adaptive::Ticket>,
     catalog: std::sync::OnceLock<()>,
+    reservations: crate::reservation::Pending,
     task: std::sync::OnceLock<crate::task::Ticket>,
     would_block: WouldBlock,
 }
@@ -1302,6 +1303,7 @@ impl Engine {
             ownership_match: None,
             adaptive: Default::default(),
             catalog: Default::default(),
+            reservations: Default::default(),
             task: Default::default(),
             would_block: WouldBlock::default(),
         }

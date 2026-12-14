@@ -145,6 +145,7 @@ impl Engine {
     /// [`Engine::screen`] already found enforcing would have stopped
     /// ([`RequestContext::would_block`]) is not scored.
     pub fn evaluate_mirror(&self, ctx: &RequestContext, req: &RequestView<'_>) -> MirrorEvaluation {
+        drop(ctx.reservations.take());
         self.observe_baseline(ctx, req, 200, 0);
         let mut shadow = Vec::new();
         let envelope = if ctx.would_block() {
@@ -295,6 +296,22 @@ impl Engine {
         is_2xx: bool,
     ) -> Option<Hit> {
         let policy = self.policy();
+        // A shared context can settle its reservations at most once. On any
+        // rejection the local holds drop without charging delivered usage.
+        let Some(mut holds) = ctx.reservations.take() else {
+            // An observed guard refusal already released its shadow hold.
+            return (!ctx.would_block())
+                .then(|| Self::reservation_hit("reservation_already_finished"));
+        };
+        if holds.generation.is_some()
+            && !self
+                .consumption
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .current(&holds)
+        {
+            return Some(Self::reservation_hit("reservation_policy_changed"));
+        }
         let json = match inspect_egress(&policy, body, ctx.principal.as_ref()) {
             Ok(json) => json,
             Err(reason) => {
@@ -362,6 +379,7 @@ impl Engine {
                 Err(reason) => return Some(Self::task_hit(reason)),
             };
             let ledger = self.tasks.lock().unwrap_or_else(PoisonError::into_inner);
+            holds.tasks.clear();
             if let Err(reason) =
                 ledger.check_response(rules, ticket, ctx.enforcing(), records, bytes)
             {
@@ -402,9 +420,12 @@ impl Engine {
         let excess = if samples.is_empty() {
             None
         } else {
-            self.consumption
+            let mut tracker = self
+                .consumption
                 .lock()
-                .unwrap_or_else(PoisonError::into_inner)
+                .unwrap_or_else(PoisonError::into_inner);
+            holds.rolling.clear();
+            tracker
                 .admit(
                     principal,
                     ctx.enforcing(),
@@ -431,7 +452,11 @@ impl Engine {
     pub(super) fn consumption_hit(excess: crate::consumption::Excess) -> Hit {
         let mut finding = Finding::new(
             Layer::Consumption,
-            Disposition::Deny,
+            if excess.reason == "response_budget_busy" {
+                Disposition::Conflict
+            } else {
+                Disposition::Deny
+            },
             excess.reason,
             Some("CWE-799"),
         );

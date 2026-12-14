@@ -106,14 +106,22 @@ impl Engine {
         };
 
         // Reserve a task attempt only after any step-up challenge is resolved.
+        let mut holds = crate::reservation::Holds::default();
         let blocking = self
             .screen_step_up(ctx, req, layers)
             .and_then(|finding| self.settle_step_up(&mut shadow, ctx, finding))
             .or_else(|| {
+                if !layers.contains(Layer::Consumption) || ctx.would_block() {
+                    return None;
+                }
+                let hit = self.reserve_response(ctx, req, &mut holds)?;
+                self.settle(&mut shadow, ctx, hit)
+            })
+            .or_else(|| {
                 if !layers.contains(Layer::Task) || ctx.would_block() {
                     return None;
                 }
-                let reason = self.screen_task(ctx, req).err()?;
+                let reason = self.screen_task(ctx, req, &mut holds).err()?;
                 self.settle(&mut shadow, ctx, Self::task_hit(reason))
             })
             .or_else(|| {
@@ -139,6 +147,14 @@ impl Engine {
                 let reason = self.consume_action(ctx, ticket).err()?;
                 self.settle(&mut shadow, ctx, Self::action_hit(reason))
             });
+        if blocking.is_none() && !ctx.would_block() && !ctx.reservations.attach(holds) {
+            let blocking = self.settle(
+                &mut shadow,
+                ctx,
+                Self::reservation_hit("reservation_already_screened"),
+            );
+            return Screening { shadow, blocking };
+        }
         Screening { shadow, blocking }
     }
 
@@ -186,6 +202,50 @@ impl Engine {
                 policy.action_authorization.as_ref(),
                 self.clock.now_unix_secs() as u64,
             )
+    }
+
+    fn reserve_response(
+        &self,
+        ctx: &RequestContext,
+        req: &RequestView<'_>,
+        holds: &mut crate::reservation::Holds,
+    ) -> Option<Hit> {
+        let principal = ctx.principal.as_ref()?;
+        let policy = self.policy();
+        if !policy.response_budgets.iter().any(|r| r.reserves()) {
+            return None;
+        }
+        let rules: Vec<_> =
+            crate::consumption::matching(&policy.response_budgets, principal, req.path)
+                .filter(|r| r.reserves())
+                .collect();
+        if rules.is_empty() {
+            return None;
+        }
+        let write = ["POST", "PUT", "PATCH", "DELETE"]
+            .iter()
+            .any(|m| req.method.eq_ignore_ascii_case(m));
+        let excess = self
+            .consumption
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .reserve(
+                principal,
+                ctx.enforcing(),
+                &rules,
+                write,
+                self.clock.now_unix_secs(),
+                holds,
+            )
+            .err()?;
+        Some(Self::consumption_hit(excess))
+    }
+
+    pub(super) fn reservation_hit(reason: &'static str) -> Hit {
+        Hit {
+            finding: Finding::new(Layer::Consumption, Disposition::Deny, reason, None),
+            penalty: Penalty::None,
+        }
     }
 
     fn screen_write_budget(
@@ -302,7 +362,12 @@ impl Engine {
             .map(Self::catalog_hit)
     }
 
-    fn screen_task(&self, ctx: &RequestContext, req: &RequestView<'_>) -> Result<(), &'static str> {
+    fn screen_task(
+        &self,
+        ctx: &RequestContext,
+        req: &RequestView<'_>,
+        holds: &mut crate::reservation::Holds,
+    ) -> Result<(), &'static str> {
         let policy = self.policy();
         let Some(rules) = policy.task_authorization.as_ref() else {
             return Ok(());
@@ -318,6 +383,7 @@ impl Engine {
             &ticket,
             ctx.enforcing(),
             self.clock.now_unix_secs() as u64,
+            holds,
         )?;
         ctx.task.set(ticket).map_err(|_| "task_already_screened")
     }
@@ -507,7 +573,16 @@ impl Engine {
 
     pub(super) fn task_hit(reason: &'static str) -> Hit {
         Hit {
-            finding: Finding::new(Layer::Task, Disposition::Deny, reason, Some("CWE-863")),
+            finding: Finding::new(
+                Layer::Task,
+                if reason == "task_budget_busy" {
+                    Disposition::Conflict
+                } else {
+                    Disposition::Deny
+                },
+                reason,
+                Some("CWE-863"),
+            ),
             penalty: Penalty::None,
         }
     }

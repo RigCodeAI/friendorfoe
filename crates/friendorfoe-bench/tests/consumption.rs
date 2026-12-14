@@ -299,3 +299,53 @@ fn write_floor_is_inclusive_scoped_and_never_charges_an_attempt() {
     clock.set_ms(60_000);
     assert!(write().blocking.is_none());
 }
+
+#[test]
+fn active_reservations_survive_the_window_and_only_one_clone_can_settle() {
+    let mut policy = load_policy(POLICY).unwrap();
+    policy.response_budgets[0].reserve_bytes = 100;
+    let clock = Arc::new(ReplayClock::default());
+    let engine = Engine::with_clock(policy, Arc::new(TestCrypto), clock.clone());
+    let headers = vec![("X-Client-Cert".into(), "CERT-FIRST-SHIFT".into())];
+    let req = RequestView {
+        method: "GET",
+        path: "/files/5",
+        headers: &headers,
+        body: b"",
+        query_params: &[],
+        client_ip: "",
+    };
+    let begin = || engine.begin(&req, None, Mode::Enforce);
+    let ctx = begin();
+    assert!(engine.screen(&ctx, &req).blocking.is_none());
+    let copy = ctx.clone();
+    clock.set_ms(120_000);
+    assert_eq!(
+        engine.screen(&begin(), &req).blocking.unwrap().reason,
+        "response_budget_busy"
+    );
+    assert!(engine
+        .evaluate_response(&ctx, &req, 200, b"abc")
+        .blocking
+        .is_none());
+    assert_eq!(
+        engine
+            .evaluate_response(&copy, &req, 200, b"abc")
+            .blocking
+            .unwrap()
+            .reason,
+        "reservation_already_finished"
+    );
+    assert_eq!(
+        engine.response_usage("same-operator", "north", Mode::Enforce)[0]
+            .usage
+            .bytes,
+        3
+    );
+    assert_eq!(
+        engine.screen(&begin(), &req).blocking.unwrap().reason,
+        "response_byte_budget"
+    );
+    clock.set_ms(180_000);
+    assert!(engine.screen(&begin(), &req).blocking.is_none());
+}
