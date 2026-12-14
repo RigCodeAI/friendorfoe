@@ -19,8 +19,8 @@ builds from source, which needs a Rust toolchain (1.88 or newer).
 After installation the example runs locally with no account or key. A
 name-only policy includes built-in request and response checks. The
 detector **enforces by default**. Start in observe mode as shown here.
-In the published 0.5.0 release even a name-only policy has a three-row
-response cap. In this checkout, set `default_max_rows` for a policy-wide
+Version 0.6.0 removes the implicit three-row response cap.
+Set `default_max_rows` for a policy-wide
 fallback or `max_rows` for a specific principal. Test real response sizes
 before enabling enforcement.
 
@@ -103,8 +103,8 @@ address can group unrelated visitors. Strip caller-supplied identity headers
 at ingress and populate them from verified authentication. A verified
 principal keeps its own history across address changes. When there is no
 identity, peer address or session information, `check.ephemeral_session`
-marks a one-exchange session on the current branch. The 0.5.0 release
-can group those empty identities together.
+marks a one-exchange session in 0.6.0. In 0.5.0 these requests could
+share history.
 
 Response checks cannot undo a completed write. Inspect the complete body
 before sending any bytes. When a replacement is returned, recompute the

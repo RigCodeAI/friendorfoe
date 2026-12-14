@@ -55,7 +55,7 @@ a feature, then adapt its routes, identities and thresholds to your application.
 
 ### Upgrading from 0.5.0
 
-These changes apply to the source checkout. In 0.5.0 responses inherited
+Before upgrading to 0.6.0, review your policy. In 0.5.0 responses inherited
 a three-row cap and callers without session inputs could share history.
 
 - To retain the old fallback, set `"default_max_rows": 3` and reseal your

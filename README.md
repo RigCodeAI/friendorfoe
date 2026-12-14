@@ -26,9 +26,8 @@ The project is [source-available under PolyForm Shield](#licence).
 | Existing HTTP service | [Envoy sidecar](integrations/envoy/README.md#try-it) with Docker | [Connect your application](integrations/envoy/README.md#in-front-of-your-own-application) |
 
 **Start in observe mode.** The bindings and Rust facade enforce by default.
-The published [0.5.0 release](https://github.com/RigCodeAI/friendorfoe/releases/tag/v0.5.0)
-has a three-row fallback limit. This checkout changes that default and
-adds policy validation. Read the [migration notes](POLICY.md#upgrading-from-050)
+Version 0.6.0 removes the implicit three-row limit, isolates requests
+without session inputs and validates policy fields. Read the [migration notes](POLICY.md#upgrading-from-050)
 before switching versions. The API and policy format can change between
 minor releases while the project is at 0.x.
 
@@ -50,7 +49,7 @@ To use the facade in a separate project, add this dependency under
 `[dependencies]` in your Cargo.toml for the published release.
 
 ```toml
-friendorfoe-facade = { git = "https://github.com/RigCodeAI/friendorfoe.git", tag = "v0.5.0" }
+friendorfoe-facade = { git = "https://github.com/RigCodeAI/friendorfoe.git", tag = "v0.6.0" }
 ```
 
 For the current checkout use a local path to `crates/friendorfoe-facade`

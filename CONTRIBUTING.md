@@ -83,8 +83,10 @@ labels or what gets flagged; a patch release (`0.1.1`) may not.
    `[package]` in `bindings/python/Cargo.toml`, `bindings/node/Cargo.toml` and
    `integrations/envoy/Cargo.toml`, and `bindings/node/package.json`. Then run
    `cargo check` in the root, in both binding directories and in
-   `integrations/envoy`, and `npm install` in `bindings/node`, so the lock
-   files follow.
+   `integrations/envoy` and `integrations/axum`. Refresh the core version
+   in `fuzz/Cargo.lock`. Run `npm install --package-lock-only` in both
+   `bindings/node` and `integrations/express`. Run `npm run build:debug` in
+   `bindings/node` to refresh the native version checks in `index.js`.
 2. In `CHANGELOG.md`, rename `## Unreleased` to `## [X.Y.Z] - YYYY-MM-DD` and
    add a fresh, empty `## Unreleased` above it.
 3. Check everything agrees: `scripts/release-notes.sh vX.Y.Z` prints the notes.
