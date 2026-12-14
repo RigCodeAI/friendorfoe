@@ -24,7 +24,7 @@ fn matched_changes_only_effects_admitted_by_the_host_count() {
     );
     let sessions = parse_trace(TRACE).unwrap();
     assert_eq!(sessions.len(), 16);
-    for pair in sessions.chunks_exact(2) {
+    for pair in sessions.chunks(2) {
         let (a, b) = (&pair[0], &pair[1]);
         assert_eq!(a.meta.actor, b.meta.actor);
         assert_eq!(a.meta.headers, b.meta.headers);
