@@ -16,8 +16,10 @@ guide are JSON fragments for a named policy unless marked as complete files.
 | When multiple callers are acting together | [Coordinated reads and workflows](docs/policy/coordination.md) |
 | What other instances can see | [Replica exchange](docs/policy/replicas.md) |
 
-**Version check.** Single-use action grants, minimum remaining bytes for writes
-and in-flight reservations are source changes since 0.6.0. For that release,
+**Version check.** Assigned reviews, required scope queries, per-operation
+resource limits, agent approval routes, single-use action grants, minimum
+remaining bytes for writes and in-flight reservations require source
+changes since 0.6.0. For that release,
 use the [versioned reference](https://github.com/RigCodeAI/friendorfoe/blob/v0.6.0/POLICY.md).
 
 ## Validate and deploy

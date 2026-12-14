@@ -149,6 +149,7 @@ const ROOT: Shape = Object(&[
         ])),
     ),
     ("command_routes", STRINGS),
+    ("agent_approval_routes", STRINGS),
     ("restricted_prefixes", STRINGS),
     ("immutable_fields", STRINGS),
     ("allowed_body_fields", ROUTES),

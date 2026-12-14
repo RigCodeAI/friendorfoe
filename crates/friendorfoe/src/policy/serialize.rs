@@ -337,6 +337,12 @@ impl PolicyConfig {
                 root_fields.push(field(key, string_list_map(map)));
             }
         }
+        if !self.agent_approval_routes.is_empty() {
+            root_fields.push(field(
+                "agent_approval_routes",
+                json_strings(&self.agent_approval_routes),
+            ));
+        }
         if self.per_session_canaries {
             root_fields.push(field("per_session_canaries", JsonValue::Bool(true)));
         }

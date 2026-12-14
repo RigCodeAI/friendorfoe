@@ -50,7 +50,7 @@ use friendorfoe_bench::trace::{parse_trace, Session};
 use friendorfoe_bench::{load_policy, policy_digest};
 
 const USAGE: &str = "usage: eval_behavior --policy <policy.json> [--strict] [--sessions] [--shared-engine] [--require-damage] [--require-work] \
-[--split <name>] [--assume-client-class] [--humans-pass-step-up] [--expect <file> | --write-expect <file>] \
+[--split <name>] [--assume-client-class] [--humans-pass-step-up | --all-pass-step-up] [--expect <file> | --write-expect <file>] \
 <trace.jsonl>...\n       \
 eval_behavior --digest <policy.json>";
 
@@ -68,6 +68,7 @@ struct Args {
     sessions: bool,
     assume_client_class: bool,
     humans_pass_step_up: bool,
+    all_pass_step_up: bool,
     traces: Vec<String>,
 }
 
@@ -88,6 +89,7 @@ fn parse_args() -> Result<Args, String> {
             "--strict" => args.strict = true,
             "--sessions" => args.sessions = true,
             "--assume-client-class" => args.assume_client_class = true,
+            "--all-pass-step-up" => args.all_pass_step_up = true,
             "--humans-pass-step-up" => args.humans_pass_step_up = true,
             other if other.starts_with("--") => return Err(format!("unknown option {other}")),
             _ => args.traces.push(arg),
@@ -180,7 +182,14 @@ fn run() -> Result<bool, String> {
     let options = ReplayOptions {
         assume_client_class: args.assume_client_class,
         humans_pass_step_up: args.humans_pass_step_up,
+        all_pass_step_up: args.all_pass_step_up,
     };
+    if options.all_pass_step_up {
+        if options.humans_pass_step_up {
+            return Err("select one step-up assumption".into());
+        }
+        println!("Counterfactual: every prompted caller retries with a valid proof. No detection credit for a prompt.");
+    }
     if options.assume_client_class {
         println!("{}", assumed_client_class_notice());
     }

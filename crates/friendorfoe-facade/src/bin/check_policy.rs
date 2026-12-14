@@ -141,6 +141,7 @@ fn inspect(raw: &str) -> Result<(), String> {
         ("coordinated_reads", p.coordinated_reads.is_some()),
         ("campaign", p.campaign.is_some()),
         ("action_authorization", p.action_authorization.is_some()),
+        ("agent_approval_routes", !p.agent_approval_routes.is_empty()),
         ("task_authorization", p.task_authorization.is_some()),
         ("token_rules", p.token_rules != TokenRules::default()),
         ("catalog_workflows", p.catalog_workflows.is_some()),
@@ -158,6 +159,9 @@ fn inspect(raw: &str) -> Result<(), String> {
         if p.identity_headers.step_up_proof.is_empty() {
             println!("  WARNING: identity_headers.step_up_proof is empty. Callers cannot satisfy challenges.");
         }
+    }
+    if !p.agent_approval_routes.is_empty() {
+        println!("  Agent writes on selected routes are denied without an independently approved action grant.");
     }
     if p.action_authorization.is_some() {
         println!("  Writes need a single-use action grant and an upstream If-Match check.");

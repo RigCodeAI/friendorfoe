@@ -6,6 +6,17 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+- Added [local paired validation](behavior-bench/validation/STUDY.md), [decision timing](behavior-bench/TUNING.md#when-can-the-handler-be-stopped)
+  and [approval comparisons](behavior-bench/DAMAGE.md#who-can-answer-an-approval).
+- Policies can specify [assigned read sequences](docs/policy/catalog.md#assigned-reads),
+  [required query filters](docs/policy/access.md#require-an-explicit-query-scope),
+  [per-operation resources](docs/policy/tasks.md#different-resources-for-each-operation)
+  and [independent agent approval](docs/policy/writes.md#when-an-agent-cannot-answer-a-prompt).
+  All are opt-in. Rust callers constructing exhaustive `PolicyConfig` literals
+  should initialize `required_scope_query` and `agent_approval_routes` with
+  `Default::default()`. Benchmark users can do the same for
+  `ReplayOptions::all_pass_step_up`.
+
 - Added [paired damage and legitimate work measurements](behavior-bench/DAMAGE.md#damage-and-legitimate-work-across-matched-workloads),
   including refusal costs, response withholding, approval burden and unknown effects.
 

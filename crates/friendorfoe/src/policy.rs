@@ -662,6 +662,8 @@ pub struct PolicyConfig {
     pub(crate) canary_markers_upper: Vec<String>,
     pub sensitive_egress_values: Vec<SensitiveEgressGroup>,
     pub command_routes: Vec<String>,
+    /// Agent writes on these literal routes need a separately approved action grant.
+    pub agent_approval_routes: Vec<String>,
     pub restricted_prefixes: Vec<String>,
     pub immutable_fields: Vec<String>,
     pub allowed_body_fields: HashMap<String, Vec<String>>,
@@ -771,6 +773,7 @@ impl PolicyConfig {
             canary_markers_upper: Vec::new(),
             sensitive_egress_values: Vec::new(),
             command_routes: Vec::new(),
+            agent_approval_routes: Vec::new(),
             restricted_prefixes: Vec::new(),
             immutable_fields: Vec::new(),
             allowed_body_fields: HashMap::new(),
