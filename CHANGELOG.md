@@ -6,6 +6,10 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+- Reduced response parsing, route normalization and per-session history
+  allocations. Added a release benchmark for request latency, shared
+  scorer contention and memory under high session counts.
+
 - Added optional authenticated state exchange to the Rust engine and
   facade. Hosts transport bounded event batches for session scores,
   sticky diversions, coordinated reads and campaign steps. Existing

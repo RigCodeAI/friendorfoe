@@ -106,6 +106,55 @@ in `identity_headers.step_up_proof`. No other actor presents a proof. This
 too uses the ground truth, so what follows a challenge holds by construction;
 the report opens with a banner. See `METHODOLOGY.md`.
 
+## Processing latency and memory
+
+Build once and run each workload in a fresh process from the repository root.
+The Python wrapper prints peak resident memory in MiB on macOS and Linux.
+
+```sh
+cargo build --release --locked -p friendorfoe-bench --bin eval_performance
+for workload in pipeline window shared sessions; do
+  python3 -c 'import resource, subprocess, sys
+subprocess.run(["target/release/eval_performance", sys.argv[1]], check=True)
+rss = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+print("peak MiB", rss / (1048576 if sys.platform == "darwin" else 1024))' "$workload"
+done
+```
+
+- `pipeline` runs 10,000 authenticated reads with the sample policy and
+  TestCrypto. Each must pass screening, guarding and response evaluation.
+  Each JSON response has one unit containing 128 nested observations.
+- `window` cycles 256 paths under one template for 10,000 successful GETs.
+- `shared` splits 10,000 such operations among four threads with separate
+  sessions on one engine. Latency includes waiting for the scorer lock.
+- `sessions` retains 32 events each for 8,000 distinct sessions. Peak RSS
+  includes the process, harness, session IDs and latency samples.
+
+The last three workloads call the scorer directly at a fixed timestamp.
+Compare score sums across builds. They include all iterations even when
+a real host would have stopped a shunted session. Use the same harness
+and compiler for both builds, alternating them on an idle host. Compare
+medians over multiple runs. The timing includes window fill and excludes
+fixture construction. Scheduling can strongly affect shared tail latency.
+These synthetic costs do not measure detection accuracy, time to detection,
+production crypto, networking or live service throughput.
+
+Local comparison against `a3cb35c` with this same benchmark source copied
+into the baseline build (macOS arm64, rustc 1.91.1, medians of three paired
+runs, baseline first in each pair). All score sums matched.
+
+| Workload | Metric | Baseline | Optimized |
+|---|---|---:|---:|
+| pipeline | p50 µs | 76.33 | 50.54 |
+| pipeline | p99 µs | 87.58 | 64.12 |
+| window | p50 µs | 69.54 | 9.21 |
+| shared | operations/s | 15,023 | 97,300 |
+| sessions | peak MiB | 88.36 | 67.70 |
+
+The largest scorer improvement applies to windows of query-free reads
+under one template. Mixed methods, multiple templates and different
+read cutoffs still require additional counting.
+
 ## Shared replay
 
 Use `--shared-engine` for sessions recorded together. Run the two-file

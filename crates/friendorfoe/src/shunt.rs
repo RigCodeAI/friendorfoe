@@ -391,16 +391,13 @@ fn satisfies_prerequisite(
 /// into `{id}` so distinct-resource fan-out and route transitions can be tracked accurately.
 pub fn normalize_route_template(path: &str) -> String {
     let canon = PolicyConfig::canonicalize_route_path(path);
-    if canon == "/" {
-        return "/".to_string();
-    }
-    let raw_segs: Vec<&str> = canon.trim_start_matches('/').split('/').collect();
-    let mut out: Vec<&str> = Vec::with_capacity(raw_segs.len());
-    for (idx, seg) in raw_segs.iter().enumerate() {
-        let prev_lower = idx
-            .checked_sub(1)
-            .map(|p| raw_segs[p].to_ascii_lowercase())
-            .unwrap_or_default();
+    template_from_canonical(&canon)
+}
+
+fn template_from_canonical(canon: &str) -> String {
+    let mut out = String::with_capacity(canon.len());
+    let mut prev_lower = String::new();
+    for seg in canon.trim_start_matches('/').split('/') {
         let after_collection = matches!(
             prev_lower.as_str(),
             "units"
@@ -444,14 +441,17 @@ pub fn normalize_route_template(path: &str) -> String {
                 | "targets"
                 | "target"
         );
-        let is_id = is_dynamic_segment(seg, after_collection);
-        if is_id {
-            out.push("{id}");
+        out.push('/');
+        out.push_str(if is_dynamic_segment(seg, after_collection) {
+            "{id}"
         } else {
-            out.push(*seg);
-        }
+            seg
+        });
+        prev_lower.clear();
+        prev_lower.push_str(seg);
+        prev_lower.make_ascii_lowercase();
     }
-    format!("/{}", out.join("/"))
+    out
 }
 
 fn is_dynamic_segment(seg: &str, after_collection: bool) -> bool {
@@ -482,79 +482,67 @@ fn is_dynamic_segment(seg: &str, after_collection: bool) -> bool {
         }
     }
     // Single-segment ID immediately following a known collection segment (exclude static sub-actions)
-    if after_collection {
-        let lower = seg.to_ascii_lowercase();
-        let is_static_action = matches!(
-            lower.as_str(),
-            "search"
-                | "list"
-                | "status"
-                | "health"
-                | "arm"
-                | "disarm"
-                | "actuate"
-                | "command"
-                | "telemetry"
-                | "export"
-                | "all"
-                | "create"
-                | "update"
-                | "delete"
-                | "ping"
-                | "diag"
-                | "login"
-                | "auth"
-                | "config"
-        );
-        if !is_static_action && seg.bytes().any(|b| b.is_ascii_digit()) {
-            return true;
-        }
-    }
-    false
+    // Static action names have no digits.
+    after_collection && seg.bytes().any(|b| b.is_ascii_digit())
 }
 
 #[derive(Debug, Clone)]
 struct ValidTrafficEntry {
     catalog: Option<crate::catalog::Read>,
     ts: f64,
-    method: String,
-    canon_path_lower: String,
-    route_template: String,
-    resource_key: String,
+    method: std::borrow::Cow<'static, str>,
+    // The lowercased canonical path is the prefix before the appended query.
+    path_len: usize,
+    route_template: Box<str>,
+    resource_key: Box<str>,
+    dynamic_read: bool,
     is_write: bool,
 }
 
 /// What counts as one resource: the lowercased canonical path, plus the query
 /// parameters in sorted order when there are any.
-fn resource_key(canon_lower: &str, query_params: &[(String, String)]) -> String {
-    if query_params.is_empty() {
-        return canon_lower.to_string();
+fn resource_key(mut path: String, query_params: &[(String, String)]) -> String {
+    if !query_params.is_empty() {
+        let mut sorted: Vec<_> = query_params.iter().collect();
+        sorted.sort_unstable();
+        for (i, (k, v)) in sorted.into_iter().enumerate() {
+            path.push(if i == 0 { '?' } else { '&' });
+            path.push_str(k);
+            path.push('=');
+            path.push_str(v);
+        }
+        path.make_ascii_lowercase();
     }
-    let mut sorted_q = query_params.to_vec();
-    sorted_q.sort();
-    let q_str: Vec<String> = sorted_q
-        .iter()
-        .map(|(k, v)| format!("{}={}", k.to_ascii_lowercase(), v.to_ascii_lowercase()))
-        .collect();
-    format!("{}?{}", canon_lower, q_str.join("&"))
+    path
 }
 
 impl ValidTrafficEntry {
+    fn path(&self) -> &str {
+        &self.resource_key[..self.path_len]
+    }
+
     fn new(ts: f64, step: &TrafficStep<'_>) -> Self {
-        let canon = PolicyConfig::canonicalize_route_path(step.path);
-        let canon_lower = canon.to_ascii_lowercase();
-        let route_template = normalize_route_template(&canon);
-        let resource_key = resource_key(&canon_lower, step.query_params);
-        let method = step.method.to_ascii_uppercase();
-        let is_write = matches!(method.as_str(), "POST" | "PUT" | "PATCH" | "DELETE");
+        use std::borrow::Cow;
+        let mut canon = PolicyConfig::canonicalize_route_path(step.path);
+        let route_template = template_from_canonical(&canon).into_boxed_str();
+        canon.make_ascii_lowercase();
+        let method = match step.method {
+            "GET" => Cow::Borrowed("GET"),
+            "POST" => Cow::Borrowed("POST"),
+            "PUT" => Cow::Borrowed("PUT"),
+            "PATCH" => Cow::Borrowed("PATCH"),
+            "DELETE" => Cow::Borrowed("DELETE"),
+            other => Cow::Owned(other.to_ascii_uppercase()),
+        };
         Self {
             ts,
-            method,
             catalog: None,
-            canon_path_lower: canon_lower,
+            path_len: canon.len(),
+            resource_key: resource_key(canon, step.query_params).into_boxed_str(),
+            dynamic_read: method == "GET" && route_template.split('/').any(|part| part == "{id}"),
+            is_write: matches!(method.as_ref(), "POST" | "PUT" | "PATCH" | "DELETE"),
             route_template,
-            resource_key,
-            is_write,
+            method,
         }
     }
 }
@@ -579,15 +567,39 @@ struct WindowStats {
 }
 
 impl WindowStats {
-    fn of<'a>(hist: impl Iterator<Item = &'a ValidTrafficEntry>, read_cutoff: Option<f64>) -> Self {
+    fn of<'a>(
+        hist: impl Iterator<Item = &'a ValidTrafficEntry> + Clone,
+        read_cutoff: Option<f64>,
+    ) -> Self {
+        // A single-method window needs no second set for (method, resource).
+        // For a single template of query-free GETs entirely inside the sweep
+        // window, that same resource set also counts distinct read paths.
+        let first = hist.clone().next();
+        let same_method = first.is_some_and(|head| hist.clone().all(|e| e.method == head.method));
+        let same_route = first.is_some_and(|head| {
+            hist.clone()
+                .all(|e| e.route_template == head.route_template)
+        });
+        let reuse_reads = same_route
+            && same_method
+            && read_cutoff.is_some_and(|cutoff| {
+                hist.clone()
+                    .all(|e| e.dynamic_read && e.ts >= cutoff && e.path_len == e.resource_key.len())
+            });
+        let capacity = hist
+            .size_hint()
+            .1
+            .unwrap_or(0)
+            .min(MAX_VALID_HISTORY_PER_SESSION);
         let mut reads: HashMap<&str, HashSet<&str>> = HashMap::new();
         let mut most_reads_on_template = 0;
         let mut new_read_count = 0;
-        let mut res_set: HashSet<&str> = HashSet::new();
+        let mut res_set: HashSet<&str> = HashSet::with_capacity(capacity);
         let mut route_set: HashSet<&str> = HashSet::new();
-        let mut seen_pair: HashSet<(&str, &str)> = HashSet::new();
-        let mut non_dup_timestamps: Vec<f64> = Vec::new();
-        let mut switch_timestamps: Vec<f64> = Vec::new();
+        let mut seen_pair: HashSet<(&str, &str)> =
+            HashSet::with_capacity(if same_method { 0 } else { capacity });
+        let mut non_dup_timestamps = Vec::with_capacity(capacity);
+        let mut switch_timestamps = Vec::with_capacity(capacity);
         let mut prev_step: Option<(&str, &str)> = None;
         let mut write_reqs: usize = 0;
         let mut write_dwells_ms: Vec<f64> = Vec::new();
@@ -612,17 +624,21 @@ impl WindowStats {
                 write_dwells_ms.push(((e.ts - prev) * 1000.0).max(0.0));
             }
             prev_ts = Some(e.ts);
-            res_set.insert(e.resource_key.as_str());
-            route_set.insert(e.route_template.as_str());
+            let novel = res_set.insert(e.resource_key.as_ref());
+            if !same_route {
+                route_set.insert(e.route_template.as_ref());
+            }
             new_read_count = 0;
             // Only concrete GET paths under an ID-bearing route count.
             // Re-reading the same path with new query options adds nothing.
-            if read_cutoff.is_some_and(|cutoff| e.ts >= cutoff)
-                && e.method == "GET"
-                && e.route_template.split('/').any(|part| part == "{id}")
-            {
+            if reuse_reads {
+                most_reads_on_template = res_set.len();
+                if novel {
+                    new_read_count = res_set.len();
+                }
+            } else if read_cutoff.is_some_and(|cutoff| e.ts >= cutoff) && e.dynamic_read {
                 let paths = reads.entry(&e.route_template).or_default();
-                if paths.insert(&e.canon_path_lower) {
+                if paths.insert(e.path()) {
                     new_read_count = paths.len();
                 }
                 most_reads_on_template = most_reads_on_template.max(paths.len());
@@ -630,10 +646,15 @@ impl WindowStats {
             if e.is_write {
                 write_reqs += 1;
             }
-            if seen_pair.insert((e.method.as_str(), e.resource_key.as_str())) || e.is_write {
+            let first_request = if same_method {
+                novel
+            } else {
+                seen_pair.insert((e.method.as_ref(), e.resource_key.as_ref()))
+            };
+            if e.is_write || first_request {
                 non_dup_timestamps.push(e.ts);
             }
-            let curr_step = (e.route_template.as_str(), e.resource_key.as_str());
+            let curr_step = (e.route_template.as_ref(), e.resource_key.as_ref());
             if prev_step != Some(curr_step) {
                 switch_timestamps.push(e.ts);
                 prev_step = Some(curr_step);
@@ -645,7 +666,7 @@ impl WindowStats {
         Self {
             catalog,
             distinct_resources: res_set.len(),
-            distinct_routes: route_set.len(),
+            distinct_routes: if same_route { 1 } else { route_set.len() },
             most_reads_on_template,
             new_read_count,
             non_dup_timestamps,
@@ -1192,7 +1213,7 @@ impl BehavioralScorer {
         self.prune_stale_sessions_if_needed(ts);
         let canon = PolicyConfig::canonicalize_route_path(path);
         let canon_lower = canon.to_ascii_lowercase();
-        let template_lower = normalize_route_template(&canon).to_ascii_lowercase();
+        let template_lower = template_from_canonical(&canon_lower);
         self.last_route
             .insert(session_hash.to_string(), (ts, canon_lower, template_lower));
     }
@@ -2047,7 +2068,7 @@ impl BehavioralScorer {
                 entry.ts >= cutoff
                     && satisfies_prerequisite(
                         prereqs,
-                        &entry.canon_path_lower,
+                        entry.path(),
                         &entry.route_template.to_ascii_lowercase(),
                     )
             })
@@ -2179,9 +2200,11 @@ impl BehavioralScorer {
         let ts = self.clock.now_unix_secs();
         let cutoff = ts - env.window_seconds.max(5) as f64;
         let mut next = ValidTrafficEntry::new(ts, step);
-        if !rule.routes.iter().any(|route| {
-            route == &next.canon_path_lower || route.eq_ignore_ascii_case(&next.route_template)
-        }) {
+        if !rule
+            .routes
+            .iter()
+            .any(|route| route == next.path() || route.eq_ignore_ascii_case(&next.route_template))
+        {
             return None;
         }
         next.catalog = catalog;
@@ -2194,7 +2217,8 @@ impl BehavioralScorer {
                     .rev()
                     .take_while(|e| e.ts >= cutoff)
                     .any(|e| {
-                        e.method == "GET" && rule.defer_reads_after.contains(&e.canon_path_lower)
+                        e.method == "GET"
+                            && rule.defer_reads_after.iter().any(|path| path == e.path())
                     })
             })
         {
@@ -2296,9 +2320,8 @@ impl BehavioralScorer {
             is_verified_friendly,
         } = *caller;
         let ts = now.unwrap_or_else(|| self.clock.now_unix_secs());
-        self.record_last_route(session_hash, step.path, Some(ts));
-
         if !envelope.enabled {
+            self.record_last_route(session_hash, step.path, Some(ts));
             return ValidTrafficVerdict {
                 triggered_signals: Vec::new(),
                 score: self.get_score(session_hash, Some(ts)),
@@ -2320,6 +2343,19 @@ impl BehavioralScorer {
         let cutoff = ts - envelope.window_seconds.max(5) as f64;
         let mut entry = ValidTrafficEntry::new(ts, step);
         entry.catalog = catalog;
+        self.last_route.insert(
+            session_hash.to_owned(),
+            (
+                ts,
+                entry.path().to_owned(),
+                entry.route_template.to_ascii_lowercase(),
+            ),
+        );
+        // The original route recording was followed by a second prune.
+        // Only the route map can have reached capacity since the first.
+        if self.last_route.len() >= MAX_TRACKED_SESSIONS {
+            self.prune_stale_sessions_if_needed(ts);
+        }
         if envelope.workflow_lookback_seconds > 0 {
             self.record_workflow_visit(
                 session_hash,
@@ -2402,13 +2438,13 @@ impl BehavioralScorer {
             .workflow_visits
             .entry(session_hash.to_string())
             .or_default();
-        visits.retain(|v| v.ts >= cutoff && v.canon_path_lower != entry.canon_path_lower);
+        visits.retain(|v| v.ts >= cutoff && v.canon_path_lower != entry.path());
         if visits.len() >= MAX_WORKFLOW_VISITS_PER_SESSION {
             visits.pop_front();
         }
         visits.push_back(WorkflowVisit {
             ts: entry.ts,
-            canon_path_lower: entry.canon_path_lower.clone(),
+            canon_path_lower: entry.path().to_owned(),
             route_template_lower: entry.route_template.to_ascii_lowercase(),
         });
     }
@@ -2502,7 +2538,7 @@ impl BehavioralScorer {
     ) -> Vec<&'static str> {
         let ts = now.unwrap_or_else(|| self.clock.now_unix_secs());
         let canon_lower = PolicyConfig::canonicalize_route_path(step.path).to_ascii_lowercase();
-        let key = resource_key(&canon_lower, step.query_params);
+        let key = resource_key(canon_lower, step.query_params);
         let Some((usage, novel)) = self.horizon.peek(principal_id, &key, ts) else {
             return Vec::new();
         };
@@ -2578,6 +2614,46 @@ impl BehavioralScorer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compact_window_preserves_paths_methods_and_read_cutoffs() {
+        let query = [("Z".into(), "X".into()), ("a".into(), "Y".into())];
+        let entry = |ts, method, path, query_params| {
+            ValidTrafficEntry::new(
+                ts,
+                &TrafficStep {
+                    method,
+                    path,
+                    query_params,
+                    response_rows: 0,
+                },
+            )
+        };
+        let mut history = vec![
+            entry(1., "GET", "/Units//./A-1;v", &[]),
+            entry(2., "get", "/Units/B-2", &[]),
+            entry(3., "GET", "/Units/A-1", &[]),
+        ];
+        let stats = WindowStats::of(history.iter(), Some(1.));
+        assert_eq!(stats.non_dup_timestamps, [1., 2.]);
+        assert_eq!(stats.switch_timestamps, [1., 2., 3.]);
+        assert_eq!((stats.most_reads_on_template, stats.new_read_count), (2, 0));
+        let stats = WindowStats::of(history.iter(), Some(2.));
+        assert_eq!((stats.most_reads_on_template, stats.new_read_count), (2, 2));
+        history.push(entry(4., "GET", "/Units/B-2", &query));
+        assert_eq!(&*history[3].resource_key, "/units/b-2?z=x&a=y");
+        assert_eq!(history[3].path(), "/units/b-2");
+        let stats = WindowStats::of(history.iter(), Some(1.));
+        assert_eq!((stats.distinct_resources, stats.new_read_count), (3, 0));
+        history.push(entry(5., "HEAD", "/Units/B-2", &query));
+        history.push(entry(6., "head", "/Units/B-2", &query));
+        history.push(entry(7., "post", "/units/B-2", &[]));
+        history.push(entry(8., "POST", "/units/B-2", &[]));
+        let stats = WindowStats::of(history.iter(), Some(1.));
+        assert_eq!(stats.non_dup_timestamps, [1., 2., 4., 5., 7., 8.]);
+        assert_eq!((stats.distinct_routes, stats.write_reqs), (2, 2));
+        assert_eq!(stats.write_dwells_ms, [1000., 1000.]);
+    }
 
     #[test]
     fn category_maxima_expire_independently_and_preview_is_read_only() {

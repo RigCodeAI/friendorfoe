@@ -1542,24 +1542,55 @@ pub fn check_egress_gate_with_policy(
     body_bytes: &[u8],
     principal: Option<&PolicyPrincipal>,
 ) -> Result<(), &'static str> {
-    inspect_egress(policy, body_bytes, principal).map(|_| ())
+    inspect_egress(policy, &ResponseBody::new(body_bytes), principal).map(|_| ())
 }
 
-/// Reuse the checked JSON for response accounting rather than decoding it again.
-pub(crate) fn inspect_egress(
+/// One response, including cached parse failures. Egress and ownership use
+/// lossy text, but row accounting and task completeness require valid UTF-8.
+pub(crate) struct ResponseBody<'a> {
+    text: std::borrow::Cow<'a, str>,
+    parsed: std::cell::OnceCell<Option<JsonValue>>,
+}
+impl<'a> ResponseBody<'a> {
+    pub(crate) fn new(bytes: &'a [u8]) -> Self {
+        Self {
+            text: String::from_utf8_lossy(bytes),
+            parsed: Default::default(),
+        }
+    }
+
+    pub(crate) fn json(&self) -> Option<&JsonValue> {
+        self.parsed
+            .get_or_init(|| parse_json(&self.text).ok())
+            .as_ref()
+    }
+
+    pub(crate) fn valid_text(&self) -> Option<&str> {
+        match &self.text {
+            std::borrow::Cow::Borrowed(text) => Some(text),
+            std::borrow::Cow::Owned(_) => None,
+        }
+    }
+
+    pub(crate) fn rows(&self) -> usize {
+        self.valid_text()
+            .and_then(|_| self.json())
+            .map_or(0, crate::baseline::parsed_rows)
+    }
+}
+
+pub(crate) fn inspect_egress<'a>(
     policy: &PolicyConfig,
-    body_bytes: &[u8],
+    body: &'a ResponseBody<'_>,
     principal: Option<&PolicyPrincipal>,
-) -> Result<Option<JsonValue>, &'static str> {
-    if body_bytes.is_empty() {
+) -> Result<Option<&'a JsonValue>, &'static str> {
+    let text = body.text.as_ref();
+    if text.is_empty() {
         return Ok(None);
     }
 
-    let text = String::from_utf8_lossy(body_bytes);
-    let upper = text.to_ascii_uppercase();
-
     // 1. Canary marker leak check
-    if policy.contains_canary_raw(&text) {
+    if policy.contains_canary_raw(text) {
         return Err("canary_egress");
     }
 
@@ -1567,8 +1598,8 @@ pub(crate) fn inspect_egress(
     let max_rows = principal.map(|p| p.max_rows).unwrap_or(3);
 
     // 2. Structured JSON inspection (row cap + scope / sensitive-coordinate authorization)
-    let json = parse_json(&text).ok();
-    if let Some(parsed) = &json {
+    let json = body.json();
+    if let Some(parsed) = json {
         match parsed {
             JsonValue::Array(arr) => {
                 if arr.len() > max_rows {
@@ -1617,6 +1648,7 @@ pub(crate) fn inspect_egress(
         }
     }
 
+    let upper = text.to_ascii_uppercase();
     // 3. Raw text sensitive egress token check (catches non-JSON / aliased / cross-domain leaks)
     for group in &policy.sensitive_egress_values {
         if allowed_scope != Some(group.scope.as_str()) {
@@ -1655,6 +1687,30 @@ pub(crate) fn inspect_egress(
 mod tests {
     use super::*;
     use crate::testing::TestCrypto;
+
+    #[test]
+    fn shared_response_parse_preserves_strict_rows_and_lossy_inspection() {
+        for bytes in [
+            b"".as_slice(),
+            b"{",
+            b"null",
+            br#"{"items":[1,2]}"#,
+            b"{\"id\":\"\xff\"}",
+        ] {
+            let body = ResponseBody::new(bytes);
+            assert_eq!(body.rows(), crate::baseline::estimate_response_rows(bytes));
+            assert_eq!(body.valid_text(), std::str::from_utf8(bytes).ok());
+            let parsed = body.json();
+            assert!(body.parsed.get().is_some());
+            assert_eq!(
+                parsed.is_some(),
+                parse_json(&String::from_utf8_lossy(bytes)).is_ok()
+            );
+            if let Some(value) = parsed {
+                assert!(std::ptr::eq(value, body.json().unwrap()));
+            }
+        }
+    }
 
     fn authenticate_principal_with_policy(
         policy: &PolicyConfig,
