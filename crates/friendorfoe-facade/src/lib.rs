@@ -44,6 +44,7 @@ use friendorfoe::sha256::sha256_hex;
 
 pub use crate::crypto::StandardCrypto;
 pub use friendorfoe::engine::Mode;
+pub use friendorfoe::exchange::{Batch, ExchangeConfig, ExchangeError, Receipt};
 
 /// Why a detector could not be built or a policy could not be sealed.
 #[derive(Debug)]
@@ -485,6 +486,22 @@ impl Detector {
                 policy_ed25519_public_key: options.policy_ed25519_public_key,
             }),
         })
+    }
+
+    /// Configure a fresh detector before cloning it or screening traffic.
+    pub fn enable_exchange(&mut self, config: ExchangeConfig) -> Result<(), ExchangeError> {
+        Arc::get_mut(&mut self.inner)
+            .ok_or(ExchangeError::InvalidConfig)?
+            .engine
+            .enable_exchange(config)
+    }
+
+    pub fn drain_exchange(&self) -> Result<Batch, ExchangeError> {
+        self.inner.engine.drain_exchange()
+    }
+
+    pub fn apply_exchange(&self, frame: &[u8]) -> Result<Receipt, ExchangeError> {
+        self.inner.engine.apply_exchange(frame, self.inner.mode)
     }
 
     pub fn mode(&self) -> Mode {

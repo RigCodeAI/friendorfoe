@@ -1012,6 +1012,7 @@ pub struct TrafficStep<'a> {
 /// and never feeds back into the real one.
 #[derive(Debug)]
 pub struct BehavioralScorer {
+    pub(crate) exchange: Option<std::sync::Arc<crate::exchange::Exchange>>,
     pub window_seconds: f64,
     pub shunt_threshold: i32,
     pub shunt_ttl: f64,
@@ -1071,6 +1072,7 @@ impl BehavioralScorer {
     pub fn with_clock(clock: SharedClock) -> Self {
         Self {
             clock,
+            exchange: None,
             window_seconds: 30.0,
             shunt_threshold: 60,
             shunt_ttl: 900.0,
@@ -1322,6 +1324,15 @@ impl BehavioralScorer {
         self.prune_stale_sessions_if_needed(ts);
         self.shunted_until
             .insert(session_hash.to_string(), ts + self.shunt_ttl);
+        if let Some(exchange) = &self.exchange {
+            exchange.score(
+                true,
+                ts,
+                session_hash,
+                Points::default(),
+                ts + self.shunt_ttl,
+            );
+        }
     }
 
     pub fn is_shunted(&mut self, session_hash: &str, now: Option<f64>) -> bool {
@@ -1430,7 +1441,65 @@ impl BehavioralScorer {
             };
             shunts.insert(session_hash.to_string(), ts + self.shunt_ttl);
         }
+        if let (Some(exchange), Some(points)) = (&self.exchange, points) {
+            let until = if total >= self.shunt_threshold {
+                ts + self.shunt_ttl
+            } else {
+                0.
+            };
+            exchange.score(enforce, ts, session_hash, points, until);
+        }
         total
+    }
+
+    // Imported points retain their original time. Insert in timestamp order
+    // for expiry and never rebroadcast a received event.
+    pub(crate) fn merge_remote(
+        &mut self,
+        id: String,
+        points: EvidenceScore,
+        until: f64,
+        enforce: bool,
+        at: f64,
+        now: f64,
+    ) {
+        self.prune_stale_sessions_if_needed(now);
+        let cutoff = now - self.window_seconds;
+        let mut expiry = until.min(at + self.shunt_ttl);
+        if at >= cutoff && points != Points::default() {
+            let ledger = if enforce {
+                &mut self.signals
+            } else {
+                &mut self.shadow_signals
+            };
+            let q = ledger.entry(id.clone()).or_default();
+            drop_expired_signals(q, cutoff);
+            let index = q.partition_point(|(t, _)| *t <= at);
+            // Do not grow a full queue or make a delayed event look new.
+            if q.len() < MAX_EVENTS_PER_SESSION {
+                q.insert(index, (at, points));
+            } else if index > 0 {
+                q.pop_front();
+                q.insert(index - 1, (at, points));
+            }
+            let latest = q.back().map_or(at, |(t, _)| *t);
+            if until == 0.
+                && self.evidence(&id, !enforce, Some(now)).total() >= self.shunt_threshold
+            {
+                // The threshold was reached by the combination. Do not use
+                // receipt time as the start of a new diversion.
+                expiry = latest + self.shunt_ttl;
+            }
+        }
+        if expiry > now {
+            let shunts = if enforce {
+                &mut self.shunted_until
+            } else {
+                &mut self.shadow_shunted_until
+            };
+            let end = shunts.entry(id).or_default();
+            *end = end.max(expiry);
+        }
     }
 
     /// As [`BehavioralScorer::record_signal`], for traffic that is only observed.
@@ -1464,6 +1533,15 @@ impl BehavioralScorer {
         self.prune_stale_sessions_if_needed(ts);
         self.shadow_shunted_until
             .insert(session_hash.to_string(), ts + self.shunt_ttl);
+        if let Some(exchange) = &self.exchange {
+            exchange.score(
+                false,
+                ts,
+                session_hash,
+                Points::default(),
+                ts + self.shunt_ttl,
+            );
+        }
     }
 
     /// The score enforcement would have reached for this session: the real

@@ -179,7 +179,21 @@ impl Tracker {
         now: f64,
         at_limit: Option<impl FnOnce() -> bool>,
     ) -> Option<Evidence> {
-        let scope = self.hash.hash_one((&principal.scope, enforce, rule));
+        let key = crate::exchange::ReadKey {
+            scope: self.hash.hash_one(&principal.scope),
+            principal: self.hash.hash_one(&principal.principal_id),
+            resource: self.hash.hash_one(resource),
+        };
+        self.admit_key(key, rule, enforce, now, at_limit)
+    }
+
+    fn window(
+        &mut self,
+        key: crate::exchange::ReadKey,
+        rule: &CoordinatedReads,
+        enforce: bool,
+    ) -> &mut Window {
+        let scope = self.hash.hash_one((key.scope, enforce, rule));
         if !self.windows.contains_key(&scope) {
             if self.order.len() == MAX_SCOPES {
                 if let Some(old) = self.order.pop_front() {
@@ -188,15 +202,77 @@ impl Tracker {
             }
             self.order.push_back(scope);
         }
+        self.windows.entry(scope).or_default()
+    }
+
+    pub(crate) fn admit_key(
+        &mut self,
+        key: crate::exchange::ReadKey,
+        rule: &CoordinatedReads,
+        enforce: bool,
+        now: f64,
+        at_limit: Option<impl FnOnce() -> bool>,
+    ) -> Option<Evidence> {
         let read = Read {
             at: now,
-            principal: self.hash.hash_one(&principal.principal_id),
-            resource: self.hash.hash_one(resource),
+            principal: key.principal,
+            resource: key.resource,
         };
-        self.windows
-            .entry(scope)
-            .or_default()
-            .admit(read, rule, at_limit)
+        self.window(key, rule, enforce).admit(read, rule, at_limit)
+    }
+
+    // A remote read was already admitted by its origin. Import it as
+    // evidence only, without imposing a retrospective group breach.
+    pub(crate) fn merge(
+        &mut self,
+        key: crate::exchange::ReadKey,
+        rule: &CoordinatedReads,
+        enforce: bool,
+        at: f64,
+        now: f64,
+        denied: bool,
+    ) {
+        let window = self.window(key, rule, enforce);
+        let cutoff = now - rule.window_seconds as f64;
+        window.reads.retain(|r| r.at >= cutoff);
+        if denied {
+            // Never count a refused read. Reconstruct a breach only when
+            // this replica has the supporting reads at the original time.
+            if window.breach.as_ref().is_none_or(|b| b.oldest < cutoff)
+                && window.reads.iter().all(|r| r.at <= at)
+                && !window
+                    .reads
+                    .iter()
+                    .any(|r| r.principal == key.principal && r.resource == key.resource)
+            {
+                window.breach = window.projected_breach(
+                    Read {
+                        at,
+                        principal: key.principal,
+                        resource: key.resource,
+                    },
+                    rule,
+                    rule.max_distinct_resources + 1,
+                );
+            }
+            return;
+        }
+        let reads = &mut window.reads;
+        if let Some(old) = reads
+            .iter_mut()
+            .find(|r| r.principal == key.principal && r.resource == key.resource)
+        {
+            old.at = old.at.max(at);
+            return;
+        }
+        if reads.len() == MAX_PAIRS {
+            reads.pop_front();
+        }
+        reads.push_back(Read {
+            at,
+            principal: key.principal,
+            resource: key.resource,
+        });
     }
 }
 

@@ -20,6 +20,7 @@ mod coordination;
 pub mod crypto;
 pub mod engine;
 pub mod error;
+pub mod exchange;
 pub mod grpc_ws;
 pub mod horizon;
 pub mod invariants;

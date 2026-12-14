@@ -1016,3 +1016,109 @@ mod tests {
         assert!(outcome.signals.contains("route_sweep"), "{outcome:?}");
     }
 }
+
+#[cfg(test)]
+mod distributed {
+    use super::*;
+    use crate::report::View;
+    use crate::trace::parse_trace;
+    use friendorfoe::exchange::ExchangeConfig;
+
+    #[test]
+    fn three_replicas_reproduce_shared_engine_decisions_with_ordered_delivery() {
+        let mut key = [0u8; 32];
+        getrandom::fill(&mut key).unwrap();
+        for (policy, trace, expected) in [
+            (
+                include_str!("../../../behavior-bench/analysis/coordinated_reads.json"),
+                include_str!("../../../behavior-bench/traces/coordination/reads.jsonl"),
+                3,
+            ),
+            (
+                include_str!("../../../behavior-bench/analysis/campaign.json"),
+                include_str!("../../../behavior-bench/traces/campaign/reads.jsonl"),
+                2,
+            ),
+            (
+                include_str!("../../../behavior-bench/analysis/independent_evidence.json"),
+                include_str!("../../../behavior-bench/traces/evidence/reads.jsonl"),
+                1,
+            ),
+        ] {
+            let policy = crate::load_policy(policy).unwrap();
+            let sessions = parse_trace(trace).unwrap();
+            let mut timeline = Vec::new();
+            for (id, s) in sessions.iter().enumerate() {
+                for (index, req) in s.requests.iter().enumerate() {
+                    timeline.push((req.ts_ms, id, index));
+                }
+            }
+            timeline.sort_unstable();
+            for view in View::ALL {
+                let reference = replay_shared(
+                    &policy,
+                    &sessions,
+                    view.layers,
+                    view.mode,
+                    ReplayOptions::default(),
+                );
+                for share in [false, true] {
+                    let replicas: Vec<_> = (1..=3)
+                        .map(|sender| {
+                            let mut replica = Replay::new(
+                                &policy,
+                                view.layers,
+                                view.mode,
+                                ReplayOptions::default(),
+                            );
+                            if share {
+                                replica
+                                    .engine
+                                    .enable_exchange(ExchangeConfig {
+                                        key,
+                                        sender,
+                                        generation: 1,
+                                    })
+                                    .unwrap();
+                            }
+                            replica
+                        })
+                        .collect();
+                    let mut outcomes = vec![SessionOutcome::default(); sessions.len()];
+                    for &(time, id, index) in &timeline {
+                        let origin = id % 3;
+                        let node = &replicas[origin];
+                        node.exchange(&sessions[id], index, &mut outcomes[id]);
+                        if share {
+                            let batch = node.engine.drain_exchange().unwrap();
+                            assert_eq!(batch.dropped, 0);
+                            for (n, peer) in replicas.iter().enumerate() {
+                                if n == origin {
+                                    continue;
+                                }
+                                peer.clock.set_ms(time);
+                                for frame in &batch.frames {
+                                    assert_eq!(
+                                        peer.engine
+                                            .apply_exchange(frame, view.mode)
+                                            .unwrap()
+                                            .missed,
+                                        0
+                                    );
+                                }
+                                assert!(peer.engine.drain_exchange().unwrap().frames.is_empty());
+                            }
+                        }
+                    }
+                    assert_eq!(
+                        outcomes.iter().filter(|o| o.flagged).count(),
+                        if share { expected } else { 0 }
+                    );
+                    if share {
+                        assert_eq!(outcomes, reference);
+                    }
+                }
+            }
+        }
+    }
+}

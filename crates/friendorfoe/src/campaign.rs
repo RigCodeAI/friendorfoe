@@ -36,6 +36,10 @@ fn fields(obj: &Json, names: &[&str]) -> Result<(), String> {
 }
 
 impl Campaign {
+    pub(crate) fn accepts(&self, step: usize, age: f64) -> bool {
+        step < self.steps.len() && self.windows.last().is_some_and(|w| age <= w.seconds as f64)
+    }
+
     pub(crate) fn parse(root: &Json) -> Result<Option<Self>, String> {
         let Some(raw) = root.get("campaign") else {
             return Ok(None);
@@ -179,9 +183,15 @@ pub(crate) struct Evidence {
 
 // Each slot holds the most recent start of a matching prefix. Replaying a
 // final step cannot renew the lifetime of the earlier evidence.
+#[derive(Default, Clone, Copy)]
+struct Progress {
+    starts: [Option<f64>; STEPS],
+    latest: f64,
+}
+
 #[derive(Default)]
 struct History {
-    pairs: HashMap<(u64, u64), [Option<f64>; STEPS]>,
+    pairs: HashMap<(u64, u64), Progress>,
 }
 
 impl History {
@@ -192,17 +202,21 @@ impl History {
         target: u64,
         step: usize,
         now: f64,
+        imported: bool,
     ) -> Option<Evidence> {
         let oldest = now - rule.windows.last()?.seconds as f64;
         let key = (who, target);
-        let mut times = self.pairs.get(&key).copied().unwrap_or_default();
+        if self.pairs.get(&key).is_some_and(|p| p.latest > now) {
+            return None;
+        }
+        let mut times = self.pairs.get(&key).map(|p| p.starts).unwrap_or_default();
         let start = if step == 0 {
             now
         } else {
             times[step - 1].filter(|t| *t >= oldest)?
         };
         let last = rule.steps.len() - 1;
-        if step == last {
+        if step == last && !imported {
             for window in &rule.windows {
                 let cutoff = now - window.seconds as f64;
                 if start < cutoff {
@@ -221,15 +235,21 @@ impl History {
                 .pairs
                 .iter()
                 .min_by(|a, b| {
-                    a.1[0]
-                        .partial_cmp(&b.1[0])
+                    a.1.starts[0]
+                        .partial_cmp(&b.1.starts[0])
                         .unwrap_or(std::cmp::Ordering::Equal)
                         .then(a.0.cmp(b.0))
                 })?
                 .0;
             self.pairs.remove(&oldest_key);
         }
-        self.pairs.insert(key, times);
+        self.pairs.insert(
+            key,
+            Progress {
+                starts: times,
+                latest: now,
+            },
+        );
         None
     }
 
@@ -241,7 +261,7 @@ impl History {
         cutoff: f64,
         w: &Window,
     ) -> Option<Evidence> {
-        let finished = |times: &[Option<f64>; STEPS]| times[last].is_some_and(|t| t >= cutoff);
+        let finished = |p: &Progress| p.starts[last].is_some_and(|t| t >= cutoff);
         let mut peers = HashMap::new();
         for (&(id, record), times) in &self.pairs {
             if id != who && record == target && finished(times) {
@@ -286,13 +306,29 @@ impl Tracker {
         step: usize,
         now: f64,
     ) -> Option<Evidence> {
+        let key = crate::exchange::ReadKey {
+            scope: self.hash.hash_one(&who.scope),
+            principal: self.hash.hash_one(&who.principal_id),
+            resource: self.hash.hash_one(resource),
+        };
+        self.check_key(rule, key, step, now, false)
+    }
+
+    pub(crate) fn check_key(
+        &mut self,
+        rule: &Campaign,
+        key: crate::exchange::ReadKey,
+        step: usize,
+        now: f64,
+        imported: bool,
+    ) -> Option<Evidence> {
         let version = std::sync::Arc::downgrade(&rule.version);
         if !self.version.ptr_eq(&version) {
             self.scopes.clear();
             self.order.clear();
             self.version = version;
         }
-        let scope = self.hash.hash_one(&who.scope);
+        let scope = key.scope;
         if !self.scopes.contains_key(&scope) {
             if self.order.len() == SCOPES {
                 if let Some(old) = self.order.pop_front() {
@@ -303,10 +339,11 @@ impl Tracker {
         }
         self.scopes.entry(scope).or_default().check(
             rule,
-            self.hash.hash_one(&who.principal_id),
-            self.hash.hash_one(resource),
+            key.principal,
+            key.resource,
             step,
             now,
+            imported,
         )
     }
 }
@@ -336,17 +373,17 @@ mod tests {
             for record in 0..2 {
                 for step in 0..3 {
                     if (who, record, step) != (2, 1, 2) {
-                        assert!(history.check(&rule, who, record, step, 0.).is_none());
+                        assert!(history.check(&rule, who, record, step, 0., false).is_none());
                     }
                 }
             }
         }
-        assert!(history.check(&rule, 2, 1, 2, 10.).is_some());
-        assert!(history.pairs[&(2, 1)][2].is_none());
-        assert!(history.check(&rule, 2, 1, 2, 10.01).is_none());
-        assert!(history.check(&rule, 2, 1, 0, 11.).is_none());
-        assert!(history.check(&rule, 2, 1, 2, 11.).is_none());
-        assert!(history.pairs[&(2, 1)][2].is_none());
+        assert!(history.check(&rule, 2, 1, 2, 10., false).is_some());
+        assert!(history.pairs[&(2, 1)].starts[2].is_none());
+        assert!(history.check(&rule, 2, 1, 2, 10.01, false).is_none());
+        assert!(history.check(&rule, 2, 1, 0, 11., false).is_none());
+        assert!(history.check(&rule, 2, 1, 2, 11., false).is_none());
+        assert!(history.pairs[&(2, 1)].starts[2].is_none());
     }
 
     #[test]
@@ -356,13 +393,13 @@ mod tests {
         for (who, records) in [(0, [1, 2]), (1, [2, 3]), (2, [1, 3])] {
             for record in records {
                 for step in 0..3 {
-                    assert!(history.check(&rule, who, record, step, 0.).is_none());
+                    assert!(history.check(&rule, who, record, step, 0., false).is_none());
                 }
             }
         }
-        history.check(&rule, 2, 2, 0, 1.);
-        history.check(&rule, 2, 2, 1, 1.);
-        let hit = history.check(&rule, 2, 2, 2, 1.).unwrap();
+        history.check(&rule, 2, 2, 0, 1., false);
+        history.check(&rule, 2, 2, 1, 1., false);
+        let hit = history.check(&rule, 2, 2, 2, 1., false).unwrap();
         assert_eq!((hit.principals, hit.shared, hit.seconds), (3, 2, 10));
     }
 
