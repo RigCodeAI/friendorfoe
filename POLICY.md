@@ -10,6 +10,7 @@ a feature, then adapt its routes, identities and thresholds to your application.
 - [Recognizing bounded catalog reviews](#recognizing-bounded-catalog-reviews)
 - [Authorizing a single write](#authorizing-a-single-write)
 - [Limiting an agent to its assigned task](#limiting-an-agent-to-its-assigned-task)
+- [Reserving capacity before forwarding](#reserving-capacity-before-forwarding)
 - [Measuring data consumption](#measuring-data-consumption)
 - [Sharing detection state between replicas](#sharing-detection-state-between-replicas)
 - [Detecting coordinated reads](#detecting-coordinated-reads)
@@ -475,6 +476,56 @@ Run `cargo test -p friendorfoe-bench --test tasks` for the paired synthetic
 checks, concurrent worker limits and policy validation. These checks measure
 enforcement of explicit grants. They cannot distinguish intent when an
 agent's actions stay within its grant.
+
+## Reserving capacity before forwarding
+
+When two workers start together, both can see the same remaining allowance.
+Opt in to reservations by setting the expected cost per matching request in
+the trusted policy. The default is zero. Apply a bound the handler can honor,
+such as its page size or maximum receipt size. Do not use a client estimate.
+
+```json
+{
+  "response_budgets": [{
+    "name": "roster", "routes": ["/people"], "window_seconds": 60,
+    "max_bytes": 8192, "reserve_bytes": 4096,
+    "record_id_paths": ["items.id"], "max_distinct_records": 20, "reserve_records": 10,
+    "sensitive_paths": ["items.email"], "max_sensitive_values": 20,
+    "reserve_sensitive_values": 10
+  }]
+}
+```
+
+A fresh principal can now start two pages. A third receives a retryable
+`response_budget_busy` conflict until a worker finishes. On a rolling
+budget, `reserve_records` assumes every reserved ID is new for distinct,
+novelty and coverage limits. The response replaces this estimate with actual
+IDs. Repeated IDs may therefore require more room at screening than at
+completion. If a write floor is configured, the larger of the floor and
+reservation must fit, and only the reservation is held.
+
+For task grants, put `reserve_bytes` and/or `reserve_records` on an operation
+with a `response_id`. For example, add `"reserve_records": 1` to the
+`read` operation in the [task fixture](behavior-bench/analysis/task_authorization.json).
+Every call holds that many returned records, including repeats, at the leaf
+and **every parent**. A competing worker can get `task_budget_busy`.
+Both busy reasons return `conflict` and carry no score penalty. If committed
+usage alone rules out a request, expect the usual budget denial instead.
+
+- Hold the request check across the upstream call. Evaluate the actual
+  response once. Successful admission charges actual usage, even above the
+  estimate if spare capacity remains. An overrun cannot consume another
+  worker's reservation. An oversized reply can still be withheld after a
+  write executes. Keep application limits and authorization in place.
+- Refusals, failed responses, and cancellation release outstanding data
+  reservations. Call `release` in bindings on cancellation. In Rust drop
+  the check or the last request context clone. Enforce a host deadline.
+  A live hold survives a window boundary until settled or dropped. A retry
+  starts a fresh check. Attempt counters and spent action grants retain
+  their existing semantics.
+- Reservations are local to one engine, with separate observation state.
+  Replacing the policy clears rolling history and invalidates pending
+  rolling reservations. Drain before reload. See the [concurrency tests](crates/friendorfoe-facade/tests/reservations.rs).
 
 ## Measuring data consumption
 

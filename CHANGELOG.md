@@ -6,6 +6,10 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+- [Reserve in-flight capacity](POLICY.md#reserving-capacity-before-forwarding)
+  across overlapping response budgets and delegated tasks. Rust literals for
+  `ResponseBudget` can use `..Default::default()` for the new reservation fields.
+
 - Added opt-in [single-use action grants](POLICY.md#authorizing-a-single-write)
   for humans and agents, with [matched damage tests](behavior-bench/README.md#matched-write-authorization).
   Existing policies remain unchanged. Rust callers using explicit `PolicyConfig`

@@ -5,6 +5,14 @@ impl Engine {
     /// Run the stateful business-logic guards: resource ownership, gRPC wire
     /// inspection and per-actor serialization of mutating routes.
     pub fn guard<'e>(&'e self, ctx: &mut RequestContext, req: &RequestView<'_>) -> Guarding<'e> {
+        let result = self.guard_inner(ctx, req);
+        if result.blocking.is_some() || ctx.would_block() {
+            drop(ctx.reservations.take());
+        }
+        result
+    }
+
+    fn guard_inner<'e>(&'e self, ctx: &mut RequestContext, req: &RequestView<'_>) -> Guarding<'e> {
         let mut shadow: Vec<Finding> = Vec::new();
         let friendly = ctx.is_verified_friendly();
 

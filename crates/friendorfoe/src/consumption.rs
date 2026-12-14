@@ -27,6 +27,12 @@ pub struct ResponseBudget {
     pub record_id_paths: Vec<String>,
     pub sensitive_paths: Vec<String>,
     pub max_bytes: u64,
+    /// Bytes to hold for every matching request until its response or cancellation.
+    pub reserve_bytes: u64,
+    /// Worst-case new distinct IDs per request.
+    pub reserve_records: u64,
+    /// Sensitive scalar values per request.
+    pub reserve_sensitive_values: u64,
     /// Minimum unspent byte budget required before a write. No precharge.
     pub min_remaining_bytes_for_write: u64,
     pub max_distinct_records: u64,
@@ -73,6 +79,10 @@ fn strings(value: &JsonValue, key: &str) -> Result<Vec<String>, String> {
 }
 
 impl ResponseBudget {
+    pub(crate) fn reserves(&self) -> bool {
+        self.reserve_bytes > 0 || self.reserve_records > 0 || self.reserve_sensitive_values > 0
+    }
+
     pub(crate) fn parse_all(root: &JsonValue) -> Result<Vec<Self>, String> {
         let Some(raw) = root.get("response_budgets") else {
             return Ok(vec![]);
@@ -112,6 +122,9 @@ impl ResponseBudget {
                 record_id_paths: strings(item, "record_id_paths")?,
                 sensitive_paths: strings(item, "sensitive_paths")?,
                 max_bytes: number("max_bytes", 0, (1 << 53) - 1)?,
+                reserve_records: number("reserve_records", 0, MAX_RECORDS as u64)?,
+                reserve_sensitive_values: number("reserve_sensitive_values", 0, (1 << 53) - 1)?,
+                reserve_bytes: number("reserve_bytes", 0, (1 << 53) - 1)?,
                 min_remaining_bytes_for_write: number(
                     "min_remaining_bytes_for_write",
                     0,
@@ -123,6 +136,27 @@ impl ResponseBudget {
                 collection_size: number("collection_size", 0, u32::MAX as u64)?,
                 max_coverage_percent: number("max_coverage_percent", 0, 100)?,
             };
+            if rule.reserve_sensitive_values > rule.max_sensitive_values
+                || (rule.reserve_records > 0
+                    && rule.max_distinct_records == 0
+                    && rule.max_new_records == 0
+                    && rule.max_coverage_percent == 0)
+                || (rule.max_distinct_records > 0
+                    && rule.reserve_records > rule.max_distinct_records)
+                || (rule.max_new_records > 0 && rule.reserve_records > rule.max_new_records)
+                || (rule.max_coverage_percent > 0
+                    && coverage(rule.reserve_records, rule.collection_size)
+                        > rule.max_coverage_percent)
+            {
+                return Err(format!(
+                    "invalid record or sensitive reservation in response budget {name}"
+                ));
+            }
+            if rule.reserve_bytes > rule.max_bytes {
+                return Err(format!(
+                    "reserve_bytes exceeds max_bytes in response budget {name}"
+                ));
+            }
             if rule.min_remaining_bytes_for_write > rule.max_bytes {
                 return Err(format!(
                     "min_remaining_bytes_for_write exceeds max_bytes in response budget {name}"
@@ -179,6 +213,9 @@ impl ResponseBudget {
             ("window_seconds", self.window_seconds),
             ("history_seconds", self.history_seconds),
             ("max_bytes", self.max_bytes),
+            ("reserve_bytes", self.reserve_bytes),
+            ("reserve_records", self.reserve_records),
+            ("reserve_sensitive_values", self.reserve_sensitive_values),
             (
                 "min_remaining_bytes_for_write",
                 self.min_remaining_bytes_for_write,
@@ -344,6 +381,9 @@ struct Seen {
 
 #[derive(Default, Debug)]
 struct Account {
+    reserved: crate::reservation::Counter,
+    reserved_records: crate::reservation::Counter,
+    reserved_sensitive: crate::reservation::Counter,
     events: VecDeque<Event>,
     records: HashMap<u64, Seen>,
     role: u64,
@@ -391,33 +431,74 @@ impl Account {
                 _ => {}
             }
         }
-        for (reason, projected, limit) in [
+        self.limits(
+            rule,
+            Totals {
+                bytes: usage.bytes.saturating_add(sample.bytes),
+                distinct_records: distinct,
+                new_records: novel,
+                sensitive_values: usage.sensitive_values.saturating_add(sample.sensitive),
+                ..Totals::default()
+            },
+            retained,
+            false,
+        )
+    }
+
+    fn limits(
+        &self,
+        rule: &ResponseBudget,
+        used: Totals,
+        retained: u64,
+        screening: bool,
+    ) -> Result<(), Excess> {
+        let records = self.reserved_records.pending();
+        for (reason, base, projected, limit) in [
             (
                 "response_byte_budget",
-                usage.bytes.saturating_add(sample.bytes),
+                used.bytes,
+                used.bytes.saturating_add(self.reserved.pending()),
                 rule.max_bytes,
             ),
             (
                 "response_record_budget",
-                distinct,
+                used.distinct_records,
+                used.distinct_records + records,
                 rule.max_distinct_records,
             ),
             (
                 "response_sensitive_budget",
-                usage.sensitive_values.saturating_add(sample.sensitive),
+                used.sensitive_values,
+                used.sensitive_values
+                    .saturating_add(self.reserved_sensitive.pending()),
                 rule.max_sensitive_values,
             ),
             (
                 "response_coverage_budget",
-                coverage(distinct, rule.collection_size),
+                coverage(used.distinct_records, rule.collection_size),
+                coverage(used.distinct_records + records, rule.collection_size),
                 rule.max_coverage_percent,
             ),
-            ("response_novelty_budget", novel, rule.max_new_records),
-            ("response_record_capacity", retained, MAX_RECORDS as u64),
+            (
+                "response_novelty_budget",
+                used.new_records,
+                used.new_records + records,
+                rule.max_new_records,
+            ),
+            (
+                "response_record_capacity",
+                retained,
+                retained + records,
+                MAX_RECORDS as u64,
+            ),
         ] {
             if limit > 0 && projected > limit {
                 return Err(Excess {
-                    reason,
+                    reason: if screening && base <= limit {
+                        "response_budget_busy"
+                    } else {
+                        reason
+                    },
                     budget: rule.name.clone(),
                     window_seconds: rule.window_seconds,
                     projected,
@@ -478,6 +559,7 @@ struct Key {
 #[derive(Default, Debug)]
 pub(crate) struct Tracker {
     accounts: HashMap<Key, Account>,
+    generation: std::sync::Arc<()>,
     hash: RandomState,
 }
 
@@ -487,6 +569,81 @@ impl Tracker {
             group: self.hash.hash_one((scope, rule, enforce)),
             principal: self.hash.hash_one(id),
         }
+    }
+
+    pub fn current(&self, holds: &crate::reservation::Holds) -> bool {
+        holds
+            .generation
+            .as_ref()
+            .is_none_or(|g| g.ptr_eq(&std::sync::Arc::downgrade(&self.generation)))
+    }
+
+    fn reclaim(&mut self, now: f64, additional: usize) {
+        if self.accounts.len() + additional > MAX_ACCOUNTS {
+            self.accounts.retain(|_, a| {
+                a.expires > now
+                    || a.reserved.pending() > 0
+                    || a.reserved_records.pending() > 0
+                    || a.reserved_sensitive.pending() > 0
+            });
+        }
+    }
+
+    pub fn reserve(
+        &mut self,
+        principal: &PolicyPrincipal,
+        enforce: bool,
+        rules: &[&ResponseBudget],
+        write: bool,
+        now: f64,
+        holds: &mut crate::reservation::Holds,
+    ) -> Result<(), Excess> {
+        self.reclaim(now, rules.len());
+        let mut pending = Vec::new();
+        let mut missing = 0;
+        for &rule in rules {
+            let key = self.key(rule, &principal.scope, &principal.principal_id, enforce);
+            let empty = Account::default();
+            let account = self.accounts.get(&key).unwrap_or_else(|| {
+                missing += 1;
+                &empty
+            });
+            let mut projected = account.totals(rule, now);
+            let required = if write {
+                rule.reserve_bytes.max(rule.min_remaining_bytes_for_write)
+            } else {
+                rule.reserve_bytes
+            };
+            projected.bytes = projected.bytes.saturating_add(required);
+            projected.distinct_records += rule.reserve_records;
+            projected.new_records += rule.reserve_records;
+            projected.sensitive_values = projected
+                .sensitive_values
+                .saturating_add(rule.reserve_sensitive_values);
+            let cutoff = now - rule.history_seconds.max(rule.window_seconds) as f64;
+            let retained = account.records.values().filter(|r| r.last > cutoff).count() as u64;
+            account.limits(rule, projected, retained + rule.reserve_records, true)?;
+            if self.accounts.len() + missing > MAX_ACCOUNTS {
+                return Err(Excess {
+                    reason: "response_account_capacity",
+                    budget: rule.name.clone(),
+                    window_seconds: rule.window_seconds,
+                    projected: (self.accounts.len() + missing) as u64,
+                    limit: MAX_ACCOUNTS as u64,
+                });
+            }
+            pending.push((key, rule));
+        }
+        for (key, rule) in pending {
+            let a = self.accounts.entry(key).or_default();
+            a.reserved.reserve(rule.reserve_bytes, &mut holds.rolling);
+            a.reserved_records
+                .reserve(rule.reserve_records, &mut holds.rolling);
+            a.reserved_sensitive
+                .reserve(rule.reserve_sensitive_values, &mut holds.rolling);
+        }
+        holds.generation = Some(std::sync::Arc::downgrade(&self.generation));
+        Ok(())
     }
 
     /// Only previously admitted responses are knowable at request time.
@@ -531,9 +688,7 @@ impl Tracker {
     ) -> Result<(), Excess> {
         let mut pending = Vec::with_capacity(samples.len());
         let mut missing = 0;
-        if self.accounts.len() + samples.len() > MAX_ACCOUNTS {
-            self.accounts.retain(|_, a| a.expires > now);
-        }
+        self.reclaim(now, samples.len());
         for (rule, sample) in samples {
             let key = self.key(rule, &principal.scope, &principal.principal_id, enforce);
             if let Some(account) = self.accounts.get_mut(&key) {
