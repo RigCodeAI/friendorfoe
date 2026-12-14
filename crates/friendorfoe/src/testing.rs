@@ -147,6 +147,7 @@ pub fn sample_policy() -> PolicyConfig {
         task_authorization: None,
         catalog_workflows: None,
         adaptive_baselines: None,
+        campaign: None,
         canary_markers,
         canary_markers_upper,
         sensitive_egress_values,

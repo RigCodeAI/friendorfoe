@@ -509,6 +509,58 @@ history. Policy replacement clears coordination history. This layer covers
 known scoped GET resources. Anonymous traffic, searches returning multiple
 records and other forms of coordination need their own controls.
 
+## Correlating workflows across identities
+
+A shared dashboard may show the same records to many people. When a
+particular sequence of reads on those records is unusual, add a top-level
+`campaign` rule to a policy with scoped routes and known resource IDs.
+The [example policy](behavior-bench/analysis/campaign.json) uses this rule
+alongside the partitioned read budget.
+
+```json
+{
+  "campaign": {
+    "steps": ["/status", "/position"],
+    "windows": [
+      {"seconds": 15, "min_principals": 3, "min_shared_resources": 2},
+      {"seconds": 180, "min_principals": 3, "min_shared_resources": 3}
+    ],
+    "exempt_roles": ["sync-worker"]
+  }
+}
+```
+
+Each verified principal can use several sessions. On each known record in
+that principal's scope, the engine looks for the configured GET steps in
+order. Other reads may intervene. The entire sequence must fit within the
+window. Repeating the last step alone cannot refresh an expired sequence.
+
+In this example, when a caller reads a position after checking status,
+the engine looks for two other identities that each followed the same
+sequence on that record and at least one other record in common with
+the caller within 15 seconds. Each peer may share a different second
+record. The longer window requires three shared records per peer.
+The shortest matching window supplies the evidence.
+
+The `campaign` layer reports `campaign_overlap` on the crossing request.
+It gives the principal count including the caller, the smallest qualifying
+pairwise overlap and the window length. Enforcement refuses that request
+before forwarding. Earlier callers receive no retrospective findings.
+Campaign denials do not enter history. The layer counts attempts after
+task authorization, even if a later limit or upstream error prevents delivery.
+
+Configure 2–8 distinct canonical suffixes from the scoped routes and 1–4
+distinct windows of 1–86,400 seconds. Each minimum must be at least two
+and their product at most 512. Start in observe mode. Legitimate agents
+can follow an identical workflow, so exempt only verified roles explicitly
+authorized to do so. Exempt identities contribute no evidence.
+
+Each mode keeps separate keyed fingerprints for up to 128 scopes per
+engine and 512 principal-record pairs per scope. At capacity the earliest
+inserted scope or least recently started pair is evicted, which can miss
+a campaign. Policy replacement and restarts clear history. Replicas do
+not share it. See the [scripted comparison](behavior-bench/README.md#campaign-replay).
+
 ## Grouping correlated behavior signals
 
 A single burst can trigger several timing rules. To prevent that burst from

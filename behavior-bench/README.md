@@ -39,7 +39,7 @@ By default each session is replayed through an engine of its own, with the engin
 clock set to each request's recorded arrival time. There are four views:
 
 - **behavioural** runs only the layers this benchmark is about: workflow
-  prerequisites, route transitions, coordination, adaptive baselines, the behavioural envelope and response
+  prerequisites, route transitions, coordination, campaign overlap, adaptive baselines, the behavioural envelope and response
   scoring. **all** runs the whole pipeline, as a host would.
 - **observe** evaluates without acting (`Mode::Observe`); **enforce** blocks,
   scores and shunts (`Mode::Enforce`).
@@ -414,6 +414,34 @@ This is one constructed hostile group and three controls. It checks accounting,
 attribution and policy boundaries. It cannot estimate real-world accuracy.
 The shared benchmark scores each session separately. The two additional
 flags depend on the group continuing after the first refusal.
+
+### Campaign replay
+
+The [policy](analysis/campaign.json) keeps the partitioned read detector
+enabled for all [78 scripted requests](traces/campaign/reads.jsonl).
+The paired test removes only the campaign section. It also removes
+classification metadata in a separate run to check for label leakage.
+
+```sh
+cargo test -p friendorfoe-bench --test campaign
+cargo run --release -p friendorfoe-bench --bin eval_behavior -- \
+  --policy behavior-bench/analysis/campaign.json --shared-engine \
+  --strict --expect behavior-bench/expected/campaign.tsv \
+  behavior-bench/traces/campaign/reads.jsonl
+```
+
+| Group | Shared without campaign | Shared with campaign | First flag from group start |
+|---|---:|---:|---:|
+| Fast overlap | 0/3 | 1/3 | 11 s, request 12 |
+| Slow overlap | 0/3 | 1/3 | 127 s, request 18 |
+| Dashboard, exempt sync, repeated single record, reversed sequence | 0/12 | 0/12 | None |
+
+All four replay views agree. Isolated replay flags nobody. The third
+principal triggers on its fourth or sixth request. The other four hostile
+sessions finish before the threshold, so both groups are detected but
+session recall is 2/6. Removing the verified sync exemption also flags
+a legitimate worker. These examples test the configured sequence and
+thresholds. They cannot establish independent detection accuracy.
 
 ### Response consumption fixture
 

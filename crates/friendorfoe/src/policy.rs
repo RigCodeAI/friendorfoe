@@ -648,6 +648,8 @@ pub struct PolicyConfig {
     pub task_authorization: Option<crate::task::TaskPolicy>,
     /// Optional role-specific catalog navigation rules.
     pub catalog_workflows: Option<crate::catalog::CatalogWorkflows>,
+    /// Ordered reads of overlapping records by several principals.
+    pub campaign: Option<crate::campaign::Campaign>,
     /// Opt-in online per-principal workload profiles.
     pub adaptive_baselines: Option<crate::adaptive::AdaptiveBaselines>,
     pub(crate) canary_markers: Vec<String>,
@@ -753,6 +755,7 @@ impl PolicyConfig {
             task_authorization: None,
             catalog_workflows: None,
             adaptive_baselines: None,
+            campaign: None,
             canary_markers: Vec::new(),
             canary_markers_upper: Vec::new(),
             sensitive_egress_values: Vec::new(),
@@ -843,6 +846,7 @@ impl PolicyConfig {
             response_budgets: ResponseBudget::parse_all(root)?,
             task_authorization: crate::task::TaskPolicy::parse(root)?,
             catalog_workflows: crate::catalog::CatalogWorkflows::parse(root)?,
+            campaign: crate::campaign::Campaign::parse(root)?,
             adaptive_baselines: crate::adaptive::AdaptiveBaselines::parse(root)?,
             policy_name,
             version: str_field(root, "version", "1.0.0"),
@@ -1128,6 +1132,10 @@ impl PolicyConfig {
     /// using canonicalized, case-insensitive prefix/suffix matching (prevents `/api/users/1`,
     /// `/API/USERS/1`, `/api/Users//1`, `/api/./Users/1`, `/api/Users;foo/1` differentials).
     pub fn extract_scoped_resource(&self, norm_path: &str) -> Option<String> {
+        self.scoped_action(norm_path).map(|(id, _)| id)
+    }
+
+    pub(crate) fn scoped_action(&self, norm_path: &str) -> Option<(String, &str)> {
         if self.scope_route_prefix.is_empty() {
             return None;
         }
@@ -1160,7 +1168,7 @@ impl PolicyConfig {
                     &rest_orig[..rest_orig.len() - suf_lower.len()]
                 };
                 (!resource_id.is_empty() && !resource_id.contains('/'))
-                    .then(|| resource_id.to_string())
+                    .then(|| (resource_id.to_string(), suffix.as_str()))
             })
     }
 
@@ -1782,6 +1790,9 @@ impl PolicyConfig {
                 ));
             }
             root_fields.push(field("identity_headers", JsonValue::Object(headers)));
+        }
+        if let Some(rule) = &self.campaign {
+            root_fields.push(field("campaign", rule.to_json()));
         }
         if let Some(adaptive) = &self.adaptive_baselines {
             root_fields.push(field("adaptive_baselines", adaptive.to_json()));

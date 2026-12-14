@@ -63,6 +63,7 @@ impl LayerSet {
                 .with(Layer::Coordination)
                 .with(Layer::Catalog)
                 .with(Layer::Adaptive)
+                .with(Layer::Campaign)
                 .with(Layer::Workflow)
                 .with(Layer::RouteTransition)
                 .with(Layer::StepUp),
