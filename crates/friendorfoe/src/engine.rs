@@ -89,7 +89,7 @@ pub enum Layer {
     Envelope,
     /// Several authenticated principals partitioning a scoped collection.
     Coordination,
-    /// A response would exceed a rolling data budget.
+    /// A write lacks required byte budget or a response exceeds a rolling limit.
     Consumption,
     /// A request or response exceeded the authority of a provisioned task.
     Task,
@@ -269,7 +269,7 @@ pub enum Detail {
         usage: crate::adaptive::AdaptiveUsage,
         projected: u64,
     },
-    /// Projected usage before admitting the response, in the units of the finding.
+    /// Projected usage before admitting a write or response, in the units of the finding.
     Consumption {
         budget: String,
         window_seconds: u64,

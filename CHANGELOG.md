@@ -6,6 +6,12 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+- Response budgets can now require a minimum remaining byte allowance
+  before forwarding writes. See [policy configuration](POLICY.md#measuring-data-consumption)
+  and the [paired damage replay](behavior-bench/README.md#preventing-writes-before-execution).
+  Rust code constructing `ResponseBudget` explicitly should initialize
+  `min_remaining_bytes_for_write` to zero to retain the previous behavior.
+
 ## [0.6.0] - 2026-12-14
 
 Start in observe mode with runnable FastAPI, Express, Axum and Envoy examples.

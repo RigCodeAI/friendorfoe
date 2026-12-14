@@ -425,6 +425,10 @@ impl Engine {
             }
             return None;
         };
+        Some(Self::consumption_hit(excess))
+    }
+
+    pub(super) fn consumption_hit(excess: crate::consumption::Excess) -> Hit {
         let mut finding = Finding::new(
             Layer::Consumption,
             Disposition::Deny,
@@ -437,10 +441,10 @@ impl Engine {
             projected: excess.projected,
             limit: excess.limit,
         };
-        Some(Hit {
+        Hit {
             finding,
             penalty: Penalty::None,
-        })
+        }
     }
 
     /// Bind resources the caller just created or first touched to that caller.

@@ -426,6 +426,39 @@ workloads. Every matching rule must allow a response. Limits are inclusive.
 | `max_sensitive_values` | Every non-null scalar at a named path, including repeats |
 | `max_coverage_percent` | Distinct IDs as a percentage of the configured collection size, rounded up |
 
+**Checking a write before forwarding.** Set `min_remaining_bytes_for_write`
+on a rule with `max_bytes` when the application requires a minimum amount
+of unused budget before a mutation. For example, a service with 1 KiB
+receipts could require 1 KiB remaining in a 64 KiB window.
+
+```json
+{
+  "response_budgets": [{
+    "name": "file-operations", "routes": ["/files/{id}"],
+    "window_seconds": 60, "max_bytes": 65536,
+    "min_remaining_bytes_for_write": 1024
+  }]
+}
+```
+
+During request screening, POST, PUT, PATCH and DELETE must have at least
+that many bytes available in **each** applicable window. Equality passes.
+Omitting this field or setting it to zero preserves response-only checks.
+The minimum cannot exceed `max_bytes`. A denial reports
+`write_insufficient_response_budget` on the consumption layer. The
+projected value is prior admitted bytes plus the configured minimum.
+Honor the denial before calling the handler. Observe mode logs the finding
+and still forwards. Unauthenticated requests have no principal budget.
+
+The check counts completed admissions across sessions on this engine.
+It neither predicts the response nor reserves bytes for concurrent requests.
+Keep evaluating the real response. If strict ordering matters, serialize
+access for the principal and scope across screening and response admission.
+Use a floor only where the application can justify it. A large floor
+can refuse a legitimate small write, and an unexpectedly large response
+can still be withheld after a write completes. See the
+[paired replay](behavior-bench/README.md#preventing-writes-before-execution).
+
 Paths use dots and traverse arrays automatically. Field names ignore ASCII
 case. String IDs retain case. Integers within the exact JSON safe integer
 range match their decimal string form. Use one ID namespace per rule and

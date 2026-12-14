@@ -27,6 +27,8 @@ pub struct ResponseBudget {
     pub record_id_paths: Vec<String>,
     pub sensitive_paths: Vec<String>,
     pub max_bytes: u64,
+    /// Minimum unspent byte budget required before a write. No precharge.
+    pub min_remaining_bytes_for_write: u64,
     pub max_distinct_records: u64,
     pub max_new_records: u64,
     pub max_sensitive_values: u64,
@@ -110,12 +112,22 @@ impl ResponseBudget {
                 record_id_paths: strings(item, "record_id_paths")?,
                 sensitive_paths: strings(item, "sensitive_paths")?,
                 max_bytes: number("max_bytes", 0, (1 << 53) - 1)?,
+                min_remaining_bytes_for_write: number(
+                    "min_remaining_bytes_for_write",
+                    0,
+                    (1 << 53) - 1,
+                )?,
                 max_distinct_records: number("max_distinct_records", 0, MAX_RECORDS as u64)?,
                 max_new_records: number("max_new_records", 0, MAX_RECORDS as u64)?,
                 max_sensitive_values: number("max_sensitive_values", 0, (1 << 53) - 1)?,
                 collection_size: number("collection_size", 0, u32::MAX as u64)?,
                 max_coverage_percent: number("max_coverage_percent", 0, 100)?,
             };
+            if rule.min_remaining_bytes_for_write > rule.max_bytes {
+                return Err(format!(
+                    "min_remaining_bytes_for_write exceeds max_bytes in response budget {name}"
+                ));
+            }
             if rule.routes.is_empty()
                 || window_seconds == 0
                 || rule.history_seconds < window_seconds
@@ -167,6 +179,10 @@ impl ResponseBudget {
             ("window_seconds", self.window_seconds),
             ("history_seconds", self.history_seconds),
             ("max_bytes", self.max_bytes),
+            (
+                "min_remaining_bytes_for_write",
+                self.min_remaining_bytes_for_write,
+            ),
             ("max_distinct_records", self.max_distinct_records),
             ("max_new_records", self.max_new_records),
             ("max_sensitive_values", self.max_sensitive_values),
@@ -241,6 +257,32 @@ pub(crate) struct Sample {
     ids: HashSet<u64>,
 }
 
+/// Match the same routes and principal for request screening and response accounting.
+pub(crate) fn matching<'a, 'p>(
+    rules: &'a [ResponseBudget],
+    principal: &'p PolicyPrincipal,
+    path: &str,
+) -> impl Iterator<Item = &'a ResponseBudget> + use<'a, 'p> {
+    let eligible = !rules.is_empty()
+        && !principal.principal_id.trim().is_empty()
+        && !principal.scope.trim().is_empty();
+    let routes = eligible.then(|| {
+        let route = PolicyConfig::canonicalize_route_path(&crate::invariants::percent_decode(path))
+            .to_ascii_lowercase();
+        let template = normalize_route_template(&route);
+        (route, template)
+    });
+    rules.iter().filter(move |rule| {
+        routes.as_ref().is_some_and(|(route, template)| {
+            rule.routes.iter().any(|r| r == route || r == template)
+        }) && (rule.roles.is_empty()
+            || rule
+                .roles
+                .iter()
+                .any(|role| role.eq_ignore_ascii_case(principal.role.trim())))
+    })
+}
+
 /// Resolve role and route and extract fingerprints outside the accounting lock.
 pub(crate) fn samples<'a>(
     rules: &'a [ResponseBudget],
@@ -250,26 +292,8 @@ pub(crate) fn samples<'a>(
     bytes: u64,
     hash: &RandomState,
 ) -> Vec<(&'a ResponseBudget, Sample)> {
-    if rules.is_empty()
-        || principal.principal_id.trim().is_empty()
-        || principal.scope.trim().is_empty()
-    {
-        return vec![];
-    }
-    let route = PolicyConfig::canonicalize_route_path(&crate::invariants::percent_decode(path))
-        .to_ascii_lowercase();
-    let template = normalize_route_template(&route);
     let mut out = Vec::new();
-    for rule in rules {
-        if !rule.routes.iter().any(|r| r == &route || r == &template)
-            || (!rule.roles.is_empty()
-                && !rule
-                    .roles
-                    .iter()
-                    .any(|role| role.eq_ignore_ascii_case(principal.role.trim())))
-        {
-            continue;
-        }
+    for rule in matching(rules, principal, path) {
         let mut sample = Sample {
             bytes,
             ..Sample::default()
@@ -327,10 +351,14 @@ struct Account {
 }
 
 impl Account {
+    fn recent_events(&self, cutoff: f64) -> impl Iterator<Item = &Event> {
+        self.events.iter().filter(move |e| e.at > cutoff)
+    }
+
     fn totals(&self, rule: &ResponseBudget, now: f64) -> Totals {
         let cutoff = now - rule.window_seconds as f64;
         let mut totals = Totals::default();
-        for e in self.events.iter().filter(|e| e.at > cutoff) {
+        for e in self.recent_events(cutoff) {
             totals.bytes = totals.bytes.saturating_add(e.bytes);
             totals.sensitive_values = totals.sensitive_values.saturating_add(e.sensitive);
         }
@@ -459,6 +487,37 @@ impl Tracker {
             group: self.hash.hash_one((scope, rule, enforce)),
             principal: self.hash.hash_one(id),
         }
+    }
+
+    /// Only previously admitted responses are knowable at request time.
+    /// Do not allocate accounts, consume budget or change expiry on a check.
+    pub fn check_write(
+        &self,
+        principal: &PolicyPrincipal,
+        enforce: bool,
+        rules: &[&ResponseBudget],
+        now: f64,
+    ) -> Option<Excess> {
+        for &rule in rules {
+            let key = self.key(rule, &principal.scope, &principal.principal_id, enforce);
+            let Some(account) = self.accounts.get(&key) else {
+                continue;
+            };
+            let projected = account
+                .recent_events(now - rule.window_seconds as f64)
+                .fold(0u64, |sum, e| sum.saturating_add(e.bytes))
+                .saturating_add(rule.min_remaining_bytes_for_write);
+            if projected > rule.max_bytes {
+                return Some(Excess {
+                    reason: "write_insufficient_response_budget",
+                    budget: rule.name.clone(),
+                    window_seconds: rule.window_seconds,
+                    projected,
+                    limit: rule.max_bytes,
+                });
+            }
+        }
+        None
     }
 
     /// Check all overlapping windows before committing any of them. A

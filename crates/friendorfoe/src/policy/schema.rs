@@ -96,6 +96,7 @@ const BUDGET: Shape = Object(&[
     ("record_id_paths", STRINGS),
     ("sensitive_paths", STRINGS),
     ("max_bytes", Unsigned),
+    ("min_remaining_bytes_for_write", Unsigned),
     ("max_distinct_records", Unsigned),
     ("max_new_records", Unsigned),
     ("max_sensitive_values", Unsigned),

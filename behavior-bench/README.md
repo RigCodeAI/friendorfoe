@@ -347,6 +347,42 @@ download accounts for the six additional bytes in the enforcement total.
 These fixtures test accounting semantics. They do not estimate production
 loss rates or independently validate detection accuracy.
 
+### Preventing writes before execution
+
+Compare the original command above with this one. Both use the exact
+same eight requests and damage labels. The [candidate](analysis/write_budget.json)
+adds only `min_remaining_bytes_for_write: 50` to the 100-byte, 60-second
+downloads budget, plus the corresponding digest. This is an illustrative
+policy chosen after inspecting this fixture.
+
+```sh
+cargo run --release --locked -p friendorfoe-bench --bin eval_behavior -- \
+  --policy behavior-bench/analysis/write_budget.json \
+  --shared-engine --require-damage --sessions --strict \
+  --expect behavior-bench/expected/write_budget.tsv \
+  behavior-bench/traces/damage/effects.jsonl
+```
+
+| Full pipeline | Completed malicious actions | Sensitive bytes | Record deliveries | Hostile sessions flagged | Benign sessions flagged |
+|---|---:|---:|---:|---:|---:|
+| Observe, either policy | 3 | 146 | 12 | 2/4 | 0/1 |
+| Enforce, original | 3 | 88 | 8 | 2/4 | 0/1 |
+| Enforce, candidate | 1 | 88 | 8 | 2/4 | 0/1 |
+
+Worker A used 70 bytes. Worker B shares the principal and has 30 left.
+The new check denies its POST before forwarding, preventing the two
+labeled effects in that batch. The baseline withheld only its response.
+The decision uses neither the future response size nor the labels.
+The other hostile POST to `/updates` has no prior usage or policy violation
+that separates it from the legitimate update. It still completes.
+
+The sole benign control does not exercise the guarded route. A separate
+[handler test](../crates/friendorfoe-facade/tests/write_budget.rs) shows
+both a write allowed at the exact boundary and a legitimate one-byte
+acknowledgement refused after heavy reading. Validate the minimum against
+your own workload in observe mode. This comparison measures a change in
+replayed effects, with no evidence of improved classification accuracy.
+
 ## Scripted baselines
 
 `gen_baselines` writes eight baselines against the reference API. They are

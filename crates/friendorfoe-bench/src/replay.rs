@@ -61,6 +61,7 @@ impl LayerSet {
             LayerSet::Behavioural => Layers::none()
                 .with(Layer::StickyShunt)
                 .with(Layer::Coordination)
+                .with(Layer::Consumption)
                 .with(Layer::Catalog)
                 .with(Layer::Adaptive)
                 .with(Layer::Campaign)
