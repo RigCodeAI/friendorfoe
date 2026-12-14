@@ -48,6 +48,7 @@ fn main() {
     let (mut latencies, elapsed) = std::thread::scope(|scope| {
         let worker = |index: usize| {
             let mut samples = Vec::with_capacity(rounds * sessions / threads);
+            let mut waits = Vec::new();
             let mut checksum = 0u64;
             start.wait();
             for session in ids.iter().skip(index).step_by(threads) {
@@ -75,15 +76,19 @@ fn main() {
                             query_params: &[],
                             response_rows: 1,
                         };
+                        let lock_start = Instant::now();
                         let mut scorer = engine.scorer();
+                        let wait = lock_start.elapsed().as_nanos();
                         let v =
                             scorer.evaluate_valid_traffic(&caller, &step, &env, true, Some(1.0));
+                        drop(scorer);
+                        waits.push(wait);
                         checksum += v.score as u64;
                     }
                     samples.push(before.elapsed().as_nanos() as u64);
                 }
             }
-            (samples, checksum)
+            (samples, checksum, waits)
         };
         let handles: Vec<_> = (0..threads)
             .map(|i| scope.spawn(move || worker(i)))
@@ -92,6 +97,17 @@ fn main() {
         start.wait();
         let results: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
         let elapsed = now.elapsed();
+        let mut waits: Vec<_> = results.iter().flat_map(|r| r.2.iter().copied()).collect();
+        if !waits.is_empty() {
+            waits.sort_unstable();
+            let percentile = |p: usize| waits[(waits.len() * p).div_ceil(100) - 1] as f64 / 1000.;
+            println!(
+                "lock_wait_us p50={:.2} p95={:.2} p99={:.2}",
+                percentile(50),
+                percentile(95),
+                percentile(99)
+            );
+        }
         println!("score_sum={}", results.iter().map(|r| r.1).sum::<u64>());
         (
             results.into_iter().flat_map(|r| r.0).collect::<Vec<_>>(),
