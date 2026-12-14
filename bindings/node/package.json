@@ -11,7 +11,7 @@
   "keywords": ["security", "detection", "waf", "api", "agents"],
   "main": "index.js",
   "types": "index.d.ts",
-  "files": ["index.js", "index.d.ts", "README.md", "LICENSE.md"],
+  "files": ["index.js", "index.d.ts", "express.js", "express.d.ts", "README.md", "LICENSE.md"],
   "engines": {
     "node": ">=18"
   },

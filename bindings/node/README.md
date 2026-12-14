@@ -207,3 +207,8 @@ fails if they are out of date.
 
 Copyright 2026 Cortex Coding, Corp. Licensed under
 [PolyForm Shield 1.0.0](https://github.com/RigCodeAI/friendorfoe/blob/main/LICENSE.md).
+
+## Express middleware
+
+The source checkout after 0.6.0 includes `checkedJson` in
+`@rigcodeai/friendorfoe/express`. See [setup and limits](https://github.com/RigCodeAI/friendorfoe/blob/main/docs/adapters.md#express-5).

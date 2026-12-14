@@ -43,3 +43,6 @@ new Detector('{}', { mode: 'block' })
 detector.checkRequest({ method: 'GET' })
 
 export { mode, ephemeral, body, disposition, beforeStepUp, challenge, action, acrValues, maxAgeSeconds }
+
+import { checkedJson } from '../express'
+checkedJson(new Detector('{}'), () => ({'X-Client-Cert':'A'}), ({ principalId }) => ({principalId}))
