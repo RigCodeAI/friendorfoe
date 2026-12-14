@@ -1,6 +1,11 @@
 # Paired validation across detector revisions
 
-**Status — independent results pending.** No fresh independently labeled sessions
+This runner compares seven historical revisions through `4fa599c`. For results
+from the current checkout, use the [matched workloads](../DAMAGE.md).
+The protocol digest includes the CLI source, even changes to help text. Run
+a registered study from the exact commit used to register it.
+
+**Independent results pending.** No fresh independently labeled sessions
 were available for this implementation. [The diagnostic](RESULTS.md) uses
 existing tuning data and scripted controls. Never pool these sources or use
 them to claim accuracy on new traffic.
@@ -16,7 +21,7 @@ python3 benchmark.py diagnose ../external/diagnostic.json --check
 
 Choose a new output filename on each run. CI runs the same comparison.
 The JSON includes each cohort's denominators, flag layers, latency, Wilson
-intervals and paired changes against both P0 and the preceding stage.
+intervals and paired changes against both `86e46da` and the preceding stage.
 [Expected outcomes](expected.json) pin corpus hashes and, per cohort in stage
 order, units, flags, early flags, holds, conflicts, median request, median
 elapsed milliseconds and paired changes. Wall-clock runtime is unpinned.
@@ -26,21 +31,21 @@ elapsed milliseconds and paired changes. Wall-clock runtime is unpinned.
 [The revision list](revisions.py) pins full hashes. Git exports only the core
 source for each revision into a temporary directory. The same optimized
 [adapter](replay.rs) links against each core using test crypto and the replay
-clock. No checkout changes are needed. P5 introduced the trusted response-size
+clock. No checkout changes are needed. `c2bdd18` introduced the trusted response-size
 API. Earlier versions can inspect only recorded body bytes.
 
-| Stage | Core | What changes in the comparison |
-|---|---|---|
-| P0 | 86e46da | Pre-priority baseline |
-| P1 | 334b60f | Shared replay and label methodology. Every stage here uses the same semantics |
-| P2 | 4436a15 | Fleet profile enables the scope-only candidate |
-| P3 | 32e24e9 | Fleet profile adds correlated scoring and distinct template reads |
-| P4 | ba295d4 | Shared worker fixture starts enforcing coordinated reads |
-| P5 | c2bdd18 | Consumption fixture starts enforcing rolling response limits |
-| P6 | 4fa599c | Task fixture starts enforcing task grants |
+| Core | What changes in the comparison |
+|---|---|
+| `86e46da` | Original strict policy |
+| `334b60f` | Shared replay and label methodology. Every stage here uses the same semantics |
+| `4436a15` | Fleet profile enables the scope-only candidate |
+| `32e24e9` | Fleet profile adds correlated scoring and distinct template reads |
+| `ba295d4` | Shared worker fixture starts enforcing coordinated reads |
+| `c2bdd18` | Consumption fixture starts enforcing rolling response limits |
+| `4fa599c` | Task fixture starts enforcing task grants |
 
 The **strict** profile keeps the strict policy fixed. **fleet** uses strict
-through P1, scope-only at P2 and grouped from P3 onward. This measures a
+through `334b60f`, scope-only at `4436a15` and grouped from `32e24e9` onward. This measures a
 deployment choice as well as code changes. **coordination**, **consumption**
 and **task** each supply their own fixture policy unchanged to all seven
 versions. Earlier cores ignore unsupported sections. These policies describe
@@ -159,7 +164,7 @@ decoding, token creation, engine creation, transport and upstream work.
 Different revisions can stop sessions at different points. Compare latency
 with request counts and rerun on deployment hardware before sizing capacity.
 
-The external run returns success only when every P6 cohort meets its targets.
+The external run returns success only when every `4fa599c` cohort meets its targets.
 Missing and insufficient evidence remain explicit. Diagnostics never receive
 a passing independent grade. After inspecting results, reserve new data for
 the next validation.

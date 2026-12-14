@@ -6,21 +6,21 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
-- Added [paired damage and legitimate work measurements](behavior-bench/README.md#damage-and-legitimate-work-across-matched-workloads),
+- Added [paired damage and legitimate work measurements](behavior-bench/DAMAGE.md#damage-and-legitimate-work-across-matched-workloads),
   including refusal costs, response withholding, approval burden and unknown effects.
 
-- [Reserve in-flight capacity](POLICY.md#reserving-capacity-before-forwarding)
+- [Reserve in-flight capacity](docs/policy/budgets.md#reserving-capacity-before-forwarding)
   across overlapping response budgets and delegated tasks. Rust literals for
   `ResponseBudget` can use `..Default::default()` for the new reservation fields.
 
-- Added opt-in [single-use action grants](POLICY.md#authorizing-a-single-write)
-  for humans and agents, with [matched damage tests](behavior-bench/README.md#matched-write-authorization).
+- Added opt-in [single-use action grants](docs/policy/writes.md)
+  for humans and agents, with [matched damage tests](behavior-bench/DAMAGE.md#matched-write-authorization).
   Existing policies remain unchanged. Rust callers using explicit `PolicyConfig`
   literals should initialize `action_authorization` to `None`.
 
 - Response budgets can now require a minimum remaining byte allowance
-  before forwarding writes. See [policy configuration](POLICY.md#measuring-data-consumption)
-  and the [paired damage replay](behavior-bench/README.md#preventing-writes-before-execution).
+  before forwarding writes. See [policy configuration](docs/policy/budgets.md#measuring-data-consumption)
+  and the [paired damage replay](behavior-bench/DAMAGE.md#preventing-writes-before-execution).
   Rust code constructing `ResponseBudget` explicitly should initialize
   `min_remaining_bytes_for_write` to zero to retain the previous behavior.
 
@@ -116,7 +116,7 @@ sensitive data delivered to the caller.
   with template fanout and enforce time-limited role boundaries after
   successful detail reads. Existing policies keep their digests.
 
-- Added a paired benchmark spanning the pre-P1 baseline and six merged
+- Added a paired benchmark spanning the original strict baseline and six merged
   detection revisions. It separates tuning and scripted comparisons from
   one-time external studies and reports early flags, approval holds,
   false positives and engine latency by population.

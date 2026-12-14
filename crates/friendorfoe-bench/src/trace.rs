@@ -3,7 +3,7 @@
 //! A trace file is line-delimited JSON. Every line is one object with a
 //! `"type"` of `"session"` or `"request"`; blank lines and lines starting with
 //! `#` are skipped. A session line must come before that session's requests.
-//! The format is specified in `behavior-bench/README.md`.
+//! The format is specified in `behavior-bench/REPLAY.md`.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;

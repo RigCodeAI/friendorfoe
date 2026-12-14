@@ -1,7 +1,7 @@
 //! The committed scripted baselines stay in step with their generator, and
 //! the engine's verdict on each session stays what `expected/synthetic.tsv`
 //! records. A deliberate change to either is made by regenerating the files;
-//! see `behavior-bench/README.md`.
+//! see `behavior-bench/TUNING.md`.
 
 use std::path::PathBuf;
 

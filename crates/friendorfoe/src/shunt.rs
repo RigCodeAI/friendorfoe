@@ -1,12 +1,19 @@
 //! Behavioral anomaly scorer and sticky per-session shunt.
 
+mod evidence;
 mod session;
+mod step_up;
 mod window;
 
+pub use evidence::EvidenceScore;
+use evidence::EvidenceScore as Points;
 pub(crate) use session::bind_session;
 pub use session::{
     compute_bound_session_hash, compute_session_hash, verified_identity_key, SessionHash,
 };
+use step_up::StepUpLedger;
+pub use step_up::MAX_PENDING_STEP_UP_CHALLENGES;
+pub(crate) use step_up::{StepUpAttempt, StepUpResolution};
 pub use window::normalize_route_template;
 use window::{
     envelope_candidates, resource_key, template_from_canonical, ValidTrafficEntry, WindowStats,
@@ -16,12 +23,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::clock::SharedClock;
 use crate::horizon::{HorizonTracker, HorizonUsage};
-use crate::jwt::StepUpProof;
-use crate::policy::{
-    BehavioralEnvelope, ClientClass, LongHorizon, PolicyConfig, PolicyPrincipal,
-    MAX_STEP_UP_PROOF_MAX_AGE_SECONDS, MAX_STEP_UP_TTL_SECONDS,
-};
-use crate::sha256::sha256_hex;
+use crate::policy::{BehavioralEnvelope, ClientClass, LongHorizon, PolicyConfig, PolicyPrincipal};
 
 /// Signals a verified friendly principal is never scored for, because lossy or
 /// intermittent links produce them legitimately (retries, bursts of 404s).
@@ -33,119 +35,6 @@ const MAX_VALID_HISTORY_PER_SESSION: usize = 256;
 const MAX_EVENTS_PER_SESSION: usize = 256;
 /// Cap on the distinct paths remembered per session for the workflow lookback.
 const MAX_WORKFLOW_VISITS_PER_SESSION: usize = 128;
-
-/// Active contributions to a session score. Each category retains its
-/// strongest unexpired event. Custom and ungrouped signals stay additive.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct EvidenceScore {
-    pub additive: i32,
-    pub automation: i32,
-    pub collection: i32,
-    pub mutations: i32,
-    pub workflow: i32,
-    pub authorization: i32,
-    pub coordination: i32,
-    pub deception: i32,
-    pub(crate) reviewed: bool,
-}
-
-type Points = EvidenceScore;
-
-impl EvidenceScore {
-    fn categorized(name: &str, delta: i32, grouped: bool, independent: bool) -> Self {
-        if independent {
-            match name {
-                "long_horizon_request_budget"
-                | "long_horizon_resource_budget"
-                | "long_horizon_row_budget" => {
-                    return Self {
-                        collection: delta,
-                        ..Self::default()
-                    }
-                }
-                "abnormal_write_ratio" => {
-                    return Self {
-                        mutations: delta,
-                        ..Self::default()
-                    }
-                }
-                "non_console_client" => {
-                    return Self {
-                        automation: delta,
-                        ..Self::default()
-                    }
-                }
-                _ => {}
-            }
-        }
-        Self::envelope(name, delta, grouped || independent)
-    }
-
-    fn additive(delta: i32) -> Self {
-        Self {
-            additive: delta,
-            ..Self::default()
-        }
-    }
-
-    fn signal(name: &str, delta: i32, friendly: bool) -> Option<Self> {
-        if friendly && LOSSY_LINK_EXEMPT_SIGNALS.contains(&name) {
-            return None;
-        }
-        Some(Self {
-            reviewed: name == SUSTAINED_ENUMERATION,
-            ..Self::additive(delta)
-        })
-    }
-
-    fn envelope(name: &str, delta: i32, grouped: bool) -> Self {
-        if !grouped {
-            return Self::additive(delta);
-        }
-        match name {
-            "machine_tempo_burst"
-            | "oversized_request_burst"
-            | "llm_cadence_chain"
-            | "write_without_dwell" => Self {
-                automation: delta,
-                ..Self::default()
-            },
-            "valid_cred_resource_fanout"
-            | "valid_cred_route_fanout"
-            | "read_template_fanout"
-            | "catalog_read_burst" => Self {
-                collection: delta,
-                ..Self::default()
-            },
-            _ => Self::additive(delta),
-        }
-    }
-
-    fn combine(self, other: Self) -> Self {
-        Self {
-            additive: self.additive.saturating_add(other.additive),
-            automation: self.automation.max(other.automation),
-            collection: self.collection.max(other.collection),
-            mutations: self.mutations.max(other.mutations),
-            workflow: self.workflow.max(other.workflow),
-            authorization: self.authorization.max(other.authorization),
-            coordination: self.coordination.max(other.coordination),
-            deception: self.deception.max(other.deception),
-            reviewed: self.reviewed || other.reviewed,
-        }
-    }
-
-    pub fn total(self) -> i32 {
-        self.additive
-            .saturating_add(self.automation)
-            .saturating_add(self.collection)
-            .saturating_add(self.mutations)
-            .saturating_add(self.workflow)
-            .saturating_add(self.authorization)
-            .saturating_add(self.coordination)
-            .saturating_add(self.deception)
-    }
-}
 
 type SignalQueue = VecDeque<(f64, Points)>;
 
@@ -218,124 +107,6 @@ fn bound_shunt_map(shunted_until: &mut HashMap<String, f64>, now: f64) {
             shunted_until.remove(&k);
         }
     }
-}
-
-/// Most step-up challenges kept pending for one session. Issuing another
-/// drops the oldest, so a session cannot grow its record by asking.
-pub const MAX_PENDING_STEP_UP_CHALLENGES: usize = 8;
-
-/// How long past the proof lifetime a challenge stays answerable, and an
-/// answered one stays remembered: room for clock skew and the round trip.
-const STEP_UP_CHALLENGE_SLACK_SECONDS: f64 = 30.0;
-
-/// A step-up the engine asked for on one high-impact action and is still
-/// waiting on.
-#[derive(Debug, Clone)]
-struct PendingChallenge {
-    id: String,
-    /// Digest of the action it was issued for: method, path, query and body.
-    action: String,
-    expires_at: f64,
-}
-
-/// What one session has proved and been asked to prove.
-#[derive(Debug, Default)]
-struct SessionStepUp {
-    /// Start of the low-impact grace window: the `iat` of the newest proof
-    /// accepted. Counting from `iat`, not from when the proof was shown,
-    /// means showing a proof again never stretches the window.
-    proved_at: Option<f64>,
-    /// At most [`MAX_PENDING_STEP_UP_CHALLENGES`], oldest first.
-    pending: VecDeque<PendingChallenge>,
-    /// Ids of challenges already answered, each with the time it can be
-    /// forgotten. Same cap as `pending`.
-    consumed: VecDeque<(String, f64)>,
-    /// When this record was last written, for pruning.
-    touched: f64,
-}
-
-impl SessionStepUp {
-    fn drop_expired(&mut self, now: f64) {
-        self.pending.retain(|c| now < c.expires_at);
-        self.consumed.retain(|(_, until)| now < *until);
-    }
-
-    fn was_consumed(&self, challenge: &str) -> bool {
-        self.consumed.iter().any(|(id, _)| id == challenge)
-    }
-
-    fn prove(&mut self, proof: &StepUpProof, now: f64) {
-        let at = (proof.iat as f64).min(now);
-        self.proved_at = Some(self.proved_at.map_or(at, |earlier| earlier.max(at)));
-    }
-}
-
-/// Step-up state for every session of one ledger (real or shadow).
-#[derive(Debug, Default)]
-struct StepUpLedger {
-    sessions: HashMap<String, SessionStepUp>,
-    /// Challenges issued so far; part of each id, so two are never alike.
-    issued: u64,
-}
-
-impl StepUpLedger {
-    /// Bound the map: drop the records too old to matter to any TTL, then,
-    /// if it is still full, the half written longest ago.
-    fn bound(&mut self, now: f64) {
-        if self.sessions.len() < MAX_TRACKED_SESSIONS {
-            return;
-        }
-        let cutoff = now - MAX_STEP_UP_TTL_SECONDS as f64;
-        self.sessions.retain(|_, state| state.touched >= cutoff);
-        if self.sessions.len() >= MAX_TRACKED_SESSIONS {
-            let mut by_age: Vec<(String, f64)> = self
-                .sessions
-                .iter()
-                .map(|(k, state)| (k.clone(), state.touched))
-                .collect();
-            by_age.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
-            let drop_count = by_age.len() / 2;
-            for (k, _) in by_age.into_iter().take(drop_count) {
-                self.sessions.remove(&k);
-            }
-        }
-    }
-
-    fn has_presence(&self, session_hash: &str, ttl_seconds: u64, now: f64) -> bool {
-        let ttl = ttl_seconds.min(MAX_STEP_UP_TTL_SECONDS) as f64;
-        self.sessions
-            .get(session_hash)
-            .and_then(|state| state.proved_at)
-            .is_some_and(|proved_at| now - proved_at < ttl)
-    }
-}
-
-/// One write the step-up layer has found due, with what it carries.
-pub(crate) struct StepUpAttempt<'a> {
-    pub session_hash: &'a str,
-    pub envelope: &'a BehavioralEnvelope,
-    /// Real ledger when true, shadow ledger when observing.
-    pub enforce: bool,
-    pub now: f64,
-    /// Digest of the action, for a high-impact write; `None` for a
-    /// low-impact one.
-    pub action: Option<&'a str>,
-    /// The proof on the request, already verified in every respect but the
-    /// challenge it names.
-    pub proof: Option<&'a StepUpProof>,
-    /// Whether to issue a challenge when none is pending. False for a caller
-    /// that cannot be prompted.
-    pub issue: bool,
-}
-
-/// What became of a [`StepUpAttempt`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum StepUpResolution {
-    /// The proof satisfied the step-up; the write goes ahead.
-    Passed,
-    /// Still due. `challenge` is the id a proof must name, for a high-impact
-    /// action that was (or already had been) issued one.
-    Held { challenge: Option<String> },
 }
 
 /// True for a caller that authenticated as a known principal of the `agent`
@@ -511,7 +282,7 @@ pub struct BehavioralScorer {
     fired_envelope_signals: HashMap<String, HashMap<String, f64>>,
     last_route: HashMap<String, (f64, String, String)>,
     /// Presence proofs accepted and challenges pending, per session. Bounded
-    /// like the shunt maps and never kept past [`MAX_STEP_UP_TTL_SECONDS`].
+    /// like the shunt maps and never kept past [`crate::policy::MAX_STEP_UP_TTL_SECONDS`].
     step_up: StepUpLedger,
     /// The same for observed-only traffic, so observing previews enforcing
     /// without a proof shown to one ever counting for the other.
@@ -1040,196 +811,6 @@ impl BehavioralScorer {
             .keys()
             .filter(|k| !self.shunted_until.get(*k).is_some_and(|exp| ts < *exp))
             .count()
-    }
-
-    /// True while the session's low-impact writes are covered by a verified
-    /// step-up proof: one whose `iat` is less than `ttl_seconds` ago (capped
-    /// at [`MAX_STEP_UP_TTL_SECONDS`]). Reads the real ledger. A high-impact
-    /// write is never covered by this.
-    pub fn has_user_presence(
-        &self,
-        session_hash: &str,
-        ttl_seconds: u64,
-        now: Option<f64>,
-    ) -> bool {
-        let ts = now.unwrap_or_else(|| self.clock.now_unix_secs());
-        self.step_up.has_presence(session_hash, ttl_seconds, ts)
-    }
-
-    /// Whether a write from this session should be held for a step-up:
-    /// `Some(score)` when `envelope.step_up_threshold` is set, the session's
-    /// score has reached it and the session is not shunted (a shunted session
-    /// is diverted instead). A low-impact write is also let through while a
-    /// verified proof covers the session ([`Self::has_user_presence`]); a
-    /// `high_impact` one never is, because each needs a proof of its own.
-    ///
-    /// With `enforce_shunt` the real score, shunt and proofs decide; without
-    /// it the shadow ones do ([`BehavioralScorer::shadow_score`],
-    /// [`BehavioralScorer::would_shunt`]), so observing previews enforcing.
-    /// Nothing is recorded either way. The caller decides that the request is
-    /// a write and that the sender is not an authorized agent.
-    pub fn step_up_due(
-        &mut self,
-        session_hash: &str,
-        envelope: &BehavioralEnvelope,
-        enforce_shunt: bool,
-        high_impact: bool,
-        now: Option<f64>,
-    ) -> Option<i32> {
-        if !envelope.enabled || envelope.step_up_threshold <= 0 {
-            return None;
-        }
-        let ts = now.unwrap_or_else(|| self.clock.now_unix_secs());
-        let (score, shunted) = if enforce_shunt {
-            (
-                self.get_score(session_hash, Some(ts)),
-                self.is_shunted(session_hash, Some(ts)),
-            )
-        } else {
-            (
-                self.shadow_score(session_hash, Some(ts)),
-                self.would_shunt(session_hash, Some(ts)),
-            )
-        };
-        if score < envelope.step_up_threshold || shunted {
-            return None;
-        }
-        let ledger = if enforce_shunt {
-            &self.step_up
-        } else {
-            &self.shadow_step_up
-        };
-        let covered =
-            !high_impact && ledger.has_presence(session_hash, envelope.step_up_ttl_seconds, ts);
-        (!covered).then_some(score)
-    }
-
-    /// Whether a write to an approval route should be held: always, unless
-    /// the session is shunted (it is diverted instead). Returns the session's
-    /// score. Unlike [`Self::step_up_due`] no threshold and no grace window
-    /// applies: see [`BehavioralEnvelope::approval_routes`].
-    pub fn approval_due(
-        &mut self,
-        session_hash: &str,
-        enforce_shunt: bool,
-        now: Option<f64>,
-    ) -> Option<i32> {
-        let ts = now.unwrap_or_else(|| self.clock.now_unix_secs());
-        let (score, shunted) = if enforce_shunt {
-            (
-                self.get_score(session_hash, Some(ts)),
-                self.is_shunted(session_hash, Some(ts)),
-            )
-        } else {
-            (
-                self.shadow_score(session_hash, Some(ts)),
-                self.would_shunt(session_hash, Some(ts)),
-            )
-        };
-        (!shunted).then_some(score)
-    }
-
-    /// Settle a write that [`Self::step_up_due`] found due.
-    ///
-    /// Low-impact: any verified proof passes and starts the grace window,
-    /// except one that names a challenge already answered. A spent proof
-    /// buys nothing more.
-    ///
-    /// High-impact: the proof must name the challenge pending for exactly
-    /// this action. Passing consumes the challenge, so the same proof shown
-    /// again finds nothing to answer and the write is held under a new one:
-    /// a replay cannot run the action twice. Otherwise the pending challenge
-    /// for the action is returned, or a new one issued, so resending a paused
-    /// action does not mint challenges without bound.
-    pub(crate) fn resolve_step_up(&mut self, attempt: StepUpAttempt<'_>) -> StepUpResolution {
-        let StepUpAttempt {
-            session_hash,
-            envelope,
-            enforce,
-            now,
-            action,
-            proof,
-            issue,
-        } = attempt;
-        const HELD: StepUpResolution = StepUpResolution::Held { challenge: None };
-        self.prune_stale_sessions_if_needed(now);
-        let ledger = if enforce {
-            &mut self.step_up
-        } else {
-            &mut self.shadow_step_up
-        };
-        // A write that brings nothing and is owed nothing leaves no record.
-        let writes = proof.is_some() || (action.is_some() && issue);
-        if !writes && !ledger.sessions.contains_key(session_hash) {
-            return HELD;
-        }
-        let state = ledger.sessions.entry(session_hash.to_string()).or_default();
-        state.drop_expired(now);
-
-        let Some(action) = action else {
-            let Some(proof) = proof else {
-                return HELD;
-            };
-            let spent = proof
-                .challenge
-                .as_deref()
-                .is_some_and(|id| state.was_consumed(id));
-            if spent {
-                return HELD;
-            }
-            state.touched = now;
-            state.prove(proof, now);
-            return StepUpResolution::Passed;
-        };
-
-        let pending_at = state.pending.iter().position(|c| c.action == action);
-        if let (Some(at), Some(proof)) = (pending_at, proof) {
-            if proof.challenge.as_deref() == Some(state.pending[at].id.as_str()) {
-                if let Some(answered) = state.pending.remove(at) {
-                    if state.consumed.len() >= MAX_PENDING_STEP_UP_CHALLENGES {
-                        state.consumed.pop_front();
-                    }
-                    let forget_at = proof.exp as f64 + STEP_UP_CHALLENGE_SLACK_SECONDS;
-                    state.consumed.push_back((answered.id, forget_at));
-                }
-                state.touched = now;
-                // The person was verifiably present for this action, so the
-                // proof also starts the low-impact grace window.
-                state.prove(proof, now);
-                return StepUpResolution::Passed;
-            }
-        }
-        if let Some(at) = pending_at {
-            return StepUpResolution::Held {
-                challenge: Some(state.pending[at].id.clone()),
-            };
-        }
-        if !issue {
-            return HELD;
-        }
-        ledger.issued = ledger.issued.wrapping_add(1);
-        let id = sha256_hex(
-            format!(
-                "friendorfoe-step-up-challenge\n{session_hash}\n{action}\n{:.3}\n{}",
-                now, ledger.issued
-            )
-            .as_bytes(),
-        );
-        if state.pending.len() >= MAX_PENDING_STEP_UP_CHALLENGES {
-            state.pending.pop_front();
-        }
-        let max_age = envelope
-            .step_up_proof_max_age_seconds
-            .min(MAX_STEP_UP_PROOF_MAX_AGE_SECONDS) as f64;
-        state.pending.push_back(PendingChallenge {
-            id: id.clone(),
-            action: action.to_string(),
-            expires_at: now + max_age + STEP_UP_CHALLENGE_SLACK_SECONDS,
-        });
-        state.touched = now;
-        StepUpResolution::Held {
-            challenge: Some(id),
-        }
     }
 
     /// Apply one detection to the ledger `charge` names and return the score

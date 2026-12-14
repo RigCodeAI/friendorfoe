@@ -10,7 +10,7 @@
 //! layers alone and the whole pipeline, each in `Mode::Observe` and
 //! `Mode::Enforce`. A session counts as flagged when the engine would have
 //! refused or diverted at least one of its requests. The trace format and the
-//! meaning of each column are described in `behavior-bench/README.md`.
+//! meaning of each column are described in `behavior-bench/REPLAY.md`.
 //!
 //! Options:
 //!

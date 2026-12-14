@@ -1,9 +1,8 @@
-# friendorfoe for Node.js
+# FriendOrFoe for Node.js
 
-Judge callers by what they do, whether human or agent. This package runs the
-[friendorfoe](https://github.com/RigCodeAI/friendorfoe) detection engine inside
-your Node.js process: you show it each request and the response that came
-back, and it returns findings. It performs no I/O of its own.
+Check a request before calling your handler and the response before sending
+it. [FriendOrFoe](https://github.com/RigCodeAI/friendorfoe) runs in your
+Node.js process and performs no I/O.
 
 ```bash
 npm install @rigcodeai/friendorfoe
@@ -14,13 +13,12 @@ Windows on x64. Node.js 18 or later. TypeScript types are included.
 
 ## Try it
 
-After installation the example runs locally with no account or key. A
-name-only policy includes built-in request and response checks. The
-detector **enforces by default**. Start in observe mode as shown here.
-Version 0.6.0 removes the implicit three-row response cap.
-Set `default_max_rows` for a policy-wide
-fallback or `max_rows` for a specific principal. Test real response sizes
-before enabling enforcement.
+The same request below runs twice. Observe mode reports a finding and
+allows the request. Enforce mode refuses it. **Enforce is the default.**
+Select observe mode explicitly when connecting a live service.
+
+Version 0.6.0 removes the implicit three-row response cap. Use
+`default_max_rows` for a policy-wide limit or `max_rows` for a principal.
 
 See the [runnable Express app](https://github.com/RigCodeAI/friendorfoe/tree/main/integrations/express)
 for an application policy, test requests and expected findings.
