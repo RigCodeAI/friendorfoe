@@ -72,6 +72,19 @@ the exact traffic and labels files. Retain copies of the hashes independently.
 Only attest to independence for a real blind study.
 
 ```sh
+python3 study.py preflight ../external/pilot "$PLAN_SHA256"
+```
+
+Preflight checks the frozen inputs, compiles the adapter and verifies both policies
+without sending any exchanges to the detector. It creates no receipt. It counts
+a campaign once, reports missing cohorts and checks whether even perfect
+outcomes could clear the confidence and request-count gates. `possible` is
+only a sample-size check. Repeated operators, workers and correlated tasks
+can invalidate independence. Never select cases based on detector output.
+
+When the preregistered stopping rule is met, score once.
+
+```sh
 python3 study.py score ../external/pilot "$PLAN_SHA256"
 ```
 
@@ -90,9 +103,10 @@ Do not infer that every later recorded action would have been prevented.
 The evaluator uses test cryptography and unanswered approvals.
 
 Read the [cohort targets](README.md#scoring-and-targets), confidence bounds,
-paired changes, timing, legitimate refusals and prompt counts together.
+paired changes, p50/p95/p99 engine timing, legitimate refusals and prompt counts together.
 Projected precision assumes the registered hostile fraction of scoring
 units (one hostile swarm counts once). Empty groups stay unmeasured.
-A successful command means the report was written. Inspect each target
+The current report also gates automation using agent and human credentials separately.
+A successful scoring command means the report was written. Inspect each target
 before drawing conclusions. Report failures and preserve new cases for
 a future study after changing a policy.

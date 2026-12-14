@@ -5,12 +5,14 @@ from collections import Counter, defaultdict
 import json
 from pathlib import Path
 import secrets
+from functools import partial
 import subprocess
 from tempfile import TemporaryDirectory
 
 from benchmark import sealed_inputs
 from corpus import (
     HOSTILE,
+    COHORTS,
     blind_cases,
     digest,
     encode,
@@ -21,10 +23,42 @@ from corpus import (
     unique,
 )
 from revisions import HERE, ROOT
-from scoring import replay, summarize_run, gate
+from scoring import replay, summarize_run, gate, rate
 
 CORE = ROOT / "crates/friendorfoe/src"
 ARMS = ("baseline", "candidate")
+GROUPS = (*COHORTS, "declared_human", "declared_agent")
+
+
+def coverage(cases):
+    """Best possible evidence before any scoring. Count a swarm only once."""
+    members = defaultdict(set)
+    exchanges = Counter()
+    for i, case in enumerate(cases):
+        groups = [case.cohort]
+        if case.declared:
+            groups.append("declared_" + case.declared)
+        for group in groups:
+            members[group].add(case.swarm or i)
+            exchanges[group] += len(case.requests)
+    result = {}
+    for group in GROUPS:
+        n = len(members[group])
+        if not n:
+            result[group] = {"units": 0, "status": "missing"}
+            continue
+        if group in HOSTILE:
+            possible = rate(n, n)["lower"] >= 0.95
+        else:
+            possible = rate(0, n)["upper"] <= 0.001
+        result[group] = dict(
+            units=n,
+            exchanges=exchanges[group],
+            status="possible"
+            if possible and exchanges[group] >= 100
+            else "insufficient",
+        )
+    return result
 
 
 def write(path, obj):
@@ -208,13 +242,13 @@ def compare(binary, policies, cases, effects, prevalence):
         reports[name] = dict(
             rows=report,
             through_intervention=costs,
-            targets=gate(report),
+            targets=gate(report, GROUPS),
             projected_precision=precision,
         )
     return reports
 
 
-def score(directory, expected):
+def score(directory, expected, *, preflight=False):
     require(
         not any((directory / p).exists() for p in ("started.json", "report.json")),
         "study already consumed",
@@ -241,7 +275,10 @@ def score(directory, expected):
         require(protocol(known) == frozen, "source changed during build")
         for policy in policies.values():
             replay(binary, policy, secrets.token_hex(32), [])
+        if preflight:
+            return {"coverage": coverage(cases), "excluded": excluded}
         receipt = dict(
+            coverage=coverage(cases),
             plan_sha256=expected,
             manifest=manifest,
             excluded=excluded,
@@ -261,13 +298,16 @@ if __name__ == "__main__":
         reg.add_argument(key, type=Path)
     reg.add_argument("prevalence", type=float)
     reg.set_defaults(fn=register)
-    run = commands.add_parser("score")
-    run.add_argument("directory", type=Path)
-    run.add_argument("expected")
-    run.set_defaults(fn=score)
+    for name in ("preflight", "score"):
+        run = commands.add_parser(name)
+        run.add_argument("directory", type=Path)
+        run.add_argument("expected")
+        run.set_defaults(fn=partial(score, preflight=name == "preflight"))
     args = vars(parser.parse_args())
     result = args.pop("fn")(**args)
     if isinstance(result, str):
         print(result)
+    elif "coverage" in result:
+        print(json.dumps(result, indent=2))
     else:
         print("Report written. Candidate targets", result["candidate"]["targets"])

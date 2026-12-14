@@ -131,9 +131,12 @@ def summarize_run(results, times, previous, baseline, cases):
     return report
 
 
-def gate(report):
+def gate(report, cohorts=COHORTS):
     checks = {}
-    for name in COHORTS:
+    for name in cohorts:
+        if name not in report:
+            checks[name] = "missing"
+            continue
         row = report[name]
         if not row["units"]:
             checks[name] = "missing"
