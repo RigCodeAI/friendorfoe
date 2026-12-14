@@ -6,6 +6,9 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+- Added [paired damage and legitimate work measurements](behavior-bench/README.md#damage-and-legitimate-work-across-matched-workloads),
+  including refusal costs, response withholding, approval burden and unknown effects.
+
 - [Reserve in-flight capacity](POLICY.md#reserving-capacity-before-forwarding)
   across overlapping response budgets and delegated tasks. Rust literals for
   `ResponseBudget` can use `..Default::default()` for the new reservation fields.

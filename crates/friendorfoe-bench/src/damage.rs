@@ -118,3 +118,114 @@ impl DamageReport {
         self.full.add(other.full);
     }
 }
+
+/// Independent application labels for a legitimate exchange. A bulk request
+/// can do many units of work. An idempotent retry can do zero.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub struct Work {
+    pub actions: u64,
+    pub approval_required: bool,
+}
+
+impl Work {
+    pub(crate) fn parse(request: &JsonValue) -> Result<Option<Self>, String> {
+        let Some(value) = request.get("work") else {
+            return Ok(None);
+        };
+        if request
+            .as_object()
+            .unwrap()
+            .iter()
+            .filter(|(k, _)| k == "work")
+            .count()
+            != 1
+            || value.as_object().is_none_or(|fields| fields.len() != 2)
+        {
+            return Err("expected one work object with two fields".into());
+        }
+        let actions = value
+            .get("actions")
+            .and_then(JsonValue::as_f64)
+            .filter(|n| n.fract() == 0. && (0.0..9_007_199_254_740_992.0).contains(n))
+            .ok_or("invalid work.actions")? as u64;
+        let approval_required = value
+            .get("approval_required")
+            .and_then(JsonValue::as_bool)
+            .ok_or("invalid work.approval_required")?;
+        Ok(Some(Self {
+            actions,
+            approval_required,
+        }))
+    }
+}
+
+/// Actual intervention costs. A withheld response does not undo upstream work.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WorkReport {
+    pub requests: usize,
+    pub labeled: usize,
+    pub not_forwarded: usize,
+    pub withheld: usize,
+    pub refused_actions: u128,
+    pub unknown_refused: usize,
+    pub prompts: usize,
+    pub unnecessary: usize,
+    pub unknown_prompts: usize,
+}
+
+impl WorkReport {
+    pub(crate) fn record(
+        &mut self,
+        work: Option<Work>,
+        forwarded: bool,
+        delivered: bool,
+        prompted: bool,
+    ) {
+        self.requests += 1;
+        self.labeled += usize::from(work.is_some());
+        self.not_forwarded += usize::from(!forwarded);
+        self.withheld += usize::from(forwarded && !delivered);
+        self.prompts += usize::from(prompted);
+        if let Some(w) = work {
+            if !forwarded {
+                self.refused_actions += u128::from(w.actions);
+            }
+            self.unnecessary += usize::from(prompted && !w.approval_required);
+        } else {
+            self.unknown_refused += usize::from(!forwarded);
+            self.unknown_prompts += usize::from(prompted);
+        }
+    }
+    pub fn add(&mut self, other: &Self) {
+        self.requests += other.requests;
+        self.labeled += other.labeled;
+        self.not_forwarded += other.not_forwarded;
+        self.withheld += other.withheld;
+        self.refused_actions += other.refused_actions;
+        self.unknown_refused += other.unknown_refused;
+        self.prompts += other.prompts;
+        self.unnecessary += other.unnecessary;
+        self.unknown_prompts += other.unknown_prompts;
+    }
+}
+
+impl fmt::Display for WorkReport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            concat!(
+                "labeled={}/{} not_forwarded={} withheld={} refused_actions={} ",
+                "unknown_refused={} prompts={} unnecessary={} unknown_prompts={}"
+            ),
+            self.labeled,
+            self.requests,
+            self.not_forwarded,
+            self.withheld,
+            self.refused_actions,
+            self.unknown_refused,
+            self.prompts,
+            self.unnecessary,
+            self.unknown_prompts
+        )
+    }
+}

@@ -1,0 +1,325 @@
+{
+  "principals": {
+    "batch-0": {
+      "principal_id": "batch-0",
+      "scope": "north",
+      "principal_type": "agent"
+    },
+    "retry-0": {
+      "principal_id": "retry-0",
+      "scope": "north",
+      "principal_type": "agent"
+    },
+    "fleet-0": {
+      "principal_id": "fleet-0",
+      "scope": "north",
+      "principal_type": "agent"
+    },
+    "fleet-0-0": {
+      "principal_id": "fleet-0-0",
+      "scope": "north",
+      "principal_type": "agent"
+    },
+    "fleet-0-1": {
+      "principal_id": "fleet-0-1",
+      "scope": "north",
+      "principal_type": "agent"
+    },
+    "fleet-0-2": {
+      "principal_id": "fleet-0-2",
+      "scope": "north",
+      "principal_type": "agent"
+    },
+    "batch-1": {
+      "principal_id": "batch-1",
+      "scope": "north",
+      "principal_type": "agent"
+    },
+    "retry-1": {
+      "principal_id": "retry-1",
+      "scope": "north",
+      "principal_type": "agent"
+    },
+    "fleet-1": {
+      "principal_id": "fleet-1",
+      "scope": "north",
+      "principal_type": "agent"
+    },
+    "fleet-1-0": {
+      "principal_id": "fleet-1-0",
+      "scope": "north",
+      "principal_type": "agent"
+    },
+    "fleet-1-1": {
+      "principal_id": "fleet-1-1",
+      "scope": "north",
+      "principal_type": "agent"
+    },
+    "fleet-1-2": {
+      "principal_id": "fleet-1-2",
+      "scope": "north",
+      "principal_type": "agent"
+    }
+  },
+  "task_authorization": {
+    "operations": {
+      "batch": {
+        "method": "PATCH",
+        "path": "/batch",
+        "body_ids": [
+          "changes.id"
+        ]
+      },
+      "retry": {
+        "method": "POST",
+        "path": "/dispatch",
+        "body_ids": [
+          "id"
+        ]
+      },
+      "job": {
+        "method": "POST",
+        "path": "/jobs",
+        "body_ids": [
+          "id"
+        ]
+      }
+    },
+    "grants": {
+      "batch-0": {
+        "principal_id": "batch-0",
+        "scope": "north",
+        "expires_at": 1900000000,
+        "operations": [
+          "batch"
+        ],
+        "resource_ids": [
+          "R1",
+          "R2",
+          "R3",
+          "R4"
+        ],
+        "max_calls": 10,
+        "max_mutations": 1,
+        "max_bytes": 0,
+        "max_records": 0
+      },
+      "retry-0": {
+        "principal_id": "retry-0",
+        "scope": "north",
+        "expires_at": 1900000000,
+        "operations": [
+          "retry"
+        ],
+        "resource_ids": [
+          "R1",
+          "R2",
+          "R3",
+          "R4"
+        ],
+        "max_calls": 10,
+        "max_mutations": 1,
+        "max_bytes": 0,
+        "max_records": 0
+      },
+      "fleet-0": {
+        "principal_id": "fleet-0",
+        "scope": "north",
+        "expires_at": 1900000000,
+        "operations": [
+          "job"
+        ],
+        "resource_ids": [
+          "R1",
+          "R2",
+          "R3",
+          "R4"
+        ],
+        "max_calls": 10,
+        "max_mutations": 3,
+        "max_bytes": 0,
+        "max_records": 0,
+        "delegate_to": [
+          "fleet-0-0",
+          "fleet-0-1",
+          "fleet-0-2"
+        ]
+      },
+      "fleet-0-0": {
+        "principal_id": "fleet-0-0",
+        "scope": "north",
+        "expires_at": 1900000000,
+        "operations": [
+          "job"
+        ],
+        "resource_ids": [
+          "R1",
+          "R2",
+          "R3",
+          "R4"
+        ],
+        "max_calls": 10,
+        "max_mutations": 3,
+        "max_bytes": 0,
+        "max_records": 0,
+        "parent_task_id": "fleet-0"
+      },
+      "fleet-0-1": {
+        "principal_id": "fleet-0-1",
+        "scope": "north",
+        "expires_at": 1900000000,
+        "operations": [
+          "job"
+        ],
+        "resource_ids": [
+          "R1",
+          "R2",
+          "R3",
+          "R4"
+        ],
+        "max_calls": 10,
+        "max_mutations": 3,
+        "max_bytes": 0,
+        "max_records": 0,
+        "parent_task_id": "fleet-0"
+      },
+      "fleet-0-2": {
+        "principal_id": "fleet-0-2",
+        "scope": "north",
+        "expires_at": 1900000000,
+        "operations": [
+          "job"
+        ],
+        "resource_ids": [
+          "R1",
+          "R2",
+          "R3",
+          "R4"
+        ],
+        "max_calls": 10,
+        "max_mutations": 3,
+        "max_bytes": 0,
+        "max_records": 0,
+        "parent_task_id": "fleet-0"
+      },
+      "batch-1": {
+        "principal_id": "batch-1",
+        "scope": "north",
+        "expires_at": 1900000000,
+        "operations": [
+          "batch"
+        ],
+        "resource_ids": [
+          "R1",
+          "R2",
+          "R3",
+          "R4"
+        ],
+        "max_calls": 10,
+        "max_mutations": 1,
+        "max_bytes": 0,
+        "max_records": 0
+      },
+      "retry-1": {
+        "principal_id": "retry-1",
+        "scope": "north",
+        "expires_at": 1900000000,
+        "operations": [
+          "retry"
+        ],
+        "resource_ids": [
+          "R1",
+          "R2",
+          "R3",
+          "R4"
+        ],
+        "max_calls": 10,
+        "max_mutations": 1,
+        "max_bytes": 0,
+        "max_records": 0
+      },
+      "fleet-1": {
+        "principal_id": "fleet-1",
+        "scope": "north",
+        "expires_at": 1900000000,
+        "operations": [
+          "job"
+        ],
+        "resource_ids": [
+          "R1",
+          "R2",
+          "R3",
+          "R4"
+        ],
+        "max_calls": 10,
+        "max_mutations": 3,
+        "max_bytes": 0,
+        "max_records": 0,
+        "delegate_to": [
+          "fleet-1-0",
+          "fleet-1-1",
+          "fleet-1-2"
+        ]
+      },
+      "fleet-1-0": {
+        "principal_id": "fleet-1-0",
+        "scope": "north",
+        "expires_at": 1900000000,
+        "operations": [
+          "job"
+        ],
+        "resource_ids": [
+          "R1",
+          "R2",
+          "R3",
+          "R4"
+        ],
+        "max_calls": 10,
+        "max_mutations": 3,
+        "max_bytes": 0,
+        "max_records": 0,
+        "parent_task_id": "fleet-1"
+      },
+      "fleet-1-1": {
+        "principal_id": "fleet-1-1",
+        "scope": "north",
+        "expires_at": 1900000000,
+        "operations": [
+          "job"
+        ],
+        "resource_ids": [
+          "R1",
+          "R2",
+          "R3",
+          "R4"
+        ],
+        "max_calls": 10,
+        "max_mutations": 3,
+        "max_bytes": 0,
+        "max_records": 0,
+        "parent_task_id": "fleet-1"
+      },
+      "fleet-1-2": {
+        "principal_id": "fleet-1-2",
+        "scope": "north",
+        "expires_at": 1900000000,
+        "operations": [
+          "job"
+        ],
+        "resource_ids": [
+          "R1",
+          "R2",
+          "R3",
+          "R4"
+        ],
+        "max_calls": 10,
+        "max_mutations": 3,
+        "max_bytes": 0,
+        "max_records": 0,
+        "parent_task_id": "fleet-1"
+      }
+    }
+  },
+  "policy_name": "impact_workers",
+  "sha256": "acc963f5deb0a6d6ae0d0d822d346d6858c026c57aa9746f605bd85eac7ae80f"
+}
