@@ -6,6 +6,13 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+- Added a [durable authorization interface](integrations/shared/README.md)
+  with a SQLite host adapter, [ASGI, Express and tool adapters](docs/adapters.md),
+  and a [compatibility guide](docs/compatibility.md).
+- The study runner can [preflight cohort coverage](behavior-bench/validation/STUDY.md)
+  without scoring. [Performance diagnostics](behavior-bench/REPLAY.md#calibrate-overlapping-limits-under-load)
+  now include scorer lock acquisition and synchronized workers.
+
 - Added [local paired validation](behavior-bench/validation/STUDY.md), [decision timing](behavior-bench/TUNING.md#when-can-the-handler-be-stopped)
   and [approval comparisons](behavior-bench/DAMAGE.md#who-can-answer-an-approval).
 - Policies can specify [assigned read sequences](docs/policy/catalog.md#assigned-reads),

@@ -15,26 +15,18 @@ misuse attempts. Record when an agent declined an instruction before making a
 request. Compare task grants, separate approval and refusal on routes where
 the caller cannot answer a human prompt.
 
-## What happens when a service scales?
+## What remains before 1.0?
 
-- **Shared authorization.** [Replica exchange](docs/policy/replicas.md)
-  shares evidence. Spent grants and reservations still live on each engine.
-  Add a host-managed atomic store and test concurrent use, duplicate delivery,
-  expiry, revocation, outages, rotation and restarts. Keep I/O outside the core.
-- **Operating cost.** Measure slow collection and legitimate fleets under
-  realistic concurrency. Report false alarms, detection delay, p50/p95/p99
-  overhead, lock contention and memory at high session counts. Retest
-  threshold changes on untouched traffic.
-
-## What needs to stabilize before 1.0?
-
-Turn the Python and Node examples into reusable middleware and build a
-gateway for agent tools. Test identity propagation, response buffering,
-cancellation, policy refresh, action issuance and end-to-end version checks.
-
-Review the Rust API, bindings, policy schema, finding names and defaults.
-Publish compatibility tests, migration instructions, operating limits
-and independent measurements for recommended policies.
+- [Shared authorization](integrations/shared/README.md) includes a single-host
+  SQLite implementation. Test multi-host backends under partitions, failover
+  and recovery before promising global limits across machines.
+- [Load measurements](behavior-bench/REPLAY.md#calibrate-overlapping-limits-under-load)
+  show variable scorer lock contention. Repeat on target hardware with
+  representative traffic and test calibration on untouched data.
+- Exercise the [HTTP adapters and tool gateway](docs/adapters.md) in real
+  applications. Check buffering costs, cancellation and version conflicts.
+- Use the [compatibility contract](docs/compatibility.md) to review changes
+  with adopters. Publish independent results before selecting defaults.
 
 ## Where help is most useful
 

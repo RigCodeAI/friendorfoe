@@ -372,3 +372,23 @@ def test_readme_quick_start_and_buffered_wrapper_run():
 
     assert run("Try it").endswith("False sql_injection")
     assert run("Use") == "(200, b'[]')"
+
+
+def test_published_contract():
+    fixture = json.loads((FIXTURES / "contract-v060.json").read_text())
+    for case in fixture["cases"]:
+        detector = Detector(json.dumps(fixture["policy"]))
+        assert detector.mode == "enforce"
+        assert detector.policy_sha256 == fixture["policy"]["sha256"]
+        with detector.check_request(
+            "GET", "/orders", query=case["query"], headers={"X-Client-Cert": "A"}
+        ) as check:
+            assert check.principal_id == "alice"
+            phase, hit = "request", check.blocking
+            if not hit:
+                phase = "response"
+                hit = check.check_response(200, case["response"].encode()).blocking
+            decision = "allow"
+            if hit:
+                decision = f"{phase} {hit.layer} {hit.disposition} {hit.reason}"
+            assert decision == case["decision"]
