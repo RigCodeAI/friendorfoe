@@ -34,13 +34,16 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
-use crate::baseline::{estimate_response_rows, BaselineLearner, Exchange, ShadowVerdictKind};
+use crate::baseline::{
+    estimate_response_rows, BaselineLearner, Exchange as BaselineExchange, ShadowVerdictKind,
+};
 use crate::breadcrumb::{
     self, DecoyFactory, MirrorDecoys, SessionCanaryConfig, SessionCanaryTracker,
     DEFAULT_MAX_SESSION_CANARIES,
 };
 use crate::clock::{Clock, SharedClock, SystemClock};
 use crate::crypto::CryptoProvider;
+use crate::exchange::{Batch, Event, Exchange, ExchangeConfig, ExchangeError, Receipt};
 use crate::grpc_ws;
 use crate::invariants::{
     check_jwt_capabilities, check_request_invariants_with_policy, form_url_decode, get_header_ci,
@@ -869,6 +872,7 @@ fn parse_request_body(headers: &[(String, String)], body: &[u8]) -> Option<JsonV
 
 /// The detection pipeline and all of its state.
 pub struct Engine {
+    exchange: Option<Arc<Exchange>>,
     policy: RwLock<PolicyConfig>,
     custom_layers: Vec<Arc<dyn CustomLayer>>,
     crypto: Arc<dyn CryptoProvider>,
@@ -998,6 +1002,7 @@ impl Engine {
     ) -> Self {
         let clock = SharedClock::new(clock);
         Self {
+            exchange: None,
             policy: RwLock::new(policy),
             custom_layers: Vec::new(),
             crypto,
@@ -1037,14 +1042,83 @@ impl Engine {
             .unwrap_or_else(PoisonError::into_inner) = secret.to_vec();
     }
 
+    /// Enable authenticated state exchange on a fresh engine before the first
+    /// request. Use a new engine and generation when changing the policy.
+    pub fn enable_exchange(&mut self, config: ExchangeConfig) -> Result<(), ExchangeError> {
+        if self.exchange.is_some() {
+            return Err(ExchangeError::InvalidConfig);
+        }
+        let exchange = Arc::new(Exchange::new(config, &self.policy(), self.crypto.clone())?);
+        self.scorer().exchange = Some(exchange.clone());
+        self.exchange = Some(exchange);
+        Ok(())
+    }
+
+    /// Take ownership of queued frames. Deliver each to every other trusted
+    /// replica, in order, retaining copies on the host until acknowledged.
+    pub fn drain_exchange(&self) -> Result<Batch, ExchangeError> {
+        self.exchange
+            .as_ref()
+            .ok_or(ExchangeError::Disabled)?
+            .drain()
+    }
+
+    /// Import one authenticated frame for the specified mode. Independent
+    /// nodes do not coordinate simultaneous admissions through this API.
+    pub fn apply_exchange(&self, frame: &[u8], mode: Mode) -> Result<Receipt, ExchangeError> {
+        let policy = self.policy();
+        let exchange = self.exchange.as_ref().ok_or(ExchangeError::Disabled)?;
+        let now = self.clock.now_unix_secs();
+        let enforce = mode == Mode::Enforce;
+        exchange.receive(frame, mode, now, |event, at| {
+            match event {
+                Event::Score(id, points, until) => self
+                    .scorer()
+                    .merge_remote(id, points, until, enforce, at, now),
+                Event::Partition(key, denied) => {
+                    let rule = policy
+                        .coordinated_reads
+                        .as_ref()
+                        .ok_or(ExchangeError::InvalidFrame)?;
+                    if now - at > rule.window_seconds as f64 {
+                        return Err(ExchangeError::Expired);
+                    }
+                    self.coordination
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .merge(key, rule, enforce, at, now, denied);
+                }
+                Event::Campaign(key, step) => {
+                    let rule = policy
+                        .campaign
+                        .as_ref()
+                        .ok_or(ExchangeError::InvalidFrame)?;
+                    if !rule.accepts(step, now - at) {
+                        return Err(ExchangeError::Expired);
+                    }
+                    self.campaign[usize::from(enforce)]
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .check_key(rule, key, step, at, true);
+                }
+            }
+            Ok(())
+        })
+    }
+
     /// The active policy. Hold the guard briefly: replacing the policy waits on it.
     pub fn policy(&self) -> RwLockReadGuard<'_, PolicyConfig> {
         self.policy.read().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Mutable access to the active policy, for in-place adjustments.
+    /// Obtaining a mutable guard disables exchange for this engine.
     pub fn policy_mut(&self) -> RwLockWriteGuard<'_, PolicyConfig> {
-        self.policy.write().unwrap_or_else(PoisonError::into_inner)
+        let policy = self.policy.write().unwrap_or_else(PoisonError::into_inner);
+        if let Some(exchange) = &self.exchange {
+            exchange.disable();
+        }
+        policy
     }
 
     /// Swap in a new policy and clear the read and response histories. Identity and
@@ -2031,7 +2105,17 @@ impl Engine {
         let mut tracker = self.campaign[usize::from(ctx.enforcing())]
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let hit = tracker.check(rule, who, &resource, step, self.clock.now_unix_secs())?;
+        let now = self.clock.now_unix_secs();
+        let hit = if let Some(exchange) = &self.exchange {
+            let key = exchange.read_key(who, &resource);
+            let result = tracker.check_key(rule, key, step, now, false);
+            if result.is_none() {
+                exchange.campaign(ctx.enforcing(), now, key, step);
+            }
+            result
+        } else {
+            tracker.check(rule, who, &resource, step, now)
+        }?;
         let mut finding = Finding::new(
             Layer::Campaign,
             Disposition::Deny,
@@ -2115,8 +2199,16 @@ impl Engine {
             }
             false
         });
-        let evidence =
-            tracker.admit_with_check(principal, &resource, rule, ctx.enforcing(), now, check)?;
+        let evidence = if let Some(exchange) = &self.exchange {
+            let key = exchange.read_key(principal, &resource);
+            let result = tracker.admit_key(key, rule, ctx.enforcing(), now, check);
+            if boundary_score.is_none() {
+                exchange.partition(ctx.enforcing(), now, key, result.is_some());
+            }
+            result
+        } else {
+            tracker.admit_with_check(principal, &resource, rule, ctx.enforcing(), now, check)
+        }?;
         let mut finding = if let Some(score) = boundary_score {
             let mut hit = Finding::new(
                 Layer::Coordination,
@@ -3029,7 +3121,7 @@ impl Engine {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .observe(
-                &Exchange {
+                &BaselineExchange {
                     session_hash: &ctx.session_hash,
                     method: req.method,
                     path: req.path,

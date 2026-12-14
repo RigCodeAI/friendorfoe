@@ -6,6 +6,11 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+- Added optional authenticated state exchange to the Rust engine and
+  facade. Hosts transport bounded event batches for session scores,
+  sticky diversions, coordinated reads and campaign steps. Existing
+  policies and default deployments require no changes.
+
 - Added optional `independent_evidence` for cross-layer session scoring.
   The engine and Rust facade expose category contributions. A partitioned
   read at the shared limit can now be diverted when other evidence agrees.

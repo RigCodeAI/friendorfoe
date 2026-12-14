@@ -470,6 +470,35 @@ after a successful search. The candidate was tuned on these recordings.
 Independent accuracy, real upstream time saved and production processing
 latency remain unmeasured.
 
+### Three-replica replay
+
+Run from the repository root.
+
+```sh
+cargo test -p friendorfoe-bench --lib three_replicas
+cargo test -p friendorfoe-bench --test exchange
+cargo test -p friendorfoe-facade --test facade verified_detectors
+```
+
+The test schedules each fixture by recorded arrival time and assigns
+session index modulo three to three independent engines. It compares
+disconnected replicas, authenticated exchange after every request, and
+one shared engine. The comparison checks every session outcome, including
+first flag, timing, reasons and holds, in all four replay views.
+
+| Scripted group | Disconnected hostile flags | With exchange | Shared engine | Legitimate flags with exchange |
+|---|---:|---:|---:|---:|
+| Partitioned reads | 0/3 | 3/3 | 3/3 | 0/9 |
+| Overlapping campaigns | 0/6 | 2/6 | 2/6 | 0/12 |
+| Independent evidence | 0/3 | 1/3 | 1/3 | 0/8 |
+
+These are existing constructed scenarios with immediate ordered delivery.
+The partitioned group keeps making requests after its first refusal.
+The replay checks parity under those conditions. It does not measure
+network delay, simultaneous admission, production accuracy or global
+quota enforcement. Separate tests cover tampering, delayed and duplicate
+delivery, sequence gaps, lifecycle, mode separation and capacity.
+
 ### Independent evidence replay
 
 The [policy](analysis/independent_evidence.json) and [36 scripted

@@ -814,3 +814,48 @@ fn independent_evidence_is_explainable_by_bound_session() {
         assert_eq!(check.allowed(), mode == Mode::Observe);
     }
 }
+
+#[test]
+fn verified_detectors_exchange_session_evidence_in_their_own_mode() {
+    use friendorfoe_facade::{ExchangeConfig, ExchangeError};
+    let mut key = [0u8; 32];
+    getrandom::fill(&mut key).unwrap();
+    let build = |mode, sender| {
+        let raw = include_str!("../../../behavior-bench/analysis/independent_evidence.json");
+        let policy = seal_policy(raw, Some(FLEET_SECRET)).unwrap();
+        let mut d = Detector::from_policy_json(
+            &policy,
+            Options {
+                mode,
+                policy_hmac_secret: Some(FLEET_SECRET.into()),
+                ..Options::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(d.drain_exchange().unwrap_err(), ExchangeError::Disabled);
+        d.enable_exchange(ExchangeConfig {
+            sender,
+            key,
+            generation: 1,
+        })
+        .unwrap();
+        d
+    };
+    let a = build(Mode::Enforce, 1);
+    let b = build(Mode::Enforce, 2);
+    let c = build(Mode::Observe, 3);
+    let mut request = Request::new("GET", "/units/U-1-0/status");
+    request
+        .headers
+        .push(("X-Client-Cert".into(), "CERT-COMBINED-1".into()));
+    let check = a.check_request(request);
+    assert!(!check.allowed());
+    let batch = a.drain_exchange().unwrap();
+    assert_eq!(batch.frames.len(), 1);
+    let frame = &batch.frames[0];
+    assert_eq!(c.apply_exchange(frame), Err(ExchangeError::WrongMode));
+    assert_eq!(b.apply_exchange(frame).unwrap().sequence, 1);
+    assert_eq!(b.session_evidence(&check.session).authorization, 40);
+    assert_eq!(b.apply_exchange(frame), Err(ExchangeError::Replay));
+    assert!(b.drain_exchange().unwrap().frames.is_empty());
+}
