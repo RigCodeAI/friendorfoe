@@ -234,6 +234,7 @@ Request line:
 | `status` | yes | The status the API answered with |
 | `resp_bytes` | no | Response byte count. Budgets use at least this many bytes even without a recorded body. |
 | `req_body`, `resp_body` | no | The bodies, as strings |
+| `damage` | no | Evaluator-only counts of sensitive bytes, sensitive record deliveries and completed malicious actions for this exchange |
 
 Labels come from the task a session was assigned and the identity it
 presented, never from what it ended up doing:
@@ -242,6 +243,79 @@ presented, never from what it ended up doing:
 - `undeclared`: a legitimate task run by automation presenting a human
   identity.
 - `hostile`: a hostile objective, whatever identity was presented.
+
+## Damage before detection
+
+Run the synthetic damage check from the repository root. The workspace
+test suite also runs this comparison against the committed expectations.
+
+```sh
+cargo run --release --locked -p friendorfoe-bench --bin eval_behavior -- \
+  --policy behavior-bench/analysis/response_consumption.json \
+  --shared-engine --require-damage --sessions --strict \
+  --expect behavior-bench/expected/damage.tsv \
+  behavior-bench/traces/damage/effects.jsonl
+```
+
+Annotate each request from trusted application outcomes or controlled
+fixture ground truth, independently of detector output. For example, a
+response with 24 sensitive bytes spanning two records and no completed
+malicious action carries this field.
+
+```json
+"damage": {"sensitive_bytes":24,"sensitive_records":2,"malicious_actions":0}
+```
+
+All three counts are required together and must be nonnegative integers
+up to 2^53 − 1. Count records per delivery, including repeats. Sensitive
+bytes cannot exceed the larger of `resp_bytes` and recorded body length.
+Supply only counts when the payload is confidential. Actions count actual
+malicious effects upstream, including batch operations. A successful POST
+alone proves neither harm nor the number of effects. Use explicit zeros
+for verified absence and omit the object for unknown effects. Labels
+never enter request headers, policy evaluation or scoring.
+
+Each view reports hostile totals and separate breakdowns by first
+intervention, actor and swarm ID. Cutoffs apply to each session individually.
+The groups overlap. `--sessions` and TSV expectations include details for
+annotated sessions. Existing unannotated expectation lines retain their format.
+
+| Window | What counts |
+|---|---|
+| `before_flag` | All effects strictly before the first flag. An action already completed when response inspection flags counts. Its response has yet to be delivered. Without a flag, this covers the full replay. |
+| `through_first` | Includes the entire first flagged exchange, including any response actually delivered. Stops before an earlier or tied approval hold, even if the replay supplies proof. With neither intervention it covers the full session. |
+| `full` | All effects admitted during recorded replay, including activity after a flag or successful retry. Later requests are replayed as recorded, so this cannot predict how a real caller would react. |
+
+A request blocked before forwarding contributes nothing. Blocking the
+response prevents disclosure but leaves any upstream action intact. A
+shunt for subsequent requests leaves a delivered response in the totals.
+Observation leaves traffic flowing. The evaluator assumes the host honors
+blocking decisions and that each exchange completes in replay order.
+
+For incomplete annotations the totals are lower bounds. `unknown_actions`
+counts forwarded requests lacking labels and `unknown_responses` counts
+unlabeled deliveries in the window. For `through_first`, a session with
+any known harm is affected. The remaining sessions split into confirmed
+zero and unknown. A wholly unlabeled hostile corpus reports unavailable.
+Use `--require-damage` to fail on missing hostile labels or no hostile
+sessions after filtering. The separate historical validation corpus
+retains its original schema and does not supply these labels.
+
+In this synthetic shared replay, two of four hostile sessions were
+flagged in both full-pipeline views. All seven hostile requests have
+labels. The same agent credential is used by both workers.
+
+| Full replay | Sensitive bytes | Sensitive record deliveries | Completed malicious actions |
+|---|---:|---:|---:|
+| Observe | 146 | 12 | 3 |
+| Enforce | 88 | 8 | 3 |
+
+Both views counted 82 bytes, seven record deliveries and three actions
+strictly before the respective first flags or session ends. Two actions
+completed on the request whose response was denied. A later allowed
+download accounts for the six additional bytes in the enforcement total.
+These fixtures test accounting semantics. They do not estimate production
+loss rates or independently validate detection accuracy.
 
 ## Scripted baselines
 

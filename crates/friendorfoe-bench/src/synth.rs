@@ -249,6 +249,7 @@ impl<'f> Recorder<'f> {
             resp_bytes,
             req_body: None,
             resp_body: None,
+            damage: None,
         });
     }
 

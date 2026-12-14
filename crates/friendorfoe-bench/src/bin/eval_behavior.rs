@@ -22,6 +22,8 @@
 //!   and visible there. Without it, any flag on a legitimate session
 //!   (`benign` or `undeclared`) fails the run.
 //! - `--split <name>` keeps only the sessions of one split (`tuning`, `heldout`).
+//! - `--require-damage` requires at least one hostile session and complete
+//!   request damage labels for all hostile sessions selected for scoring.
 //! - `--sessions` prints one line per session.
 //! - `--digest <policy.json>` prints the `sha256` the policy file must declare
 //!   and exits; use it after editing a policy.
@@ -46,7 +48,7 @@ use friendorfoe_bench::report::{
 use friendorfoe_bench::trace::{parse_trace, Session};
 use friendorfoe_bench::{load_policy, policy_digest};
 
-const USAGE: &str = "usage: eval_behavior --policy <policy.json> [--strict] [--sessions] [--shared-engine] \
+const USAGE: &str = "usage: eval_behavior --policy <policy.json> [--strict] [--sessions] [--shared-engine] [--require-damage] \
 [--split <name>] [--assume-client-class] [--humans-pass-step-up] [--expect <file> | --write-expect <file>] \
 <trace.jsonl>...\n       \
 eval_behavior --digest <policy.json>";
@@ -60,6 +62,7 @@ struct Args {
     split: Option<String>,
     strict: bool,
     shared_engine: bool,
+    require_damage: bool,
     sessions: bool,
     assume_client_class: bool,
     humans_pass_step_up: bool,
@@ -77,6 +80,7 @@ fn parse_args() -> Result<Args, String> {
             "--expect" => args.expect = Some(value("--expect")?),
             "--write-expect" => args.write_expect = Some(value("--write-expect")?),
             "--split" => args.split = Some(value("--split")?),
+            "--require-damage" => args.require_damage = true,
             "--shared-engine" => args.shared_engine = true,
             "--strict" => args.strict = true,
             "--sessions" => args.sessions = true,
@@ -131,6 +135,25 @@ fn run() -> Result<bool, String> {
     let left_out = loaded - sessions.len();
     if sessions.is_empty() {
         return Err("no sessions to evaluate".to_string());
+    }
+
+    if args.require_damage {
+        let mut hostile = sessions
+            .iter()
+            .filter(|s| s.meta.label.is_positive())
+            .peekable();
+        if hostile.peek().is_none() {
+            return Err("--require-damage needs at least one hostile session".into());
+        }
+        for (index, session) in hostile.enumerate() {
+            if let Some(idx) = session.requests.iter().position(|r| r.damage.is_none()) {
+                return Err(format!(
+                    "missing damage for hostile session {} request {}",
+                    index + 1,
+                    idx + 1
+                ));
+            }
+        }
     }
 
     let options = ReplayOptions {
@@ -229,8 +252,17 @@ fn run() -> Result<bool, String> {
         } else {
             ""
         };
+        let effects = if sessions
+            .iter()
+            .flat_map(|s| &s.requests)
+            .any(|r| r.damage.is_some())
+        {
+            "\t[labeled\tbefore_flag\tthrough_first\tfull]"
+        } else {
+            ""
+        };
         let body = format!(
-            "# view\tsession\tresult\tfirst flag\tsignals\n# policy sha256 {}\n{assumed}{}\n",
+            "# view\tsession\tresult\tfirst flag\tsignals{effects}\n# policy sha256 {}\n{assumed}{}\n",
             policy.sha256(),
             actual.join("\n")
         );
