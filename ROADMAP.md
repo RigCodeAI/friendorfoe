@@ -1,37 +1,40 @@
 # Roadmap
 
-There are no dates here. friendorfoe is at 0.x and the order below can change.
-Most of the list comes from what the benchmark does not yet show; see
-[What is and is not validated](README.md#what-is-and-is-not-validated).
+## Can an ordinary workload trigger a false alarm?
 
-## Proposed remaining priorities
+We need recordings from real users and automated jobs on a second API.
+The [existing studies](behavior-bench/EVIDENCE.md) use one dispatch service
+and scripted humans. Before scoring new traffic, extend the [blind evaluator](behavior-bench/validation/README.md)
+to compare a frozen candidate with a baseline on the current engine.
+Include [damage and lost work](behavior-bench/DAMAGE.md), detection time,
+errors by caller type and the assumed frequency of abuse. Keep all tuning
+data separate, including cases that informed `candidate_strict_v3.json`.
 
-The [paired write checks](behavior-bench/README.md#matched-write-authorization)
-measure how many actions reached a simulated handler. These are regression
-tests. We still need independent traffic to estimate production performance.
-[Concurrent budget reservations](POLICY.md#reserving-capacity-before-forwarding) now cover workers on one engine. The [expanded benchmark](behavior-bench/README.md#damage-and-legitimate-work-across-matched-workloads) covers matched synthetic workloads. Independent validation is next.
+For compromised agents, compare ordinary tool use with independently assigned
+misuse attempts. Record when an agent declined an instruction before making a
+request. Compare task grants, separate approval and refusal on routes where
+the caller cannot answer a human prompt.
 
-| Priority | Work | What would close it |
-|---|---|---|
-| 22 | Independently validate a frozen policy | Run the [blind protocol](behavior-bench/validation/README.md) once on fresh labeled sessions. Include recorded humans, legitimate automation, a second application and independently authored tasks unseen during tuning. Publish per-class errors, timing, damage and prevalence assumptions. |
-| 23 | Preserve authorization across replicas and restarts | Provide a host-managed atomic store for spent grants and shared reservations. Test duplicate delivery, expiry, revocation, outages, policy rotation and restarts without adding I/O to the core. |
-| 24 | Evaluate compromised agents and delegation | Get enough independently labeled prompt-injection attempts and matched ordinary tool use to measure damage. Compare trusted task grants, independent approvals and refusal on high-impact routes for agents that cannot answer a human prompt. |
-| 25 | Calibrate behavior and measure operating cost | Validate slow collection, legitimate swarms and overlapping windows on realistic workloads. Report detection delay, false alarms, p50/p95/p99 overhead, lock contention and memory at high cardinality. Retest changes on untouched data. |
-| 26 | Ship production integration paths | Turn the Python and Node examples into reusable middleware and add an agent tool gateway. Test identity propagation, buffered responses, cancellation, policy refresh, action issuance and end-to-end version checks. |
-| 27 | Stabilize the 1.0 contract | Review the public Rust API, bindings, policy schema, finding names and defaults. Publish compatibility and migration tests, operational limits and independent evidence for the recommended policies. |
+## What happens when a service scales?
 
-### Evidence still needed
+- **Shared authorization.** [Replica exchange](docs/policy/replicas.md)
+  shares evidence. Spent grants and reservations still live on each engine.
+  Add a host-managed atomic store and test concurrent use, duplicate delivery,
+  expiry, revocation, outages, rotation and restarts. Keep I/O outside the core.
+- **Operating cost.** Measure slow collection and legitimate fleets under
+  realistic concurrency. Report false alarms, detection delay, p50/p95/p99
+  overhead, lock contention and memory at high session counts. Retest
+  threshold changes on untouched traffic.
 
-- The later strict policy in `behavior-bench/analysis/candidate_strict_v3.json`
-  was informed by earlier results. Freeze the candidate and baseline before
-  scoring new cases. Keep any policy selected on those cases out of their
-  held-out comparison.
-- The existing human benchmark sessions are scripted. Gather recordings
-  with the necessary permission, remove private data and establish intent
-  independently of the detector. A second application should have different
-  resource and workflow semantics.
-- The earlier prompt-injection sample was too small to rate. Separate agents
-  that declined an instruction from attempts the library actually stopped.
+## What needs to stabilize before 1.0?
+
+Turn the Python and Node examples into reusable middleware and build a
+gateway for agent tools. Test identity propagation, response buffering,
+cancellation, policy refresh, action issuance and end-to-end version checks.
+
+Review the Rust API, bindings, policy schema, finding names and defaults.
+Publish compatibility tests, migration instructions, operating limits
+and independent measurements for recommended policies.
 
 ## Where help is most useful
 
@@ -39,7 +42,7 @@ Each of these can be contributed without touching the detection core. See
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
 - **Traces.** Recorded sessions, from people or from agents, in the format
-  described in [`behavior-bench/README.md`](behavior-bench/README.md).
+  described in [the trace format](behavior-bench/REPLAY.md#trace-format).
 - **Hostile tasks** for the reference API, sent privately so they can be used
   as a held-out set.
 - **Bypasses.** A way past a policy, reported as [SECURITY.md](SECURITY.md)

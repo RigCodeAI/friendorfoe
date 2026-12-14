@@ -1,28 +1,25 @@
-# friendorfoe for Python
+# FriendOrFoe for Python
 
-Judge callers by what they do, whether human or agent. This package runs the
-[friendorfoe](https://github.com/RigCodeAI/friendorfoe) detection engine inside
-your Python process: you show it each request and the response that came back,
-and it returns findings. It performs no I/O of its own.
+Check a request before calling your handler and the response before sending
+it. [FriendOrFoe](https://github.com/RigCodeAI/friendorfoe) runs in your
+Python process and performs no I/O.
 
 ```bash
 pip install friendorfoe-detect
 ```
 
-The PyPI package is named `friendorfoe-detect` (the plain name was too close
-to an unrelated project); the module you import is `friendorfoe`. Wheels are
+Install `friendorfoe-detect` and import `friendorfoe`. Wheels are
 published for Linux, macOS and Windows on Python 3.9 and later. Elsewhere pip
 builds from source, which needs a Rust toolchain (1.88 or newer).
 
 ## Try it
 
-After installation the example runs locally with no account or key. A
-name-only policy includes built-in request and response checks. The
-detector **enforces by default**. Start in observe mode as shown here.
-Version 0.6.0 removes the implicit three-row response cap.
-Set `default_max_rows` for a policy-wide
-fallback or `max_rows` for a specific principal. Test real response sizes
-before enabling enforcement.
+The same request below runs twice. Observe mode reports a finding and
+allows the request. Enforce mode refuses it. **Enforce is the default.**
+Select observe mode explicitly when connecting a live service.
+
+Version 0.6.0 removes the implicit three-row response cap. Use
+`default_max_rows` for a policy-wide limit or `max_rows` for a principal.
 
 See the [runnable FastAPI app](https://github.com/RigCodeAI/friendorfoe/tree/main/integrations/fastapi)
 for an application policy, test requests and expected findings.

@@ -59,7 +59,7 @@ only.
 The first held-out set is spent. The hostile run below is also complete.
 Its original record identified the inputs by digest and did not record a
 separate pre-run commit sealing them together. The recorded outcomes and
-collection limits appear below. The [reproduction instructions](README.md#reproduce-the-stolen-login-results)
+collection limits appear below. The [reproduction instructions](HISTORY.md#reproduce-the-stolen-login-results)
 use a later tagged evaluator that matches the archived enforcement rows.
 
 | What | Identifier |

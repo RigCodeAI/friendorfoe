@@ -28,6 +28,9 @@ hosts and language bindings.
   Test default omission and round trips with a signed policy.
 - For session changes, check [identity binding](crates/friendorfoe/src/shunt/session.rs)
   and [window statistics](crates/friendorfoe/src/shunt/window.rs).
+  [Signal scoring](crates/friendorfoe/src/shunt/evidence.rs) groups related findings.
+  [Approvals](crates/friendorfoe/src/shunt/step_up.rs) track challenges and recent presence.
+  [Identity headers](crates/friendorfoe/src/policy/identity.rs) select caller inputs.
   Test both observation and enforcement.
 - For adapters, run the integration's README commands. Keep the examples
   executable and verify what gets delivered as well as what gets flagged.

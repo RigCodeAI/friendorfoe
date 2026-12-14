@@ -25,7 +25,7 @@ Frozen per-session outcomes remain unchanged. Compare aggregate rates only
 when the definition and replay mode match.
 
 By default sessions use independent engines. For recordings on a common
-clock, [shared replay](README.md#shared-replay) lets activity in one session
+clock, [shared replay](REPLAY.md#shared-replay) lets activity in one session
 affect another. The scorer receives no swarm IDs. The report counts member
 sessions individually, so a single flag never marks the whole group.
 

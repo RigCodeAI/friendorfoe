@@ -42,7 +42,7 @@ fn paired_tuning_keeps_previous_detections_and_reduces_false_flags() {
                 [&before, &after].map(|p| replay_session(p, session, LayerSet::All, mode));
             counts[bucket][0] += 1;
             for (index, outcome) in [&old, &new].into_iter().enumerate() {
-                // As in priority 7, stop at the first intervention.
+                // Stop at the first intervention to match the historical replay.
                 let flag = outcome
                     .first_flag
                     .filter(|f| outcome.first_hold.is_none_or(|h| *f < h));

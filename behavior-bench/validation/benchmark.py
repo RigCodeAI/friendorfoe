@@ -1,4 +1,4 @@
-"""Priority 7. Historical comparisons with separate diagnostic and blind paths."""
+"""Compare historical policies on diagnostic data or a registered blind study."""
 
 import argparse
 import json
@@ -97,13 +97,13 @@ def render(result):
         lines += [
             "",
             f"{name}   sessions={series['sessions']} excluded={series['excluded']}",
-            "stage  detected  by_req_3  false_flags  holds(H/L)  p99_us(H/L)",
+            "commit   detected  by_req_3  false_flags  holds(H/L)  p99_us(H/L)",
         ]
         for run in series["runs"]:
             hostile, legitimate = (run["rows"][k] for k in ("hostile", "legitimate"))
 
             lines.append(
-                f"P{run['stage']}     {ratio(hostile):9} {ratio(hostile, 'by_three'):9} {ratio(legitimate):12} "
+                f"{REVISIONS[run['stage']][:7]}  {ratio(hostile):9} {ratio(hostile, 'by_three'):9} {ratio(legitimate):12} "
                 f"{hostile['holds']}/{legitimate['holds']}          {p99(hostile)}/{p99(legitimate)}"
             )
         for cohort in COHORTS:

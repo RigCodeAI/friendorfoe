@@ -340,7 +340,7 @@ that has a body, the sidecar may only complete its header checks when the
 upstream response arrives. A refusal then cannot prevent the upstream write.
 Use full request buffering when a decision must precede execution.
 
-For [response budgets](../../POLICY.md#measuring-data-consumption), the
+For [response budgets](../../docs/policy/budgets.md#measuring-data-consumption), the
 sidecar reports the bytes Envoy sent it before applying its local inspection
 cap. With `BUFFERED_PARTIAL`, Envoy may send only a prefix, so this can
 undercount the full transfer. Record and field checks need complete JSON.

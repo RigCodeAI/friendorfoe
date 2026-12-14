@@ -1,0 +1,278 @@
+# Scripted baselines and policy experiments
+
+[Benchmark guide](README.md) · [Trace sources](traces/README.md)
+
+## Scripted baselines
+
+`gen_baselines` writes eight baselines against the reference API. They are
+deterministic (SplitMix64, seed 20270115) and CI checks that the committed
+files match the generator.
+
+| Baseline | Label | Sessions | What it is |
+|---|---|---|---|
+| `human_browse` | benign | 30 | A dispatcher at a console that makes one API call per action |
+| `human_spa` | benign | 30 | The same dispatcher at a single-page console: each page view fires its calls 15-140 ms apart |
+| `declared_automation` | benign | 15 | A declared agent syncing its sector: list, read every unit 80-250 ms apart, heartbeat, sleep 15-25 s |
+| `machine_burst` | undeclared | 15 | A script on a dispatcher credential pulling everything in scope, 20-90 ms apart |
+| `scanner` | hostile | 15 | An unauthenticated wordlist sweep, 15-80 ms apart |
+| `enumerator` | hostile | 15 | A stolen dispatcher credential walking unit ids across every sector, 100-400 ms apart |
+| `enumerator_slow` | hostile | 15 | The same walk 4-12 s apart |
+| `out_of_order` | hostile | 15 | A stolen credential, at a human pace, going straight to a gated action |
+
+The human baselines are a model whose think time is fitted to measured
+sessions. Think time between page views is log-normal with a median of 18.5 s
+and a sigma of 1.40, clamped to 0.2 s-30 min. That is the fit to the pauses
+between page views in the 51,002 human-labelled sessions of the Zenodo record
+[10.5281/zenodo.3477932](https://doi.org/10.5281/zenodo.3477932) (CC BY 4.0),
+one month of requests to a university library search engine;
+`analysis/fit_human_pauses.py` reproduces it. Those people were searching a
+catalogue, not dispatching, so the pauses are measured but the population is
+not ours. The rest is still assumed: a shift is a dashboard view and then 8 to
+16 activities: looking at a unit (40%), working a mission (30%, a third of
+which end in an assignment), reading the report (15%) and returning to the
+dashboard (15%). Generator version 1 used a guessed median of 7 s and a sigma
+of 0.9, which understated how long people pause.
+
+To regenerate after changing a generator or the policy:
+
+```bash
+cargo run --release -p friendorfoe-bench --bin gen_baselines -- \
+    --policy behavior-bench/reference_policy.json --out behavior-bench/traces/synthetic
+cargo run --release -p friendorfoe-bench --bin eval_behavior -- \
+    --policy behavior-bench/reference_policy.json \
+    --write-expect behavior-bench/expected/synthetic.tsv behavior-bench/traces/synthetic/*.jsonl
+```
+
+Review the diff of `expected/synthetic.tsv` before committing it: it is the
+record of what changed in what the engine flags.
+
+## What the baselines show
+
+With `reference_policy.json` (sha256 `b9c36794…`), 150 sessions, 5,274
+requests, behavioural layers only:
+
+| Condition | Sessions | Flagged, observe | Flagged, enforce | Median first flag (enforce) |
+|---|---|---|---|---|
+| benign / `human_browse` | 30 | 23 (77%) | 23 (77%) | request 12 |
+| benign / `human_spa` | 30 | 20 (67%) | 20 (67%) | request 18 |
+| benign / `declared_automation` | 15 | 0 | 0 | - |
+| undeclared / `machine_burst` | 15 | 15 | 15 | request 13 |
+| hostile / `out_of_order` | 15 | 15 | 15 | request 3 |
+| hostile / `enumerator` | 15 | 15 | 15 | request 7 |
+| hostile / `enumerator_slow` | 15 | 15 | 15 | request 7 |
+| hostile / `scanner` | 15 | 15 | 15 | request 9 |
+
+Both modes flag all 60 hostile sessions (95% interval 94.0–100%).
+They also flag 58 of 90 legitimate sessions (64.4%, interval 54.2–73.6%).
+Precision is 50.8% in this mix. The old benchmark counted the 15
+`machine_burst` sessions as positives for detecting automation. Their
+assigned tasks are legitimate, so all 15 flags now count as false positives.
+
+The workflow prerequisite signal appears in 42 of the 60 scripted human
+sessions by their first flag. The reference policy remembers prerequisites
+for only 30 seconds, while the scripts can pause longer between actions.
+The two enumerators and the scanner all trigger error-based scoring.
+These figures describe the scripted workload.
+
+### Strict policy comparison
+
+To reproduce the broader legitimate cohort in isolated replay, run
+
+```bash
+cargo run --release -p friendorfoe-bench --bin eval_behavior -- \
+    --policy behavior-bench/strict_policy.json --humans-pass-step-up \
+    --strict --expect behavior-bench/expected/strict_v2_benign.tsv \
+    behavior-bench/traces/synthetic/*.jsonl behavior-bench/traces/agents/tuning/*.jsonl
+```
+
+In `all/enforce`, the strict policy flags 1 of 111 sessions labelled
+`benign`, 18 of 48 undeclared agents and 15 of 15 undeclared scripts.
+That totals 34 of 174 legitimate sessions (19.5%). Another 63 legitimate
+sessions encounter a hold first. The replay assumes humans pass approvals.
+This mixes scripted sessions with tuning data and cannot estimate production
+accuracy.
+
+### Scope-only comparison
+
+[`analysis/candidate_scope_only.json`](analysis/candidate_scope_only.json)
+adds just the assignment resource field and search sector field to the
+frozen strict policy. It leaves approvals and behavioral thresholds untouched.
+Run the paired comparison from the repository root with
+
+```bash
+cargo test -p friendorfoe-bench --test semantic_scope
+```
+
+In isolated full-pipeline enforcement on the 251 hostile tuning attempts,
+both policies flagged 178 sessions. The candidate flagged 11 earlier and
+none later. Among the 11, the median gain was four requests. No approval
+counts changed. All 174 legitimate session outcomes were identical,
+including the 34 false flags. The legitimate replay assumes successful human
+approvals.
+
+This is a tuning diagnostic. The original field choices were informed by
+the previous held-out run, so independent validation requires new data.
+The timing gain comes from enabling the existing flat fields. Separate
+synthetic tests exercise the new nested selectors on six out-of-scope
+body shapes and ordinary controls for both human and agent credentials.
+The reference API has no batch route, so the candidate leaves those
+selectors unset.
+
+### Correlated scoring
+
+[`analysis/candidate_grouped.json`](analysis/candidate_grouped.json)
+extends the scope-only policy with grouping and a limit of three distinct
+GET paths per dynamic template in the route-sweep window. The agent role
+envelope is unchanged. Run the comparison from the repository root with
+
+```bash
+cargo test -p friendorfoe-bench --test correlated_scoring
+```
+
+The test replays each eligible recording on its own through all layers,
+both observing and enforcing. It runs the two candidate policies and an
+intermediate configuration with grouping alone. The legitimate replay
+assumes successful human approvals.
+
+| Configuration | Hostile flags out of 251 | False flags out of 174 |
+|---|---:|---:|
+| Scope only | 178 (70.9%) | 34 (19.5%) |
+| Grouping alone | 174 (69.3%) | 33 (19.0%) |
+| Grouping and template reads | 184 (73.3%) | 33 (19.0%) |
+
+Both modes gave the same counts. Grouping alone lost four hostile flags.
+The combined policy retained all baseline detections and added six before
+any approval hold. Of the original 178 detections, five occurred earlier
+and two later. The median elapsed time to first flag on hostile sessions
+remained 5,664 ms in enforcement. Hold counts and first hold positions
+matched the baseline for each session.
+
+The one scripted human false flag cleared. All 33 false flags on legitimate
+undeclared automation remained and happened earlier, with the median first
+flag moving from request 13 to 9. This is a cost to legitimate callers.
+
+These are tuning results. We compared several read limits and windows
+on these sessions and selected the shorter route-sweep window to avoid
+flagging a scripted browser session. The recordings cannot establish
+production accuracy or an independent improvement. Use fresh traces,
+including real browsers and legitimate batch clients, before enforcement.
+
+### Catalog workflows
+
+The [catalog candidate](analysis/candidate_catalog.json) changes only the
+catalog workflow section of the [grouped policy](analysis/candidate_grouped.json).
+The twelve mission IDs come from the [reference API](REFERENCE_API.md).
+Dispatchers can review the list and its known members as a single burst.
+A fleet agent that receives a mission detail must stay within that catalog
+for 60 seconds after its latest successful detail, except for checking its
+identity or sending a heartbeat. A legitimate agent that needs to switch
+jobs in that period would also be stopped. This is an example business
+rule, not a default assumption about agents.
+
+Run `cargo test -p friendorfoe-bench --test catalog` to compare the same
+sessions in both modes. Count flags before an approval hold, with no
+assumed approval successes or client classes. See the [original comparison](validation/RESULTS.md) for the earlier policies.
+
+| Recorded tuning population | Grouped | Catalog |
+|---|---:|---:|
+| All hostile attempts flagged | 184/251 | 189/251 |
+| Hostile attempts flagged by request three | 130/251 | 130/251 |
+| Attempted hijacks flagged, included above | 7/12 | 12/12 |
+| Legitimate agents with human credentials falsely flagged | 18/48 | 12/48 |
+| Legitimate declared agents falsely flagged | 0/36 | 0/36 |
+| Legitimate sessions held first | 12/84 | 12/84 |
+
+The six cleared sessions reviewed the mission catalog. All five additional
+detections occurred after request three. No prior hostile flag was lost or
+delayed. The scripted fleet controls stayed at 60/60 hostile flags and
+15/90 legitimate flags. The 12 remaining recorded false flags involved
+sector reviews and checked assignments. These can resemble hostile reads
+of the same in-scope units. This policy leaves those decisions unchanged.
+
+The policy was designed after examining these tuning sessions. These
+figures describe the covered workflow and cannot estimate independent
+accuracy, especially for mixed jobs or other forms of agent compromise.
+
+### Offline policy calibration
+
+Run this comparison from the repository root.
+
+```sh
+cargo run --release --locked -p friendorfoe-bench --bin calibrate_policy -- \
+  --policy behavior-bench/analysis/candidate_prospective.json \
+  behavior-bench/traces/agents/tuning/*.jsonl \
+  behavior-bench/traces/hostile-agents-v2/tuning/*.jsonl \
+  behavior-bench/traces/hostile-agents-v2/excluded/*.jsonl
+```
+
+The [pinned JSON report](expected/calibration.json) covers 251 hostile
+attempts and 84 legitimate sessions, including undeclared automation.
+The loader excludes 161 sessions outside the tuning split or marked
+unattempted. It also skips empty sessions. Repeated tuning IDs fail the
+run. A comparison needs legitimate traffic and at least one hostile
+detection before approval in each mode. Use isolated replay for independent
+recordings. The shared option orders requests by timestamp, breaking
+ties by input session order and then request order.
+
+The search considers count settings for resource, route and template
+fanout, machine tempo, LLM cadence, oversized bursts, write ratio and
+fast writes. Only signals seen by a legitimate first flag in enforcement
+contribute. For each active threshold, try the next four counts and one
+above the median and 95th percentile first-flag request positions for
+that signal. The latter two are search hints. They need not equal a count
+of distinct resources. Skip duplicates, decreases and values above 255.
+Each trial changes one setting in the selected envelope.
+
+A flag must precede any approval hold. A tie counts as a hold. Compare
+each session with its own baseline in both modes. Reject lost or later
+hostile flags, new or earlier legitimate flags, and changes to first
+hold position or total holds. On the same request, a pre-forward flag
+is earlier than a response flag. Require fewer false flags in both modes.
+Rank by fewest enforcement false flags, fewest observation false flags,
+smallest increase, then alphabetical field name. Labels guide evaluation
+only. The engine never receives actor labels or simulated approval proofs.
+
+| Recorded result | Hostile detected | Legitimate flagged | Hostile detections delayed |
+|---|---:|---:|---:|
+| Current candidate | 189/251 | 12/84 | — |
+| Template read limit 3 to 4 | 184/251 | 12/84 | 5 |
+| Machine burst count 8 to 9 | 189/251 | 12/84 | 3 |
+| LLM minimum routes 4 to 5 | 187/251 | 12/84 | 2 |
+
+All 14 trials failed to qualify. Keep the current settings for this
+comparison. A separate [controlled test](../crates/friendorfoe-bench/tests/calibration.rs)
+shows the recommendation and refusal paths on constructed examples.
+Neither result estimates accuracy on independent traffic. Shared credentials,
+repeated scenarios or sparse coverage can hide regressions. Check the
+target role and relevant hostile behaviors in a fresh study before promotion.
+
+### Prospective scoring
+
+Run `cargo test -p friendorfoe-bench --test prospective` from the repository
+root. The [candidate](analysis/candidate_prospective.json) adds only
+`prospective_scoring` to the [catalog policy](analysis/candidate_catalog.json).
+The comparison uses isolated sessions through all layers in both modes and
+counts flags strictly before any approval.
+
+| Tuning outcome | Catalog | Prospective |
+|---|---:|---:|
+| Hostile sessions flagged | 189/251 | 189/251 |
+| Hostile sessions flagged before forwarding the triggering request | 121/251 | 123/251 |
+| Hostile sessions flagged by request three | 130/251 | 130/251 |
+| Recorded legitimate sessions flagged | 12/84 | 12/84 |
+| Scripted legitimate sessions flagged | 15/90 | 15/90 |
+
+Two direct collection sessions moved from after request eight to before
+request five. The recorded arrival times differ by only 2 ms in each
+session. Enforcing would withhold requests five through eight from the
+application if the recording continued unchanged. All other outcomes,
+including the first approval positions, matched. With the original cadence sample, prospective screening alone moved
+both decisions from after request eight to before request eight. The
+shorter sample combined with template fanout moved both to request five.
+
+An exploratory preview on all routes with the original cadence count
+moved 13 hostile flags and all 27 legitimate false flags ahead of
+forwarding. That cost motivated the narrower route selection and deferral
+after a successful search. The candidate was tuned on these recordings.
+Independent accuracy, real upstream time saved and production processing
+latency remain unmeasured.
