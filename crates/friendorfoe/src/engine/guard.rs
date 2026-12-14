@@ -177,6 +177,13 @@ impl Engine {
                 verified_identity.as_deref(),
                 &policy.identity_headers,
             );
+            if policy.action_authorization.is_some() {
+                return UpgradeScreening {
+                    session_hash,
+                    blocking: Some(Self::action_hit("action_upgrade_denied").finding),
+                    frames: WsSession::new(Vec::new()),
+                };
+            }
             if policy.task_authorization.is_some() {
                 return UpgradeScreening {
                     session_hash,

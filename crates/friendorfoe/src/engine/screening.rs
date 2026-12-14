@@ -85,6 +85,26 @@ impl Engine {
             }
         }
 
+        // Check the actual mutation before asking a user to approve it.
+        // Do not spend the grant on a challenge or an earlier denial.
+        let action = if layers.contains(Layer::Action) && !ctx.would_block() {
+            match self.prepare_action(ctx, req, layers) {
+                Ok(ticket) => ticket,
+                Err(reason) => {
+                    if let Some(blocking) = self.settle(&mut shadow, ctx, Self::action_hit(reason))
+                    {
+                        return Screening {
+                            shadow,
+                            blocking: Some(blocking),
+                        };
+                    }
+                    None
+                }
+            }
+        } else {
+            None
+        };
+
         // Reserve a task attempt only after any step-up challenge is resolved.
         let blocking = self
             .screen_step_up(ctx, req, layers)
@@ -110,8 +130,62 @@ impl Engine {
                 }
                 let hit = self.screen_adaptive(ctx, req)?;
                 self.settle(&mut shadow, ctx, hit)
+            })
+            .or_else(|| {
+                let ticket = action?;
+                if ctx.would_block() {
+                    return None;
+                }
+                let reason = self.consume_action(ctx, ticket).err()?;
+                self.settle(&mut shadow, ctx, Self::action_hit(reason))
             });
         Screening { shadow, blocking }
+    }
+
+    fn prepare_action(
+        &self,
+        ctx: &RequestContext,
+        req: &RequestView<'_>,
+        layers: Layers,
+    ) -> Result<Option<crate::action::Ticket>, &'static str> {
+        let policy = self.policy();
+        let Some(rules) = &policy.action_authorization else {
+            return Ok(None);
+        };
+        let ticket = rules.prepare(
+            ctx,
+            req,
+            self.clock.now_unix_secs() as u64,
+            policy.task_authorization.as_ref(),
+        )?;
+        if let Some(ticket) = &ticket {
+            if policy.task_authorization.is_some() && !layers.contains(Layer::Task) {
+                return Err("action_task_mismatch");
+            }
+            // A retry should not prompt a person or spend another task mutation.
+            // Recheck under the same lock at admission to cover concurrent attempts.
+            self.actions[usize::from(ctx.enforcing())]
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .check_unused(ticket)?;
+        }
+        Ok(ticket)
+    }
+
+    fn consume_action(
+        &self,
+        ctx: &RequestContext,
+        ticket: crate::action::Ticket,
+    ) -> Result<(), &'static str> {
+        let policy = self.policy();
+        self.actions[usize::from(ctx.enforcing())]
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .consume(
+                ticket,
+                policy.action_authorization.as_ref(),
+                self.clock.now_unix_secs() as u64,
+            )
     }
 
     fn screen_write_budget(
@@ -422,6 +496,13 @@ impl Engine {
         ctx.would_block.set();
         self.observe(shadow, ctx, finding);
         None
+    }
+
+    pub(super) fn action_hit(reason: &'static str) -> Hit {
+        Hit {
+            finding: Finding::new(Layer::Action, Disposition::Deny, reason, Some("CWE-863")),
+            penalty: Penalty::None,
+        }
     }
 
     pub(super) fn task_hit(reason: &'static str) -> Hit {

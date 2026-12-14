@@ -147,3 +147,23 @@ fn file_path_uses_the_same_checks_as_stdin() {
         .unwrap()
         .contains("coordinated_reads=on"));
 }
+
+#[test]
+fn action_grants_validate_without_printing_approved_changes() {
+    let bundle = include_str!("../../../behavior-bench/analysis/action_grants.json");
+    let (valid, summary) = inspect(bundle);
+    assert!(valid && summary.contains("action_authorization=on"));
+    for private in ["supervisor", "dispatcher", "rev7", "order-1", "assigned"] {
+        assert!(!summary.contains(private));
+    }
+    let policy = PolicyConfig::from_json_str_with_secret(bundle, None, &StandardCrypto).unwrap();
+    let canonical = policy.canonical_unsigned_json();
+    let signed = seal_policy(&canonical, None).unwrap();
+    assert_eq!(
+        PolicyConfig::from_json_str_with_secret(&signed, None, &StandardCrypto)
+            .unwrap()
+            .canonical_unsigned_json(),
+        canonical
+    );
+    assert!(!inspect(&bundle.replace("assigned", "cancelled")).0);
+}

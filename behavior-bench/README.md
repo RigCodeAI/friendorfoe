@@ -383,6 +383,51 @@ acknowledgement refused after heavy reading. Validate the minimum against
 your own workload in observe mode. This comparison measures a change in
 replayed effects, with no evidence of improved classification accuracy.
 
+### Matched write authorization
+
+[Sixteen scripted sessions](traces/damage/actions.jsonl) form eight pairs.
+Each pair uses the same certificate, actor class and method, with one
+legitimate request and one hostile request. Four pairs are human and
+four are declared agents. Each admitted POST queues one job. There are
+no sensitive responses. Compare the [baseline](analysis/action_baseline.json)
+and the [same policy with action grants](analysis/action_grants.json).
+
+```sh
+for policy in action_baseline action_grants; do
+  cargo run --release --locked -p friendorfoe-bench --bin eval_behavior -- \
+    --policy "behavior-bench/analysis/$policy.json" --shared-engine \
+    --require-damage --sessions --strict --expect "behavior-bench/expected/$policy.tsv" \
+    behavior-bench/traces/damage/actions.jsonl || exit 1
+done
+```
+
+| Full pipeline | Completed hostile actions | Hostile writes stopped before forwarding | Legitimate writes forwarded | Step-up prompts |
+|---|---:|---:|---:|---:|
+| Baseline, enforce | 8 | 0 | 8/8 | 0 |
+| Grants, observe | 8 | 0 | 8/8 | 0 |
+| Grants, enforce | 1 | 7 | 8/8 | 0 |
+
+The first five hostile requests change a body resource, path, field set,
+value or requested transition. The sixth selects a pending grant. None
+spends the matching valid grant. The seventh repeats an already admitted
+job from another session. The final pair has equivalent valid first-use
+grants for the same change. The library allows both. Intent alone cannot
+be inferred from the authorized request.
+
+Use the `all/enforce` full damage totals. Behavioral-only views deliberately
+omit authorization. Observation still forwards flagged writes. The
+[regression tests](../crates/friendorfoe-bench/tests/actions.rs) also
+count jobs in a test handler, remove damage and relabel sessions to check
+for label leakage, and repeat with simulated successful human step-up.
+With step-up alone all eight hostile jobs complete. With both checks one
+completes. Both variants prompt all four legitimate humans. The main table
+excludes the cost of issuing grants and collecting independent approval.
+
+These cases test the policy contract on constructed inputs. They do not
+measure field accuracy. The earlier [write budget replay](#preventing-writes-before-execution)
+remains separate. Its ambiguous update lacks trusted action context.
+The two results have different denominators and cannot be added together.
+
 ## Scripted baselines
 
 `gen_baselines` writes eight baselines against the reference API. They are

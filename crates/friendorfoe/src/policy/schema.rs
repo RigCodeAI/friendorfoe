@@ -130,6 +130,7 @@ const ROOT: Shape = Object(&[
     ("independent_evidence", Boolean),
     ("response_budgets", Array(&BUDGET)),
     ("task_authorization", Delegated),
+    ("action_authorization", Delegated),
     ("catalog_workflows", Delegated),
     ("campaign", Delegated),
     ("prospective_scoring", Delegated),

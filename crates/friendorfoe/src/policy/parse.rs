@@ -72,6 +72,10 @@ impl PolicyConfig {
                 .unwrap_or(false),
             coordinated_reads,
             response_budgets: ResponseBudget::parse_all(root)?,
+            action_authorization: root
+                .get("action_authorization")
+                .map(crate::action::ActionPolicy::parse)
+                .transpose()?,
             task_authorization: crate::task::TaskPolicy::parse(root)?,
             catalog_workflows: crate::catalog::CatalogWorkflows::parse(root)?,
             campaign: crate::campaign::Campaign::parse(root)?,

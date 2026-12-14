@@ -108,6 +108,7 @@ See [the benchmark](behavior-bench/README.md) for replay instructions.
 | Behaviour | Machine-tempo bursts, LLM-style think-then-act cadence, id enumeration, error-oracle probing, route sweeps |
 | Protocols | Injection inside gRPC messages and WebSocket frames, compressed or not |
 | Catalog workflows | Correlate expected catalog bursts and detect restricted roles leaving a review |
+| [Action authorization](POLICY.md#authorizing-a-single-write) | Single-use writes bound to the authenticated caller, exact change, resource version and optional independent approval |
 | Task authorization | Signed task identity, operation and resource checks, workflow prerequisites and budgets shared across workers |
 | Adaptive baselines | Detect increases in request volume, writes, distinct paths and bytes relative to each verified principal’s workload history |
 | Response consumption | Rolling limits on body bytes, unique records, newly seen records, sensitive values and collection coverage |

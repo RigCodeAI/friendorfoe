@@ -378,6 +378,9 @@ impl PolicyConfig {
         if let Some(catalogs) = &self.catalog_workflows {
             root_fields.push(field("catalog_workflows", catalogs.to_json()));
         }
+        if let Some(actions) = &self.action_authorization {
+            root_fields.push(field("action_authorization", actions.to_json()));
+        }
         if let Some(tasks) = &self.task_authorization {
             root_fields.push(field("task_authorization", tasks.to_json()));
         }

@@ -483,6 +483,15 @@ impl Ledger {
 }
 
 impl TaskPolicy {
+    // The worker and every principal in its delegation chain are participants.
+    pub(crate) fn independent_of(&self, id: &str, approver: Option<&str>) -> bool {
+        self.0.grants.contains_key(id)
+            && self
+                .0
+                .chain(id)
+                .all(|(_, g)| Some(g.principal.as_str()) != approver)
+    }
+
     pub(crate) fn prepare(&self, ctx: &RequestContext, req: &RequestView<'_>) -> Decision<Ticket> {
         let rules = &self.0;
         let claims = ctx.jwt_claims.as_ref().ok_or("task_token_required")?;

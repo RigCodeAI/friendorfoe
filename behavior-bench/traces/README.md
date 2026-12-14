@@ -4,7 +4,7 @@ Each folder is one collection. Only two of them back a published figure.
 
 | Folder | What it holds | Used for |
 |---|---|---|
-| `damage/` | Synthetic upstream effects and disclosure labels | [Damage accounting](../README.md#damage-before-detection), pinned in `expected/damage.tsv` |
+| `damage/` | Synthetic upstream effects and disclosure labels | [Damage accounting](../README.md#damage-before-detection) and [matched write authorization](../README.md#matched-write-authorization) |
 | `evidence/` | Coordinated reads and automation controls | Cross-layer scoring, pinned in `expected/evidence.tsv` |
 | `peers/` | Peer training, workload changes and four new callers | Peer limits, pinned in `expected/peers.tsv` |
 | `adaptive/` | Four paired workload changes and steady controls across credentials | Adaptive limits, pinned in `expected/adaptive.tsv` |

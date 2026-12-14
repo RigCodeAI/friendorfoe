@@ -429,3 +429,55 @@ fn narrower_token_and_strict_selectors_still_apply() {
         Layer::JwtCapability
     );
 }
+
+#[test]
+fn action_grants_narrow_delegated_operations_and_do_not_replace_task_checks() {
+    let raw = POLICY.replacen(
+        '{',
+        r#"{"action_authorization":{
+        "approvers":["lead","reviewer"],
+        "grants":{"permit":{"principal_id":"worker-a","scope":"north","task_id":"a",
+            "approved_by":"reviewer","version":"v1","expires_at":2000000000,
+            "method":"PATCH","path":"/batch","body":{"changes":{"id":"R1","status":"ready"}}}}
+    },"#,
+        1,
+    );
+    let mut h = headers(&payload("a"));
+    h.extend([
+        ("Content-Type".into(), "application/json".into()),
+        ("If-Match".into(), "\"v1\"".into()),
+        ("X-FoF-Action".into(), "permit".into()),
+    ]);
+    let request = RequestView {
+        body: br#"{"changes":{"status":"ready","id":"R1"}}"#,
+        ..edit(&h)
+    };
+    let check = |e: &Engine, req: RequestView<'_>| {
+        let ctx = e.begin(&req, Some(&*SECRET), Mode::Enforce);
+        e.screen(&ctx, &req).blocking.map(|f| f.reason)
+    };
+    let setup = |raw: &str| {
+        Engine::with_clock(
+            load_policy(&seal(raw)).unwrap(),
+            Arc::new(TestCrypto),
+            Arc::new(ReplayClock::default()),
+        )
+    };
+    let e = setup(&raw);
+    assert_eq!(
+        check(&e, request).as_deref(),
+        Some("task_prerequisite_missing")
+    );
+    assert_eq!(run(&e, read(&h), Mode::Enforce, Some((200, ONE))), None);
+    assert_eq!(check(&e, edit(&h)).as_deref(), Some("action_change_denied"));
+    assert_eq!(check(&e, request), None);
+    for invalid in [
+        raw.replace(r#""approved_by":"reviewer""#, r#""approved_by":"lead""#),
+        raw.replace(r#""task_id":"a""#, r#""task_id":"b""#),
+    ] {
+        assert_eq!(
+            check(&setup(&invalid), request).as_deref(),
+            Some("action_task_mismatch")
+        );
+    }
+}

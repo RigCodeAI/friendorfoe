@@ -6,6 +6,11 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+- Added opt-in [single-use action grants](POLICY.md#authorizing-a-single-write)
+  for humans and agents, with [matched damage tests](behavior-bench/README.md#matched-write-authorization).
+  Existing policies remain unchanged. Rust callers using explicit `PolicyConfig`
+  literals should initialize `action_authorization` to `None`.
+
 - Response budgets can now require a minimum remaining byte allowance
   before forwarding writes. See [policy configuration](POLICY.md#measuring-data-consumption)
   and the [paired damage replay](behavior-bench/README.md#preventing-writes-before-execution).

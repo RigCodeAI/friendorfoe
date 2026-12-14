@@ -93,6 +93,8 @@ pub enum Layer {
     Consumption,
     /// A request or response exceeded the authority of a provisioned task.
     Task,
+    /// A write lacks a matching single-use action grant.
+    Action,
     /// A role left a bounded catalog workflow.
     Catalog,
     /// An authenticated workload exceeded its learned range.
@@ -164,6 +166,7 @@ impl Layer {
             Layer::Adaptive => 20,
             Layer::Campaign => 21,
             Layer::Prospective => 22,
+            Layer::Action => 23,
         }
     }
 }
@@ -443,6 +446,7 @@ impl Finding {
                 | Layer::Coordination
                 | Layer::Consumption
                 | Layer::Task
+                | Layer::Action
                 | Layer::Catalog
                 | Layer::Adaptive
                 | Layer::Campaign
@@ -819,6 +823,7 @@ pub struct Engine {
     adaptive: [Mutex<crate::adaptive::Tracker>; 2],
     catalogs: [Mutex<crate::catalog::Tracker>; 2],
     tasks: Mutex<crate::task::Ledger>,
+    actions: [Mutex<crate::action::Ledger>; 2],
     consumption: Mutex<crate::consumption::Tracker>,
     record_hash: std::hash::RandomState,
     baseline: Mutex<BaselineLearner>,
@@ -948,6 +953,7 @@ impl Engine {
             adaptive: Default::default(),
             catalogs: Default::default(),
             tasks: Mutex::default(),
+            actions: Default::default(),
             consumption: Mutex::default(),
             record_hash: std::hash::RandomState::new(),
             baseline: Mutex::new(BaselineLearner::with_clock(clock.clone())),
