@@ -150,7 +150,9 @@ pub struct Request {
     pub query: Vec<(String, String)>,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
-    /// The peer address the host trusts. Part of the session identity.
+    /// The peer address the host trusts. Supply this for anonymous callers.
+    /// Never use an untrusted forwarding header. With no identifying inputs
+    /// only stateless checks apply (see [`RequestCheck::ephemeral_session`]).
     pub client_ip: String,
 }
 
@@ -589,6 +591,7 @@ impl Detector {
             principal_id: ctx.principal_id().map(str::to_string),
             actor_class: ctx.actor_class.clone(),
             session: ctx.session_hash.as_str().to_string(),
+            ephemeral_session: ctx.ephemeral_session,
             pending: Some(Pending {
                 inner: Arc::clone(&self.inner),
                 ctx,
@@ -633,6 +636,9 @@ pub struct RequestCheck {
     pub actor_class: String,
     /// Opaque identifier the engine tracks this caller's session under.
     pub session: String,
+    /// True when no identity inputs were supplied. The session identifier
+    /// then identifies only this exchange and cannot build up history.
+    pub ephemeral_session: bool,
     pending: Option<Pending>,
 }
 
@@ -759,5 +765,8 @@ pub fn seal_policy(policy_json: &str, hmac_secret: Option<&str>) -> Result<Strin
         let mac = StandardCrypto.hmac_sha256(secret.as_bytes(), canonical.as_bytes());
         sealed.push(("hmac_sig".to_string(), JsonValue::String(hex_lower(&mac))));
     }
-    Ok(JsonValue::Object(sealed).to_json_string())
+    let bundle = JsonValue::Object(sealed).to_json_string();
+    // Reject authoring errors before returning a digest or signature.
+    PolicyConfig::from_json_str_with_secret(&bundle, hmac_secret, &StandardCrypto)?;
+    Ok(bundle)
 }

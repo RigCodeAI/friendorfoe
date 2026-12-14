@@ -342,3 +342,31 @@ test('observing reports a step-up and holds nothing', () => {
   )
   assert.ok(held[0].stepUp)
 })
+
+test('missing caller data isolates the exchange and a starter policy accepts ordinary lists', () => {
+  const detector = new Detector(sealPolicy('{"policy_name":"starter"}'))
+  const request = { method: 'GET', path: '/items' }
+  const first = detector.checkRequest(request)
+  assert.equal(first.ephemeralSession, true)
+  assert.equal(first.checkResponse(200, '[1,2,3,4]').allowed, true)
+  const second = detector.checkRequest(request)
+  assert.notEqual(second.session, first.session)
+  second.release()
+  const tracked = detector.checkRequest({ ...request, clientIp: '192.0.2.1' })
+  assert.equal(tracked.ephemeralSession, false)
+  tracked.release()
+})
+
+test('the README quick start and buffered wrapper run against this addon', () => {
+  const { execFileSync } = require('node:child_process')
+  const cwd = path.resolve(__dirname, '..')
+  const readme = fs.readFileSync(path.join(cwd, 'README.md'), 'utf8')
+  function run(section) {
+    const code = readme.split('## ' + section + '\n')[1].split('```js\n')[1].split('```')[0]
+    return execFileSync(process.execPath, ['-e', code.replace("'@rigcodeai/friendorfoe'", "'./'")], {
+      cwd, encoding: 'utf8',
+    }).trim()
+  }
+  assert.match(run('Try it'), /false sql_injection$/)
+  assert.equal(run('Use'), '200 []')
+})

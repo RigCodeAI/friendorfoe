@@ -127,6 +127,8 @@ pub enum JwtError {
     InvalidNbf,
     /// `max_calls` is present but not a non-negative integer.
     InvalidMaxCalls,
+    /// `max_rows` is present but not a supported row count.
+    InvalidMaxRows,
     /// A step-up proof has no `exp`.
     MissingExp,
     /// A step-up proof has no `iat`.
@@ -161,6 +163,7 @@ impl JwtError {
             Self::NotYetValid => "jwt_not_yet_valid",
             Self::InvalidNbf => "jwt_invalid_nbf",
             Self::InvalidMaxCalls => "jwt_invalid_max_calls",
+            Self::InvalidMaxRows => "jwt_invalid_max_rows",
             Self::MissingExp => "jwt_missing_exp",
             Self::MissingIat => "jwt_missing_iat",
             Self::InvalidIat => "jwt_invalid_iat",

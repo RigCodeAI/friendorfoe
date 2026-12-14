@@ -273,6 +273,12 @@ impl RequestCheck {
         self.session.clone()
     }
 
+    /// True when a missing caller identity and address prevent session history.
+    #[napi(getter)]
+    pub fn ephemeral_session(&self) -> bool {
+        lock(&self.inner).ephemeral_session
+    }
+
     /// True once the response was checked or the check was released.
     #[napi(getter)]
     pub fn finished(&self) -> bool {

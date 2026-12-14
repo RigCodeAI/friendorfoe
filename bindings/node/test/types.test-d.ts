@@ -23,6 +23,7 @@ const check = detector.checkRequest({
   body: Buffer.from('{}'),
   clientIp: req.socket.remoteAddress,
 })
+const ephemeral: boolean = check.ephemeralSession
 const blocking: Finding | null = check.blocking
 const response: ResponseCheck = check.checkResponse(200, 'ok')
 const body: Buffer | undefined = response.body
@@ -41,4 +42,4 @@ new Detector('{}', { mode: 'block' })
 // @ts-expect-error path is required
 detector.checkRequest({ method: 'GET' })
 
-export { mode, body, disposition, beforeStepUp, challenge, action, acrValues, maxAgeSeconds }
+export { mode, ephemeral, body, disposition, beforeStepUp, challenge, action, acrValues, maxAgeSeconds }

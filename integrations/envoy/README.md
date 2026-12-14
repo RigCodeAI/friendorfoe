@@ -40,61 +40,53 @@ x-friendorfoe-reason: resource_scope_violation
 The sidecar's log names what it saw, one JSON object per line:
 
 ```json
-{"ts_ms":1796696967818,"event":"finding","phase":"request","enforced":true,"layer":"invariant","disposition":"deny","reason":"resource_scope_violation","cwe":"CWE-732","score":40,"method":"GET","path":"/api/v1/units/BIRCH-1/position","client_ip":"192.168.65.1","principal":"AMBER-2","actor_class":"human","session":"1aff6b68…"}
+{"ts_ms":1796696967818,"event":"finding","phase":"request","enforced":true,"layer":"invariant","disposition":"deny","reason":"resource_scope_violation","cwe":"CWE-732","score":40,"method":"GET","path":"/api/v1/units/BIRCH-1/position","client_ip":"192.168.65.1","principal":"AMBER-1","actor_class":"human","session":"1aff6b68…"}
 ```
 
 ## In front of your own application
 
-If your application already sits behind a web server such as NGINX, leave
-that as it is and put Envoy in front of it:
+Use this path for an HTTP application already running on a Docker network.
+For an existing Envoy deployment, [configure its filter directly](#add-it-to-your-envoy).
 
+From the repository root, replace `inventory_default` with the network your
+application uses and `inventory 8123` with its DNS name and container port.
+Choose a new output directory outside the checkout. The helper builds a
+local image, seals the starter policy and renders the upstream address.
+
+```bash
+export APP_NETWORK=inventory_default
+export FRIENDORFOE_MODE=observe
+integrations/envoy/example/existing/prepare.sh ../inventory-proxy inventory 8123
+cd ../inventory-proxy
+docker compose config --quiet
+docker compose up -d
+curl -i http://127.0.0.1:8080/
+docker compose logs friendorfoe
 ```
-before:  client → NGINX → application
-after:   client → Envoy → NGINX → application
-                    ↕
-               friendorfoe
+
+Only Envoy joins the application's network. The proxy listens on loopback.
+Set `FRIENDORFOE_PORT` before startup if port 8080 is busy. Use your own
+health endpoint and confirm normal reads, writes, uploads and downloads.
+Observation keeps detector findings in the log. Envoy's transport and
+buffer limits still apply. Stop the proxy with `docker compose down`.
+
+The starter policy has no application-specific identities or scope rules.
+Start with a trusted source for each identity. Strip caller-supplied
+identity headers at ingress before assigning verified values. See the
+[example policy](example/policy.json) for principals and resource scopes.
+After editing `policy.json`, reseal and restart in the generated directory.
+
+```bash
+docker run --rm -v "$PWD/policy.json:/policy.json:ro" friendorfoe-envoy:local seal /policy.json > policy.next.json &&
+  mv policy.next.json policy.sealed.json &&
+  docker compose up -d --force-recreate friendorfoe
 ```
 
-Envoy asks the sidecar about each request and response. Nothing passes
-through the sidecar, and nothing in the application or in NGINX changes.
-
-1. **Start from the demonstration.** Copy
-   [`example/docker-compose.yaml`](example/docker-compose.yaml) and
-   [`example/envoy.yaml`](example/envoy.yaml), and remove the `upstream`
-   service.
-
-2. **Point Envoy at your server.** In `envoy.yaml`, the `upstream` cluster
-   names the address traffic is forwarded to. Replace `upstream` and `8000`
-   with your web server's host and port.
-
-3. **Give it a first policy.**
-   [`example/starter-policy.json`](example/starter-policy.json) is the
-   smallest one that loads: a name and a version. Seal it, and mount the
-   sealed file in place of the demonstration's policy:
-
-   ```bash
-   docker run --rm -v "$PWD:/work" friendorfoe-envoy seal /work/starter-policy.json > policy.sealed.json
-   ```
-
-   With this policy the sidecar knows nothing about your application. Only
-   the checks that need no policy can fire, such as SQL injection and path
-   traversal in a request. It does not yet know who your callers are or what
-   each may reach. That comes from describing them in the policy, as
-   [`example/policy.json`](example/policy.json) does for the demonstration:
-   `principals` and `resource_scopes` say which caller may read which
-   resource, `sensitive_egress_values` lists values that must not reach
-   another caller, and `per_session_canaries` turns on decoys.
-
-4. **Leave it observing.** The copied `docker-compose.yaml` observes unless
-   `FRIENDORFOE_MODE=enforce` is set. Remove the demonstration's canary keys
-   and `FRIENDORFOE_EXPOSE_REASON`.
-
-5. **Check that the application still works**, including its largest uploads
-   and downloads. Observing means the sidecar refuses nothing; Envoy is still
-   a new hop, with limits of its own. See
-   [What you need to get right in Envoy](#what-you-need-to-get-right-in-envoy).
-
-Then read the findings against real traffic before you enforce anything.
+The example uses a local digest. Authenticate deployed policies as
+described below. Switch to enforcement only after reviewing findings,
+configuring trusted identity and testing your routes. The test
+[`existing/smoke.sh`](example/existing/smoke.sh) creates its own temporary
+upstream and verifies the full observation path with Docker.
 
 ## Add it to your Envoy
 
@@ -147,7 +139,7 @@ All settings are environment variables. Only the policy is required.
 | `FRIENDORFOE_POLICY_HMAC_SECRET` | unset | When set, the policy's `hmac_sig` must verify under it. |
 | `FRIENDORFOE_POLICY_ED25519_PUBLIC_KEY` | unset | When set, the policy's `ed25519_sig` must verify under this key (64 hex characters). |
 | `FRIENDORFOE_JWT_SECRET` | unset | Secret for HS256 bearer tokens. Without it, tokens are not trusted. |
-| `FRIENDORFOE_STEP_UP_SECRET` | unset | Key your login service signs step-up proofs with (HS256). Without it no proof verifies, so a step-up can be asked for but never passed. See [Step-up](#step-up). |
+| `FRIENDORFOE_STEP_UP_SECRET` | unset | Key your login service signs step-up proofs with (HS256). Without it no proof verifies, so a step-up can be asked for but never passed. See [Step-up](#step-up-and-approval-routes). |
 | `FRIENDORFOE_SESSION_CANARY_KEY` | unset | Key for per-session decoys, at least 16 bytes. Decoys are planted only when this is set and the policy enables them. |
 | `FRIENDORFOE_SESSION_CANARY_PREFIX` | `CANARY-SES-` | Prefix of decoy identifiers. Choose one that looks like your real identifiers. |
 | `FRIENDORFOE_MAX_BODY_BYTES` | `1048576` | Bytes of each body inspected. The rest passes uninspected. |
@@ -179,7 +171,7 @@ verify, the sidecar reports `policy_reload_failed` and keeps the old one.
 | --- | --- |
 | `deny` or `divert` | `403` with body `{"error":"forbidden"}` |
 | `conflict` (a serialized route is busy) | `409` with body `{"error":"conflict"}` |
-| `step_up` (the person must verify themselves first) | `401` with a `WWW-Authenticate` challenge, described under [Step-up](#step-up) |
+| `step_up` (the person must verify themselves first) | `401` with a `WWW-Authenticate` challenge, described under [Step-up](#step-up-and-approval-routes) |
 | `deny` with reason `step_up_unavailable` (a step-up was due, and this client cannot be prompted) | `403` with body `{"error":"step_up_unavailable","error_description":"…"}` and `Cache-Control: no-store` |
 | A decoy was added | The upstream's response, with the decoy in its body |
 
@@ -337,16 +329,18 @@ choice between two modes:
 | `BUFFERED_PARTIAL` (the examples) | Passes. The sidecar judges the part that fit. | Anything after the limit is not inspected, so a payload can be hidden behind padding, and no decoy is added to that response. Request bodies reach the application chunked (below). |
 | `BUFFERED` | Envoy answers `413` to the request or `500` to the response, itself, in either mode. | Any upload or download over the limit fails, even while the sidecar only observes. |
 
-Findings that come from who the caller is and what they ask for, which is
-everything behavioural, do not depend on the body and are the same in both.
+Checks that require JSON fields, complete records or body-bound approval
+proofs need the complete body.
 If every body must be inspected in full, use `BUFFERED` and raise the limit
 above your largest legitimate body; each one is then held in memory.
 
 With `STREAMED`, only the first chunk is inspected and a refusal comes too
-late to stop the rest; with `NONE`, bodies are not inspected at all and a
-request is judged on its headers.
+late to stop the rest; with `NONE`, bodies are not inspected. For a request
+that has a body, the sidecar may only complete its header checks when the
+upstream response arrives. A refusal then cannot prevent the upstream write.
+Use full request buffering when a decision must precede execution.
 
-For [response budgets](../../README.md#measuring-data-consumption), the
+For [response budgets](../../POLICY.md#measuring-data-consumption), the
 sidecar reports the bytes Envoy sent it before applying its local inspection
 cap. With `BUFFERED_PARTIAL`, Envoy may send only a prefix, so this can
 undercount the full transfer. Record and field checks need complete JSON.

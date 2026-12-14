@@ -140,6 +140,7 @@ pub fn sample_policy() -> PolicyConfig {
         scope_value_fields: HashMap::new(),
         scope_resource_paths: HashMap::new(),
         scope_value_paths: HashMap::new(),
+        default_max_rows: None,
         principals,
         resource_scopes,
         coordinated_reads: None,

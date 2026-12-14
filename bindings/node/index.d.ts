@@ -46,6 +46,8 @@ export declare class RequestCheck {
   get actorClass(): string
   /** Opaque identifier of the caller's session. */
   get session(): string
+  /** True when a missing caller identity and address prevent session history. */
+  get ephemeralSession(): boolean
   /** True once the response was checked or the check was released. */
   get finished(): boolean
   /** Show the engine the upstream response. May be called once. */
