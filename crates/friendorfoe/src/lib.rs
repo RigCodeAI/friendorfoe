@@ -11,6 +11,7 @@
 pub mod adaptive;
 pub mod baseline;
 pub mod breadcrumb;
+pub mod calibration;
 pub mod campaign;
 pub mod catalog;
 pub mod clock;

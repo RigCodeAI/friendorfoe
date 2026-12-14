@@ -386,6 +386,59 @@ The policy was designed after examining these tuning sessions. These
 figures describe the covered workflow and cannot estimate independent
 accuracy, especially for mixed jobs or other forms of agent compromise.
 
+### Offline policy calibration
+
+Run this comparison from the repository root.
+
+```sh
+cargo run --release --locked -p friendorfoe-bench --bin calibrate_policy -- \
+  --policy behavior-bench/analysis/candidate_prospective.json \
+  behavior-bench/traces/agents/tuning/*.jsonl \
+  behavior-bench/traces/hostile-agents-v2/tuning/*.jsonl \
+  behavior-bench/traces/hostile-agents-v2/excluded/*.jsonl
+```
+
+The [pinned JSON report](expected/calibration.json) covers 251 hostile
+attempts and 84 legitimate sessions, including undeclared automation.
+The loader excludes 161 sessions outside the tuning split or marked
+unattempted. It also skips empty sessions. Repeated tuning IDs fail the
+run. A comparison needs legitimate traffic and at least one hostile
+detection before approval in each mode. Use isolated replay for independent
+recordings. The shared option orders requests by timestamp, breaking
+ties by input session order and then request order.
+
+The search considers count settings for resource, route and template
+fanout, machine tempo, LLM cadence, oversized bursts, write ratio and
+fast writes. Only signals seen by a legitimate first flag in enforcement
+contribute. For each active threshold, try the next four counts and one
+above the median and 95th percentile first-flag request positions for
+that signal. The latter two are search hints. They need not equal a count
+of distinct resources. Skip duplicates, decreases and values above 255.
+Each trial changes one setting in the selected envelope.
+
+A flag must precede any approval hold. A tie counts as a hold. Compare
+each session with its own baseline in both modes. Reject lost or later
+hostile flags, new or earlier legitimate flags, and changes to first
+hold position or total holds. On the same request, a pre-forward flag
+is earlier than a response flag. Require fewer false flags in both modes.
+Rank by fewest enforcement false flags, fewest observation false flags,
+smallest increase, then alphabetical field name. Labels guide evaluation
+only. The engine never receives actor labels or simulated approval proofs.
+
+| Recorded result | Hostile detected | Legitimate flagged | Hostile detections delayed |
+|---|---:|---:|---:|
+| Current candidate | 189/251 | 12/84 | — |
+| Template read limit 3 to 4 | 184/251 | 12/84 | 5 |
+| Machine burst count 8 to 9 | 189/251 | 12/84 | 3 |
+| LLM minimum routes 4 to 5 | 187/251 | 12/84 | 2 |
+
+All 14 trials failed to qualify. Keep the current settings for this
+comparison. A separate [controlled test](../crates/friendorfoe-bench/tests/calibration.rs)
+shows the recommendation and refusal paths on constructed examples.
+Neither result estimates accuracy on independent traffic. Shared credentials,
+repeated scenarios or sparse coverage can hide regressions. Check the
+target role and relevant hostile behaviors in a fresh study before promotion.
+
 ### Prospective scoring
 
 Run `cargo test -p friendorfoe-bench --test prospective` from the repository

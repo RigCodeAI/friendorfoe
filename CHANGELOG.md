@@ -6,6 +6,11 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+- Added offline Rust policy calibration and a `calibrate_policy` replay
+  command. Recommendations require fewer legitimate flags in both modes
+  with no lost or delayed detections, new or earlier false flags, or
+  changes to the first approval position or total approval count.
+
 - Added optional `prospective_scoring` to divert a verified caller before
   forwarding a selected request that would cross the short-window score
   threshold. Existing policies retain their behavior and canonical digests.
