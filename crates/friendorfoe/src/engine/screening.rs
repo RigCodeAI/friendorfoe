@@ -879,7 +879,15 @@ impl Engine {
             .catalog
             .get()
             .and(policy.catalog_workflows.as_ref())
-            .and_then(|rules| rules.group(ctx, req, &self.record_hash));
+            .and_then(|rules| {
+                rules.group(
+                    ctx,
+                    req,
+                    &self.record_hash,
+                    &policy.identity_headers,
+                    self.clock.now_unix_secs() as u64,
+                )
+            });
         let mut inherited;
         let effective = if let Some(wide) = policy.behavioral_envelope.as_ref().filter(|w| {
             w.enabled && !w.console_only_roles.is_empty() && env.console_only_roles.is_empty()

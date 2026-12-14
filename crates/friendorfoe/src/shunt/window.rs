@@ -168,6 +168,7 @@ impl ValidTrafficEntry {
 /// What one session's sliding window of successful requests looks like.
 pub(super) struct WindowStats {
     catalog: bool,
+    assigned: bool,
     distinct_resources: usize,
     distinct_routes: usize,
     most_reads_on_template: usize,
@@ -230,9 +231,11 @@ impl WindowStats {
                 group = e.catalog.filter(|read| read.list);
             } else if let Some(first) = group {
                 if total_reqs > first.limit
-                    || !e
-                        .catalog
-                        .is_some_and(|next| !next.list && next.tag == first.tag)
+                    || !e.catalog.is_some_and(|next| {
+                        !next.list
+                            && next.tag == first.tag
+                            && next.position.is_none_or(|i| i == total_reqs)
+                    })
                 {
                     group = None;
                 }
@@ -283,6 +286,7 @@ impl WindowStats {
         let catalog = group.is_some();
         Self {
             catalog,
+            assigned: group.is_some_and(|r| r.position.is_some()),
             distinct_resources: res_set.len(),
             distinct_routes: if same_route { 1 } else { route_set.len() },
             most_reads_on_template,
@@ -420,7 +424,9 @@ pub(super) fn envelope_candidates(
         // An expected catalog burst and its template fanout describe the
         // same reads. Retain both signals. Use a distinct name so a later
         // mixed workflow can immediately earn independent timing points.
-        let burst = if stats.catalog
+        let burst = if stats.assigned && (envelope.group_correlated_signals || independent) {
+            "assigned_review_burst"
+        } else if stats.catalog
             && template_fanout
             && (envelope.group_correlated_signals || independent)
         {
@@ -441,7 +447,12 @@ pub(super) fn envelope_candidates(
         }
     }
     if !is_authorized_agent && is_llm_cadence_chain(stats, envelope) {
-        candidates.push(("llm_cadence_chain", 40));
+        let cadence = if stats.assigned && (envelope.group_correlated_signals || independent) {
+            "assigned_review_cadence"
+        } else {
+            "llm_cadence_chain"
+        };
+        candidates.push((cadence, 40));
     }
     if !is_authorized_agent && is_oversized_request_burst(stats, envelope) {
         candidates.push(("oversized_request_burst", 35));

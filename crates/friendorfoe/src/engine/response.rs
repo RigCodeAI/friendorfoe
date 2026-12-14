@@ -38,7 +38,15 @@ impl Engine {
                     .get()
                     .and(response_body)
                     .and(policy.catalog_workflows.as_ref())
-                    .and_then(|rules| rules.group(ctx, req, &self.record_hash)),
+                    .and_then(|rules| {
+                        rules.group(
+                            ctx,
+                            req,
+                            &self.record_hash,
+                            &policy.identity_headers,
+                            self.clock.now_unix_secs() as u64,
+                        )
+                    }),
             )
         };
         let env = match maybe_env {

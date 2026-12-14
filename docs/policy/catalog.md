@@ -61,3 +61,44 @@ HEAD and POST. Omit the duration and actions for grouping alone. The
 [fleet example](../../behavior-bench/analysis/candidate_catalog.json) and
 [paired results](../../behavior-bench/TUNING.md#catalog-workflows) illustrate the
 tradeoff. Use task authorization for explicit per-task grants and budgets.
+
+## Assigned reads
+
+Available from source. A trusted application can identify a short, ordered
+review and assign it to a certificate alias. For example, a worker must
+collect the position and status of each unit in turn.
+
+```json
+{
+  "catalog_workflows": [{
+    "assigned_review": {
+      "credential": "review-17", "principal_id": "sam", "scope": "north",
+      "starts_at": 1800000000, "expires_at": 1800000300,
+      "reads": ["/units?sector=north", "/units/A/position", "/units/A/status",
+                "/units/B/position", "/units/B/status"]
+    }
+  }]
+}
+```
+
+Configure the same principal and scope under `principals.review-17`. Strip
+all client identity headers and set the alias only for the verified assignment.
+Use 1–128 distinct GET targets, literal paths and ordered query pairs with
+ASCII unreserved names and values. The interval is half-open in Unix seconds
+and lasts at most an hour. A credential selects one review.
+
+With grouped or independent scoring, an exact prefix in the successful
+request window groups timing and collection evidence. An extra, changed,
+reordered or expired step restores ordinary timing. Other checks still apply.
+This rule grants no access, spends no task budget of its own and cannot
+distinguish a compromised worker performing exactly its assigned reads.
+Prefer [task grants](tasks.md) for mandatory limits.
+
+Run `cargo test -p friendorfoe-bench --test reviews`. The diagnostic simulates
+a five-minute assignment on every matching dispatcher credential in both
+classes. Alternating position and status per unit reduced legitimate tuning
+flags from 12/84 to 10/84 with 189/251 hostile flags at unchanged positions.
+Grouping all positions first reduced legitimate flags to 8/84 but lost two
+hostile flags. The scripted controls remained at 15/90. These assignments
+were added for analysis and were absent from the original recordings.
+Do not give every dispatcher an exemption.
