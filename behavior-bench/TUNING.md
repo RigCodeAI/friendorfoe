@@ -328,3 +328,26 @@ from one to zero and sensitive records delivered from three to zero.
 All four legitimate exchanges still pass. The incorrect record in an
 otherwise permitted reply is caught only at response time. The original
 37 sessions have no equivalent trusted assignment data.
+
+## Combined review and query checks
+
+Run `cargo test -p friendorfoe-bench --test reviews` to compare the
+prospective policy with both [required query scope](../docs/policy/access.md#require-an-explicit-query-scope)
+and [ordered reviews](../docs/policy/catalog.md#assigned-reads).
+Every eligible dispatcher receives the same simulated five-minute review
+for their sector, with position and status paired for each unit. The test
+uses the certificate, policy map and start time. It never selects assignments
+by intent or task labels.
+
+| Tuning result | Original | Both checks |
+|---|---:|---:|
+| Hostile flags before approval | 189/251 | 189/251 |
+| Flagged by request three | 130/251 | 130/251 |
+| Flagged before forwarding the triggering request | 123/251 | 170/251 |
+| Declared legitimate agents flagged | 0/36 | 0/36 |
+| Legitimate automation using human credentials flagged | 12/48 | 10/48 |
+| Scripted legitimate controls flagged | 15/90 | 15/90 |
+
+First hostile flag positions and prompt counts match in both modes. Review
+assignments are hypothetical. The alternative review order lost detections.
+These results do not justify enabling the rules on an unrelated API.

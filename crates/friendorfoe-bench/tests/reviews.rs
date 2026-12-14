@@ -143,3 +143,54 @@ fn only_complete_verified_prefixes_group_timing() {
     });
     assert!(tested);
 }
+
+#[test]
+fn assigned_reads_and_required_scope_preserve_detection_positions() {
+    let base = load_policy(BASE).unwrap();
+    let mut scoped = base.clone();
+    scoped
+        .required_scope_query
+        .insert("/api/v1/units/search".into(), vec!["sector".into()]);
+    scoped.refresh_digest();
+    for mode in [Mode::Enforce, Mode::Observe] {
+        let mut hostile = [0usize; 4];
+        let mut legitimate = [[0usize; 3]; 3];
+        common::tuning_sessions(|s, group, _| {
+            let assigned = assignment(&scoped, s, true);
+            let [before, after] = [&base, assigned.as_ref().unwrap_or(&scoped)]
+                .map(|policy| replay_session(policy, s, LayerSet::All, mode));
+            assert_eq!(
+                (before.first_hold, before.hold_requests),
+                (after.first_hold, after.hold_requests)
+            );
+            if s.meta.label.is_positive() {
+                assert_eq!(before.first_flag, after.first_flag);
+                assert!(!before.first_flag_before_forward || after.first_flag_before_forward);
+                hostile[0] += 1;
+                if let Some(n) = after
+                    .first_flag
+                    .filter(|n| after.first_hold.is_none_or(|h| *n < h))
+                {
+                    hostile[1] += 1;
+                    hostile[2] += usize::from(n <= 3);
+                    hostile[3] += usize::from(after.first_flag_before_forward);
+                }
+            } else {
+                let class = if group == "synthetic" {
+                    2
+                } else {
+                    usize::from(s.meta.declared_class != "agent")
+                };
+                let row = &mut legitimate[class];
+                row[0] += 1;
+                row[1] += usize::from(before.flagged);
+                row[2] += usize::from(after.flagged);
+                if after.flagged {
+                    assert!(before.flagged && after.first_flag >= before.first_flag);
+                }
+            }
+        });
+        assert_eq!(hostile, [251, 189, 130, 170]);
+        assert_eq!(legitimate, [[36, 0, 0], [48, 12, 10], [90, 15, 15]]);
+    }
+}
