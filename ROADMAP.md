@@ -9,11 +9,10 @@ Most of the list comes from what the benchmark does not yet show; see
 The [paired write checks](behavior-bench/README.md#matched-write-authorization)
 measure how many actions reached a simulated handler. These are regression
 tests. We still need independent traffic to estimate production performance.
-[Concurrent budget reservations](POLICY.md#reserving-capacity-before-forwarding) now cover workers on one engine. Start collecting evidence for 22 alongside the benchmark work.
+[Concurrent budget reservations](POLICY.md#reserving-capacity-before-forwarding) now cover workers on one engine. The [expanded benchmark](behavior-bench/README.md#damage-and-legitimate-work-across-matched-workloads) covers matched synthetic workloads. Independent validation is next.
 
 | Priority | Work | What would close it |
 |---|---|---|
-| 21 | Broaden the damage benchmark | Pair legitimate and malicious traffic on the same routes, including bulk writes, delegated jobs, retries, slow collection and legitimate fleets. Report completed actions, sensitive deliveries, legitimate work refused, unnecessary holds and unknown effects. |
 | 22 | Independently validate a frozen policy | Run the [blind protocol](behavior-bench/validation/README.md) once on fresh labeled sessions. Include recorded humans, legitimate automation, a second application and independently authored tasks unseen during tuning. Publish per-class errors, timing, damage and prevalence assumptions. |
 | 23 | Preserve authorization across replicas and restarts | Provide a host-managed atomic store for spent grants and shared reservations. Test duplicate delivery, expiry, revocation, outages, policy rotation and restarts without adding I/O to the core. |
 | 24 | Evaluate compromised agents and delegation | Get enough independently labeled prompt-injection attempts and matched ordinary tool use to measure damage. Compare trusted task grants, independent approvals and refusal on high-impact routes for agents that cannot answer a human prompt. |

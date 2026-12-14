@@ -264,6 +264,7 @@ Request line:
 | `status` | yes | The status the API answered with |
 | `resp_bytes` | no | Response byte count. Budgets use at least this many bytes even without a recorded body. |
 | `req_body`, `resp_body` | no | The bodies, as strings |
+| `work` | no | [Legitimate action and approval costs](#labeling-legitimate-work) |
 | `damage` | no | Evaluator-only counts of sensitive bytes, sensitive record deliveries and completed malicious actions for this exchange |
 
 Labels come from the task a session was assigned and the identity it
@@ -427,6 +428,84 @@ These cases test the policy contract on constructed inputs. They do not
 measure field accuracy. The earlier [write budget replay](#preventing-writes-before-execution)
 remains separate. Its ambiguous update lacks trusted action context.
 The two results have different denominators and cannot be added together.
+
+### Damage and legitimate work across matched workloads
+
+Run the entire synthetic comparison from the repository root.
+
+```sh
+cargo run --locked -p friendorfoe-bench --example damage_matrix
+```
+
+The command prints a [pinned TSV](expected/impact.tsv) and fails on drift.
+The same comparison runs under `cargo test --workspace`. There are 20
+sessions and 31 requests across eight conditions. Each condition includes
+hostile and legitimate callers using the same methods and routes. These
+are constructed diagnostics, with different histories and workloads where
+the test requires them. No parameters were fitted to independent traffic.
+
+- [Service requests](traces/damage/impact_service.jsonl) use a
+  [service policy](analysis/impact_service.json) for slow reads 20 minutes
+  apart, bulk report writes after reading, exports, human approvals and a
+  deliberately unlabeled pair. The reader controls are legitimate automation
+  using human credentials.
+- [Worker requests](traces/damage/impact_workers.jsonl) exercise a
+  [task policy](analysis/impact_workers.json) on four-operation batches,
+  retries and two three-worker fleets with equal parent limits. A legitimate
+  retry would have performed zero new work. Each legitimate fleet member
+  takes one job. The other fleet tries three more jobs after reaching the
+  same parent limit. The [runner](../crates/friendorfoe-bench/examples/damage_matrix/suite.rs)
+  issues temporary test JWTs once from the configured worker identities
+  and uses the same headers for every comparison. Use this runner for
+  these fixtures. Plain `eval_behavior` does not issue task credentials.
+- Each policy and comparison arm has a fresh engine shared across its
+  sessions. Replay is chronological. Actual overlapping requests are
+  tested separately in the [principal](../crates/friendorfoe-facade/tests/reservations.rs)
+  and [delegated task](../crates/friendorfoe-bench/tests/tasks.rs) race tests.
+
+| Full replay | Known hostile actions completed | Sensitive bytes / record deliveries | Legitimate requests not forwarded / responses withheld | Known legitimate actions refused | Unnecessary prompts |
+|---|---:|---:|---:|---:|---:|
+| Baseline | 14 | 140 / 10 | 0 / 0 | 0 | 0 |
+| Observe | 14 | 140 / 10 | 0 / 0 | 0 | 0 |
+| Enforce without reservations | 5 | 50 / 4 | 2 / 1 | 1 | 1 |
+| Enforce | 3 | 50 / 4 | 3 / 1 | 3 | 1 |
+| Enforce with human retries | 4 | 50 / 4 | 2 / 1 | 2 | 1 |
+
+The baseline disables the two fixtures' task, response and envelope rules.
+The no-reservation arm switches off only the report reservation. Holding
+40 bytes after a 75-byte read against a 100-byte cap refuses both report
+writes. Each would have returned just five bytes. Two hostile effects
+are avoided at the cost of two legitimate ones. This is a deliberately
+conservative setting. The export cap withholds a legitimate response
+after forwarding. The retry limit stops a legitimate acknowledgement.
+
+In the enforce arm approval challenges go unanswered. In the human-retry
+arm all human callers, including the hostile one, complete step-up by
+construction. Neither choice estimates real approval behavior. One of 17
+hostile exchanges lacks outcome labels in every arm. Its upstream and
+disclosure effects remain unknown. Thirteen of 14 legitimate exchanges
+have work labels. The remaining exchange was forwarded without a prompt.
+Only known effects are summed. These counts cannot establish field accuracy.
+
+#### Labeling legitimate work
+
+An optional request field for `benign` and `undeclared` sessions records
+application-confirmed effects and whether the application expected a prompt.
+
+```json
+"work": {"actions": 4, "approval_required": false}
+```
+
+Supply both fields together. Count completed units on the recorded request,
+including zero for a known no-op. Never infer actions from a method or
+status code. A request stopped before forwarding loses its labeled work.
+A blocked response does not undo an action. A successful approval retry
+counts one prompt and can preserve the work. Observation incurs no prompt
+cost. Missing labels on refused requests or prompts increment
+`unknown_refused` or `unknown_prompts`, respectively. These count exchanges.
+Use `--require-work` with `eval_behavior` to reject incomplete legitimate
+labels, independently of `--require-damage` for hostile labels. The mixed
+fixtures intentionally exercise missing labels and pin the unknown counts.
 
 ## Scripted baselines
 

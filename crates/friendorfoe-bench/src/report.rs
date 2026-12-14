@@ -280,11 +280,16 @@ fn render_damage(out: &mut String, scored: &[Scored]) {
 
 fn damage_suffix(o: &SessionOutcome) -> String {
     let d = &o.damage;
+    let work = if o.work.labeled > 0 {
+        format!("\twork {}", o.work)
+    } else {
+        String::new()
+    };
     if d.labeled == 0 {
-        return String::new();
+        return work;
     }
     format!(
-        "\tlabeled={}/{}\tbefore_flag {}\tthrough_first {}\tfull {}",
+        "\tlabeled={}/{}\tbefore_flag {}\tthrough_first {}\tfull {}{work}",
         d.labeled, o.requests, d.before_flag, d.through_first, d.full
     )
 }
@@ -397,6 +402,13 @@ pub fn render_view(view: View, scored: &[Scored]) -> String {
     }
 
     render_damage(&mut out, scored);
+    let mut work = crate::damage::WorkReport::default();
+    for session in scored.iter().filter(|s| !s.meta.label.is_positive()) {
+        work.add(&session.outcome.work);
+    }
+    if work.labeled > 0 || scored.iter().any(|s| s.outcome.damage.labeled > 0) {
+        let _ = writeln!(out, "legitimate work {work}");
+    }
     let c = Confusion::of(scored);
     let flagged = c.true_positives + c.false_positives;
     let (recall_lo, recall_hi) = wilson_interval(c.true_positives, c.positives());

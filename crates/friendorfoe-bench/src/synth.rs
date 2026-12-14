@@ -250,6 +250,7 @@ impl<'f> Recorder<'f> {
             req_body: None,
             resp_body: None,
             damage: None,
+            work: None,
         });
     }
 

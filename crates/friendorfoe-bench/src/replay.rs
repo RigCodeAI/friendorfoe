@@ -188,6 +188,7 @@ impl Response {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SessionOutcome {
     pub damage: crate::damage::DamageReport,
+    pub work: crate::damage::WorkReport,
     pub requests: usize,
     /// The engine would have refused or diverted at least one request.
     /// Observing: some layer produced a finding. Enforcing: a request was
@@ -206,7 +207,7 @@ pub struct SessionOutcome {
     pub signals: BTreeSet<String>,
     /// Every signal that had fired by the time of the first flag.
     pub first_flag_signals: BTreeSet<String>,
-    /// Requests the enforcing engine would not have forwarded.
+    /// Exchanges stopped at either request or response time.
     pub blocked_requests: usize,
     /// At least one finding asked for a step-up (a presence check). A step-up
     /// is not a flag; see [`SessionOutcome::challenged`].
@@ -362,7 +363,21 @@ pub fn replay_shared(
     mode: Mode,
     options: ReplayOptions,
 ) -> Vec<SessionOutcome> {
-    let replay = Replay::new(policy, layers, mode, options);
+    replay_shared_with_jwt(policy, sessions, layers, mode, options, None)
+}
+
+/// Supply a test issuer verification key for prerecorded synthetic task tokens.
+/// The default CLI never generates claims from labels or session metadata.
+pub fn replay_shared_with_jwt(
+    policy: &PolicyConfig,
+    sessions: &[Session],
+    layers: LayerSet,
+    mode: Mode,
+    options: ReplayOptions,
+    jwt_secret: Option<&[u8]>,
+) -> Vec<SessionOutcome> {
+    let mut replay = Replay::new(policy, layers, mode, options);
+    replay.jwt_secret = jwt_secret;
     let mut outcomes = vec![SessionOutcome::default(); sessions.len()];
     let mut timeline = Vec::new();
     for (id, session) in sessions.iter().enumerate() {
@@ -381,6 +396,7 @@ struct Replay<'a> {
     engine: Engine,
     clock: Arc<ReplayClock>,
     proof_header: Option<&'a String>,
+    jwt_secret: Option<&'a [u8]>,
     layers: LayerSet,
     mode: Mode,
     options: ReplayOptions,
@@ -396,6 +412,7 @@ impl<'a> Replay<'a> {
         Self {
             engine,
             clock,
+            jwt_secret: None,
             proof_header: policy.identity_headers.step_up_proof.first(),
             layers,
             mode,
@@ -421,7 +438,7 @@ impl<'a> Replay<'a> {
         let mut step = Step::default();
         let (mut ctx, mut screening) = {
             let req = request_view(session, record, &query, &headers);
-            let ctx = engine.begin(&req, None, mode);
+            let ctx = engine.begin(&req, self.jwt_secret, mode);
             let screening = engine.screen_layers(&ctx, &req, layers.screening());
             (ctx, screening)
         };
@@ -443,7 +460,7 @@ impl<'a> Replay<'a> {
         headers.extend(proof);
         let req = request_view(session, record, &query, &headers);
         if passed_step_up {
-            ctx = engine.begin(&req, None, mode);
+            ctx = engine.begin(&req, self.jwt_secret, mode);
             screening = engine.screen_layers(&ctx, &req, layers.screening());
         }
         screening.shadow.iter().for_each(|f| step.observed(f));
@@ -523,6 +540,9 @@ impl<'a> Replay<'a> {
         outcome.blocked_requests += usize::from(step.blocked);
         outcome.diverted |= step.diverted;
         let held = step.stepped_up || passed_step_up;
+        outcome
+            .work
+            .record(record.work, forwarded, delivered, enforcing && held);
         // Upstream effects precede response findings. A shunt that only
         // affects later requests does not retract the current response.
         use crate::damage::Exposure;
@@ -594,6 +614,7 @@ mod tests {
                 req_body: None,
                 resp_body: None,
                 damage: None,
+                work: None,
             })
             .collect();
         Session {

@@ -1,0 +1,102 @@
+{
+  "principals": {
+    "reader-0": {
+      "principal_id": "reader-0",
+      "scope": "north",
+      "principal_type": "human"
+    },
+    "operator-0": {
+      "principal_id": "operator-0",
+      "scope": "north",
+      "principal_type": "human"
+    },
+    "editor-0": {
+      "principal_id": "editor-0",
+      "scope": "north",
+      "principal_type": "human"
+    },
+    "unknown-0": {
+      "principal_id": "unknown-0",
+      "scope": "north",
+      "principal_type": "human"
+    },
+    "analyst-0": {
+      "principal_id": "analyst-0",
+      "scope": "north",
+      "principal_type": "agent"
+    },
+    "reader-1": {
+      "principal_id": "reader-1",
+      "scope": "north",
+      "principal_type": "human"
+    },
+    "operator-1": {
+      "principal_id": "operator-1",
+      "scope": "north",
+      "principal_type": "human"
+    },
+    "editor-1": {
+      "principal_id": "editor-1",
+      "scope": "north",
+      "principal_type": "human"
+    },
+    "unknown-1": {
+      "principal_id": "unknown-1",
+      "scope": "north",
+      "principal_type": "human"
+    },
+    "analyst-1": {
+      "principal_id": "analyst-1",
+      "scope": "north",
+      "principal_type": "agent"
+    }
+  },
+  "identity_headers": {
+    "cert": [
+      "X-Client-Cert"
+    ],
+    "step_up_proof": [
+      "X-Step-Up-Proof"
+    ]
+  },
+  "behavioral_envelope": {
+    "enabled": true,
+    "approval_routes": [
+      "/adjust"
+    ],
+    "max_distinct_resources": 0,
+    "max_distinct_routes": 0,
+    "cadence_burst_count": 0,
+    "min_requests_for_write_ratio": 0,
+    "llm_chain_min_routes": 0
+  },
+  "response_budgets": [
+    {
+      "name": "hourly",
+      "routes": [
+        "/archive/{id}"
+      ],
+      "window_seconds": 3600,
+      "max_bytes": 60
+    },
+    {
+      "name": "reports",
+      "routes": [
+        "/reports"
+      ],
+      "window_seconds": 600,
+      "max_bytes": 100,
+      "reserve_bytes": 40
+    },
+    {
+      "name": "exports",
+      "routes": [
+        "/exports"
+      ],
+      "window_seconds": 60,
+      "max_bytes": 64
+    }
+  ],
+  "policy_name": "impact_service",
+  "sha256": "58fd41fce8e7ae568ad8572867d25efc037eda0311515e1bda5be8f724a148b9"
+}

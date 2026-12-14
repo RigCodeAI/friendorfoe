@@ -96,6 +96,7 @@ pub struct RequestRecord {
     pub req_body: Option<String>,
     pub resp_body: Option<String>,
     pub damage: Option<crate::damage::Damage>,
+    pub work: Option<crate::damage::Work>,
 }
 
 /// A session and its requests, in timestamp order.
@@ -199,6 +200,7 @@ fn parse_request(obj: &JsonValue) -> Result<RequestRecord, String> {
     let size = resp_bytes.max(resp_body.as_ref().map_or(0, |s| s.len() as u64));
     Ok(RequestRecord {
         damage: crate::damage::Damage::parse(obj, size)?,
+        work: crate::damage::Work::parse(obj)?,
         session_id: required_str(obj, "session_id")?,
         ts_ms,
         method: required_str(obj, "method")?.to_ascii_uppercase(),
@@ -250,6 +252,9 @@ pub fn parse_trace(text: &str) -> Result<Vec<Session>, TraceError> {
                         record.session_id
                     )));
                 };
+                if record.work.is_some() && sessions[at].meta.label.is_positive() {
+                    return Err(fail("work belongs only to legitimate sessions".into()));
+                }
                 sessions[at].requests.push(record);
             }
             _ => {
@@ -331,6 +336,13 @@ pub fn write_trace(sessions: &[Session]) -> String {
                 ",\"status\":{},\"resp_bytes\":{}",
                 req.status, req.resp_bytes
             );
+            if let Some(w) = req.work {
+                let _ = write!(
+                    out,
+                    r#","work":{{"actions":{},"approval_required":{}}}"#,
+                    w.actions, w.approval_required
+                );
+            }
             if let Some(d) = req.damage {
                 let _ = write!(
                     out,
@@ -384,6 +396,7 @@ mod tests {
                 req_body: Some("{\"unit\":\"AMBER-1\"}".to_string()),
                 resp_body: None,
                 damage: None,
+                work: None,
             }],
         }
     }

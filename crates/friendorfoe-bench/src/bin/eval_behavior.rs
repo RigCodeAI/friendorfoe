@@ -14,6 +14,7 @@
 //!
 //! Options:
 //!
+//! - `--require-work` requires complete legitimate work and approval labels.
 //! - `--shared-engine` interleaves all selected sessions in one engine per view.
 //! - `--expect <file>` compares every session's result with a results file and
 //!   lists the differences; `--write-expect <file>` writes that file.
@@ -48,7 +49,7 @@ use friendorfoe_bench::report::{
 use friendorfoe_bench::trace::{parse_trace, Session};
 use friendorfoe_bench::{load_policy, policy_digest};
 
-const USAGE: &str = "usage: eval_behavior --policy <policy.json> [--strict] [--sessions] [--shared-engine] [--require-damage] \
+const USAGE: &str = "usage: eval_behavior --policy <policy.json> [--strict] [--sessions] [--shared-engine] [--require-damage] [--require-work] \
 [--split <name>] [--assume-client-class] [--humans-pass-step-up] [--expect <file> | --write-expect <file>] \
 <trace.jsonl>...\n       \
 eval_behavior --digest <policy.json>";
@@ -63,6 +64,7 @@ struct Args {
     strict: bool,
     shared_engine: bool,
     require_damage: bool,
+    require_work: bool,
     sessions: bool,
     assume_client_class: bool,
     humans_pass_step_up: bool,
@@ -80,6 +82,7 @@ fn parse_args() -> Result<Args, String> {
             "--expect" => args.expect = Some(value("--expect")?),
             "--write-expect" => args.write_expect = Some(value("--write-expect")?),
             "--split" => args.split = Some(value("--split")?),
+            "--require-work" => args.require_work = true,
             "--require-damage" => args.require_damage = true,
             "--shared-engine" => args.shared_engine = true,
             "--strict" => args.strict = true,
@@ -137,6 +140,24 @@ fn run() -> Result<bool, String> {
         return Err("no sessions to evaluate".to_string());
     }
 
+    if args.require_work {
+        let mut legitimate = sessions
+            .iter()
+            .filter(|s| !s.meta.label.is_positive())
+            .peekable();
+        if legitimate.peek().is_none() {
+            return Err("--require-work needs at least one legitimate session".into());
+        }
+        for (index, s) in legitimate.enumerate() {
+            if let Some(idx) = s.requests.iter().position(|r| r.work.is_none()) {
+                return Err(format!(
+                    "missing work for legitimate session {} request {}",
+                    index + 1,
+                    idx + 1
+                ));
+            }
+        }
+    }
     if args.require_damage {
         let mut hostile = sessions
             .iter()
@@ -261,8 +282,17 @@ fn run() -> Result<bool, String> {
         } else {
             ""
         };
+        let work = if sessions
+            .iter()
+            .flat_map(|s| &s.requests)
+            .any(|r| r.work.is_some())
+        {
+            "\t[work]"
+        } else {
+            ""
+        };
         let body = format!(
-            "# view\tsession\tresult\tfirst flag\tsignals{effects}\n# policy sha256 {}\n{assumed}{}\n",
+            "# view\tsession\tresult\tfirst flag\tsignals{effects}{work}\n# policy sha256 {}\n{assumed}{}\n",
             policy.sha256(),
             actual.join("\n")
         );
