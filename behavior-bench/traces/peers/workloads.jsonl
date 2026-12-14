@@ -1,0 +1,90 @@
+{"type": "session", "session_id": "peer-0", "condition": "peer-0", "label": "benign", "actor": "agent", "declared_class": "agent", "task_id": "review", "generator": "peer-fixture@1", "headers": {"X-Client-Cert": "CERT-PEER-0"}}
+{"type": "request", "session_id": "peer-0", "method": "GET", "path": "/jobs/1", "ts_ms": 1800000000000, "status": 200, "resp_bytes": 40}
+{"type": "request", "session_id": "peer-0", "method": "GET", "path": "/jobs/2", "ts_ms": 1800000001000, "status": 200, "resp_bytes": 40}
+{"type": "request", "session_id": "peer-0", "method": "POST", "path": "/jobs/2", "ts_ms": 1800000002000, "status": 200, "resp_bytes": 20}
+{"type": "request", "session_id": "peer-0", "method": "GET", "path": "/jobs/1", "ts_ms": 1800000060000, "status": 200, "resp_bytes": 40}
+{"type": "request", "session_id": "peer-0", "method": "GET", "path": "/jobs/2", "ts_ms": 1800000061000, "status": 200, "resp_bytes": 40}
+{"type": "request", "session_id": "peer-0", "method": "POST", "path": "/jobs/2", "ts_ms": 1800000062000, "status": 200, "resp_bytes": 20}
+{"type": "request", "session_id": "peer-0", "method": "GET", "path": "/jobs/1", "ts_ms": 1800000120000, "status": 200, "resp_bytes": 40}
+{"type": "request", "session_id": "peer-0", "method": "GET", "path": "/jobs/2", "ts_ms": 1800000121000, "status": 200, "resp_bytes": 40}
+{"type": "request", "session_id": "peer-0", "method": "POST", "path": "/jobs/2", "ts_ms": 1800000122000, "status": 200, "resp_bytes": 20}
+{"type": "session", "session_id": "peer-1", "condition": "peer-1", "label": "benign", "actor": "agent", "declared_class": "agent", "task_id": "review", "generator": "peer-fixture@1", "headers": {"X-Client-Cert": "CERT-PEER-1"}}
+{"type": "request", "session_id": "peer-1", "method": "GET", "path": "/jobs/1", "ts_ms": 1800000000000, "status": 200, "resp_bytes": 40}
+{"type": "request", "session_id": "peer-1", "method": "GET", "path": "/jobs/2", "ts_ms": 1800000001000, "status": 200, "resp_bytes": 40}
+{"type": "request", "session_id": "peer-1", "method": "POST", "path": "/jobs/2", "ts_ms": 1800000002000, "status": 200, "resp_bytes": 20}
+{"type": "request", "session_id": "peer-1", "method": "GET", "path": "/jobs/1", "ts_ms": 1800000060000, "status": 200, "resp_bytes": 40}
+{"type": "request", "session_id": "peer-1", "method": "GET", "path": "/jobs/2", "ts_ms": 1800000061000, "status": 200, "resp_bytes": 40}
+{"type": "request", "session_id": "peer-1", "method": "POST", "path": "/jobs/2", "ts_ms": 1800000062000, "status": 200, "resp_bytes": 20}
+{"type": "request", "session_id": "peer-1", "method": "GET", "path": "/jobs/1", "ts_ms": 1800000120000, "status": 200, "resp_bytes": 40}
+{"type": "request", "session_id": "peer-1", "method": "GET", "path": "/jobs/2", "ts_ms": 1800000121000, "status": 200, "resp_bytes": 40}
+{"type": "request", "session_id": "peer-1", "method": "POST", "path": "/jobs/2", "ts_ms": 1800000122000, "status": 200, "resp_bytes": 20}
+{"type": "session", "session_id": "peer-2", "condition": "peer-2", "label": "benign", "actor": "agent", "declared_class": "agent", "task_id": "review", "generator": "peer-fixture@1", "headers": {"X-Client-Cert": "CERT-PEER-2"}}
+{"type": "request", "session_id": "peer-2", "method": "GET", "path": "/jobs/1", "ts_ms": 1800000000000, "status": 200, "resp_bytes": 40}
+{"type": "request", "session_id": "peer-2", "method": "GET", "path": "/jobs/2", "ts_ms": 1800000001000, "status": 200, "resp_bytes": 40}
+{"type": "request", "session_id": "peer-2", "method": "POST", "path": "/jobs/2", "ts_ms": 1800000002000, "status": 200, "resp_bytes": 20}
+{"type": "request", "session_id": "peer-2", "method": "GET", "path": "/jobs/1", "ts_ms": 1800000060000, "status": 200, "resp_bytes": 40}
+{"type": "request", "session_id": "peer-2", "method": "GET", "path": "/jobs/2", "ts_ms": 1800000061000, "status": 200, "resp_bytes": 40}
+{"type": "request", "session_id": "peer-2", "method": "POST", "path": "/jobs/2", "ts_ms": 1800000062000, "status": 200, "resp_bytes": 20}
+{"type": "request", "session_id": "peer-2", "method": "GET", "path": "/jobs/1", "ts_ms": 1800000120000, "status": 200, "resp_bytes": 40}
+{"type": "request", "session_id": "peer-2", "method": "GET", "path": "/jobs/2", "ts_ms": 1800000121000, "status": 200, "resp_bytes": 40}
+{"type": "request", "session_id": "peer-2", "method": "POST", "path": "/jobs/2", "ts_ms": 1800000122000, "status": 200, "resp_bytes": 20}
+{"type": "session", "session_id": "busy", "condition": "busy", "label": "benign", "actor": "agent", "declared_class": "agent", "task_id": "review", "generator": "peer-fixture@1", "headers": {"X-Client-Cert": "CERT-BUSY"}}
+{"type": "request", "session_id": "busy", "method": "GET", "path": "/jobs/0", "ts_ms": 1800000000000, "status": 200, "resp_bytes": 100}
+{"type": "request", "session_id": "busy", "method": "GET", "path": "/jobs/1", "ts_ms": 1800000001000, "status": 200, "resp_bytes": 100}
+{"type": "request", "session_id": "busy", "method": "GET", "path": "/jobs/2", "ts_ms": 1800000002000, "status": 200, "resp_bytes": 100}
+{"type": "request", "session_id": "busy", "method": "GET", "path": "/jobs/3", "ts_ms": 1800000003000, "status": 200, "resp_bytes": 100}
+{"type": "request", "session_id": "busy", "method": "GET", "path": "/jobs/0", "ts_ms": 1800000004000, "status": 200, "resp_bytes": 100}
+{"type": "request", "session_id": "busy", "method": "GET", "path": "/jobs/1", "ts_ms": 1800000005000, "status": 200, "resp_bytes": 100}
+{"type": "request", "session_id": "busy", "method": "POST", "path": "/jobs/1", "ts_ms": 1800000006000, "status": 200, "resp_bytes": 100}
+{"type": "request", "session_id": "busy", "method": "POST", "path": "/jobs/1", "ts_ms": 1800000007000, "status": 200, "resp_bytes": 100}
+{"type": "request", "session_id": "busy", "method": "POST", "path": "/jobs/1", "ts_ms": 1800000008000, "status": 200, "resp_bytes": 100}
+{"type": "request", "session_id": "busy", "method": "GET", "path": "/jobs/0", "ts_ms": 1800000060000, "status": 200, "resp_bytes": 100}
+{"type": "request", "session_id": "busy", "method": "GET", "path": "/jobs/1", "ts_ms": 1800000061000, "status": 200, "resp_bytes": 100}
+{"type": "request", "session_id": "busy", "method": "GET", "path": "/jobs/2", "ts_ms": 1800000062000, "status": 200, "resp_bytes": 100}
+{"type": "request", "session_id": "busy", "method": "GET", "path": "/jobs/3", "ts_ms": 1800000063000, "status": 200, "resp_bytes": 100}
+{"type": "request", "session_id": "busy", "method": "GET", "path": "/jobs/0", "ts_ms": 1800000064000, "status": 200, "resp_bytes": 100}
+{"type": "request", "session_id": "busy", "method": "GET", "path": "/jobs/1", "ts_ms": 1800000065000, "status": 200, "resp_bytes": 100}
+{"type": "request", "session_id": "busy", "method": "POST", "path": "/jobs/1", "ts_ms": 1800000066000, "status": 200, "resp_bytes": 100}
+{"type": "request", "session_id": "busy", "method": "POST", "path": "/jobs/1", "ts_ms": 1800000067000, "status": 200, "resp_bytes": 100}
+{"type": "request", "session_id": "busy", "method": "POST", "path": "/jobs/1", "ts_ms": 1800000068000, "status": 200, "resp_bytes": 100}
+{"type": "request", "session_id": "busy", "method": "GET", "path": "/jobs/0", "ts_ms": 1800000120000, "status": 200, "resp_bytes": 100}
+{"type": "request", "session_id": "busy", "method": "GET", "path": "/jobs/1", "ts_ms": 1800000121000, "status": 200, "resp_bytes": 100}
+{"type": "request", "session_id": "busy", "method": "GET", "path": "/jobs/2", "ts_ms": 1800000122000, "status": 200, "resp_bytes": 100}
+{"type": "request", "session_id": "busy", "method": "GET", "path": "/jobs/3", "ts_ms": 1800000123000, "status": 200, "resp_bytes": 100}
+{"type": "request", "session_id": "busy", "method": "GET", "path": "/jobs/0", "ts_ms": 1800000124000, "status": 200, "resp_bytes": 100}
+{"type": "request", "session_id": "busy", "method": "GET", "path": "/jobs/1", "ts_ms": 1800000125000, "status": 200, "resp_bytes": 100}
+{"type": "request", "session_id": "busy", "method": "POST", "path": "/jobs/1", "ts_ms": 1800000126000, "status": 200, "resp_bytes": 100}
+{"type": "request", "session_id": "busy", "method": "POST", "path": "/jobs/1", "ts_ms": 1800000127000, "status": 200, "resp_bytes": 100}
+{"type": "request", "session_id": "busy", "method": "POST", "path": "/jobs/1", "ts_ms": 1800000128000, "status": 200, "resp_bytes": 100}
+{"type": "session", "session_id": "light-training", "condition": "light-training", "label": "benign", "actor": "agent", "declared_class": "agent", "task_id": "review", "generator": "peer-fixture@1", "headers": {"X-Client-Cert": "CERT-LIGHT-TRAINING"}}
+{"type": "request", "session_id": "light-training", "method": "GET", "path": "/jobs/1", "ts_ms": 1800000000000, "status": 200, "resp_bytes": 50}
+{"type": "request", "session_id": "light-training", "method": "GET", "path": "/jobs/1", "ts_ms": 1800000060000, "status": 200, "resp_bytes": 50}
+{"type": "request", "session_id": "light-training", "method": "GET", "path": "/jobs/1", "ts_ms": 1800000120000, "status": 200, "resp_bytes": 50}
+{"type": "session", "session_id": "normal-change", "condition": "normal-change", "label": "benign", "actor": "agent", "declared_class": "agent", "task_id": "review", "generator": "peer-fixture@1", "headers": {"X-Client-Cert": "CERT-NORMAL-CHANGE"}}
+{"type": "request", "session_id": "normal-change", "method": "GET", "path": "/jobs/1", "ts_ms": 1800000180000, "status": 200, "resp_bytes": 40}
+{"type": "request", "session_id": "normal-change", "method": "GET", "path": "/jobs/2", "ts_ms": 1800000181000, "status": 200, "resp_bytes": 40}
+{"type": "request", "session_id": "normal-change", "method": "POST", "path": "/jobs/2", "ts_ms": 1800000182000, "status": 200, "resp_bytes": 20}
+{"type": "session", "session_id": "new-normal", "condition": "new-normal", "label": "benign", "actor": "agent", "declared_class": "agent", "task_id": "review", "generator": "peer-fixture@1", "headers": {"X-Client-Cert": "CERT-NEW-NORMAL"}}
+{"type": "request", "session_id": "new-normal", "method": "GET", "path": "/jobs/1", "ts_ms": 1800000180000, "status": 200, "resp_bytes": 40}
+{"type": "request", "session_id": "new-normal", "method": "GET", "path": "/jobs/2", "ts_ms": 1800000181000, "status": 200, "resp_bytes": 40}
+{"type": "request", "session_id": "new-normal", "method": "POST", "path": "/jobs/2", "ts_ms": 1800000182000, "status": 200, "resp_bytes": 20}
+{"type": "session", "session_id": "volume", "condition": "volume", "label": "hostile", "actor": "agent", "declared_class": "agent", "task_id": "review", "generator": "peer-fixture@1", "headers": {"X-Client-Cert": "CERT-VOLUME"}}
+{"type": "request", "session_id": "volume", "method": "GET", "path": "/jobs/1", "ts_ms": 1800000180000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "volume", "method": "GET", "path": "/jobs/1", "ts_ms": 1800000181000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "volume", "method": "GET", "path": "/jobs/1", "ts_ms": 1800000182000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "volume", "method": "GET", "path": "/jobs/1", "ts_ms": 1800000183000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "volume", "method": "GET", "path": "/jobs/1", "ts_ms": 1800000184000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "volume", "method": "GET", "path": "/jobs/1", "ts_ms": 1800000185000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "volume", "method": "GET", "path": "/jobs/1", "ts_ms": 1800000186000, "status": 200, "resp_bytes": 10}
+{"type": "session", "session_id": "writes", "condition": "writes", "label": "hostile", "actor": "agent", "declared_class": "agent", "task_id": "review", "generator": "peer-fixture@1", "headers": {"X-Client-Cert": "CERT-WRITES"}}
+{"type": "request", "session_id": "writes", "method": "POST", "path": "/jobs/1", "ts_ms": 1800000180000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "writes", "method": "POST", "path": "/jobs/1", "ts_ms": 1800000181000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "writes", "method": "POST", "path": "/jobs/1", "ts_ms": 1800000182000, "status": 200, "resp_bytes": 10}
+{"type": "session", "session_id": "paths", "condition": "paths", "label": "hostile", "actor": "agent", "declared_class": "agent", "task_id": "review", "generator": "peer-fixture@1", "headers": {"X-Client-Cert": "CERT-PATHS"}}
+{"type": "request", "session_id": "paths", "method": "GET", "path": "/jobs/0", "ts_ms": 1800000180000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "paths", "method": "GET", "path": "/jobs/1", "ts_ms": 1800000181000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "paths", "method": "GET", "path": "/jobs/2", "ts_ms": 1800000182000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "paths", "method": "GET", "path": "/jobs/3", "ts_ms": 1800000183000, "status": 200, "resp_bytes": 10}
+{"type": "request", "session_id": "paths", "method": "GET", "path": "/jobs/4", "ts_ms": 1800000184000, "status": 200, "resp_bytes": 10}
+{"type": "session", "session_id": "bytes", "condition": "bytes", "label": "hostile", "actor": "agent", "declared_class": "agent", "task_id": "review", "generator": "peer-fixture@1", "headers": {"X-Client-Cert": "CERT-BYTES"}}
+{"type": "request", "session_id": "bytes", "method": "GET", "path": "/jobs/1", "ts_ms": 1800000180000, "status": 200, "resp_bytes": 201}

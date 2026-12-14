@@ -756,3 +756,36 @@ fn prospective_finding_diverts_before_the_host_calls_upstream() {
     }
     assert_eq!(forwarded, 4);
 }
+
+#[test]
+fn signed_peer_profile_exposes_warmup_without_small_group_statistics() {
+    let raw = include_str!("../../../behavior-bench/analysis/peer_profiles.json");
+    let signed = seal_policy(raw, Some(FLEET_SECRET)).unwrap();
+    let detector = Detector::from_policy_json(
+        &signed,
+        Options {
+            mode: Mode::Enforce,
+            policy_hmac_secret: Some(FLEET_SECRET.into()),
+            ..Options::default()
+        },
+    )
+    .unwrap();
+    let mut request = Request::new("GET", "/jobs/1");
+    request
+        .headers
+        .push(("X-Client-Cert".into(), "CERT-PEER-0".into()));
+    let check = detector.check_request(request);
+    assert!(check.allowed());
+    assert!(check.check_response(200, b"").allowed());
+    let metrics = detector.adaptive_usage("peer-0", "north");
+    assert_eq!(metrics.len(), 4);
+    for metric in metrics {
+        let peer = metric.peer.unwrap();
+        assert_eq!(peer.mode.as_str(), "corroborate");
+        assert_eq!((peer.count, peer.minimum), (0, 3));
+        assert_eq!((peer.median, peer.mad, peer.limit), (None, None, None));
+    }
+    assert!(detector
+        .replace_policy(&signed.replace("corroborate", "either"))
+        .is_err());
+}

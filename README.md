@@ -216,7 +216,7 @@ collection and its detail route.
 Each positive floor enables one metric and sets its minimum allowance.
 Omit unused metrics. The engine keeps up to 31 completed active windows
 within `history_seconds`. Windows align to Unix time. They do not slide.
-Idle periods add no zeros. Until `min_windows` qualify, the adaptive layer
+Idle periods add no zeros. Without a peer profile, until `min_windows` qualify the adaptive layer
 reports usage without applying statistical limits. After warm-up the limit
 is the largest of the floor, twice the median and the median plus six
 median absolute deviations. Both medians use the upper middle sample.
@@ -264,6 +264,68 @@ learning. Long idle periods or repeated rejected windows can age out the
 baseline. Sustained changes can influence it. Keep fixed budgets and
 authorization checks for hard limits, particularly during warm-up or for
 workloads with legitimate seasonal peaks. See the [paired replay](behavior-bench/README.md#adaptive-baseline-fixture).
+
+## Comparing a workload with its peers
+
+Add `peer_profile` to an `adaptive_baselines` entry to learn from other
+verified principals running the same workload. This can catch a new
+account reading an unusually large response on its first request.
+The [complete example](behavior-bench/analysis/peer_profiles.json)
+also allows for an established worker taking on a normal team workload.
+
+```json
+{
+  "adaptive_baselines": [{
+    "name": "review",
+    "routes": ["/jobs/{id}"],
+    "window_seconds": 60,
+    "history_seconds": 600,
+    "min_windows": 3,
+    "request_floor": 2,
+    "write_floor": 1,
+    "path_floor": 2,
+    "byte_floor": 50,
+    "peer_profile": {"min_peers": 3, "mode": "corroborate"}
+  }]
+}
+```
+
+Each peer must match the caller's scope, role, resolved actor class and
+workload. Roles and classes must be nonempty and match ignoring ASCII
+case. Credential aliases of one principal share a single account. If they
+disagree on role or class, that account falls back to its personal history
+and stays out of new peer estimates until expiry or policy replacement.
+
+Set `min_peers` from 3 to 4,095. The caller never counts toward this minimum.
+Each other qualifying principal contributes one median per metric from
+at least `min_windows` completed, clean windows. The same median and
+deviation formula used for personal limits applies to the peer medians.
+For example, peers normally making 3, 3 and 9 requests per window give
+a peer median of 3, a median absolute deviation of 0 and a limit of 6
+with the example floor.
+
+| Required mode | When both limits are available |
+|---|---|
+| `cold_start` | Use the personal limit. |
+| `either` | Exceeding either limit triggers a finding. |
+| `corroborate` | Exceeding both limits triggers a finding. |
+
+All three modes use the sole available limit while the other warms up.
+If neither qualifies, only the normal capacity and fixed controls apply.
+A crossing caused solely by peers reports `peer_deviation` in the
+`adaptive` layer. A crossing of the personal limit reports
+`adaptive_deviation`. Inspect `AdaptiveUsage.peer` for the mode, qualifying
+count, minimum, personal limit and aggregate peer statistics. Peer medians,
+deviations and limits are withheld below the minimum. The outer `limit`
+is the effective threshold.
+
+Route comparable traffic to the same engine. On first use per account
+and window the tracker scans the bounded account table and fixes the
+estimate for that window. It stores no list of peer identities in findings.
+Each mode has separate history. Start in observe mode and keep fixed
+controls. A coordinated majority can distort the population, and
+`corroborate` can relax a personal limit. See the
+[paired replay and limits](behavior-bench/README.md#peer-profile-fixture).
 
 ## Recognizing bounded catalog reviews
 

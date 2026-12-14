@@ -24,6 +24,68 @@ struct Rule {
     retention: u64,
     minimum: usize,
     floors: Totals,
+    peers: Option<PeerRule>,
+}
+
+/// How a sufficiently large population affects a personal threshold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PeerMode {
+    /// Use peers until there is enough personal history.
+    ColdStart,
+    /// Either threshold can stop a deviation.
+    Either,
+    /// When both limits exist, require both to be exceeded.
+    Corroborate,
+}
+
+impl PeerMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ColdStart => "cold_start",
+            Self::Either => "either",
+            Self::Corroborate => "corroborate",
+        }
+    }
+
+    fn limit(self, personal: Option<u64>, population: Option<u64>) -> Option<u64> {
+        match (personal, population) {
+            (Some(a), Some(b)) => Some(match self {
+                Self::ColdStart => a,
+                Self::Either => a.min(b),
+                Self::Corroborate => a.max(b),
+            }),
+            _ => personal.or(population),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct PeerRule {
+    minimum: usize,
+    mode: PeerMode,
+}
+
+impl PeerRule {
+    fn parse(spec: &Json) -> Result<Self, String> {
+        let mut keys = HashSet::new();
+        for (key, _) in spec.as_object().ok_or("expected peer_profile object")? {
+            if !matches!(key.as_str(), "min_peers" | "mode") || !keys.insert(key) {
+                return Err("unknown or duplicate peer_profile field".into());
+            }
+        }
+        let minimum =
+            spec.get("min_peers")
+                .and_then(Json::as_f64)
+                .filter(|n| n.fract() == 0. && (3.0..MAX_ACCOUNTS as f64).contains(n))
+                .ok_or("peer_profile requires 3..4095 other principals")? as usize;
+        let mode = match spec.get("mode").and_then(Json::as_str) {
+            Some("cold_start") => PeerMode::ColdStart,
+            Some("either") => PeerMode::Either,
+            Some("corroborate") => PeerMode::Corroborate,
+            _ => return Err("invalid or missing peer_profile mode".into()),
+        };
+        Ok(Self { minimum, mode })
+    }
 }
 
 /// Validated workload definitions, supplied in the policy bundle.
@@ -106,6 +168,7 @@ impl AdaptiveBaselines {
                         | "window_seconds"
                         | "history_seconds"
                         | "min_windows"
+                        | "peer_profile"
                         | "request_floor"
                         | "write_floor"
                         | "path_floor"
@@ -187,6 +250,7 @@ impl AdaptiveBaselines {
                 routes,
                 seconds,
                 minimum: minimum as usize,
+                peers: spec.get("peer_profile").map(PeerRule::parse).transpose()?,
                 retention,
                 floors,
             });
@@ -210,6 +274,7 @@ impl AdaptiveBaselines {
     pub(crate) fn sample(
         &self,
         p: &PolicyPrincipal,
+        actor_class: &str,
         req: &RequestView<'_>,
         hash: &RandomState,
     ) -> Option<Sample> {
@@ -226,7 +291,20 @@ impl AdaptiveBaselines {
                     .any(|r| r.eq_ignore_ascii_case(p.role.trim())))
                 && rule.routes.iter().any(|r| same_shape(r, &route, false))
         })?;
+        let cohort = self.rules[index]
+            .peers
+            .filter(|_| !p.role.trim().is_empty() && !actor_class.trim().is_empty())
+            .map(|_| {
+                hash.hash_one((
+                    &self.digest,
+                    index,
+                    &p.scope,
+                    p.role.trim().to_ascii_lowercase(),
+                    actor_class.trim().to_ascii_lowercase(),
+                ))
+            });
         Some(Sample {
+            cohort,
             index,
             key: self.key(index, &p.principal_id, &p.scope, hash),
             path: hash.hash_one(path),
@@ -239,10 +317,24 @@ impl AdaptiveBaselines {
 }
 
 pub(crate) struct Sample {
+    cohort: Option<u64>,
     index: usize,
     key: u64,
     path: u64,
     write: bool,
+}
+
+/// Aggregate evidence only. No peer identifiers or individual samples leave the tracker.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PeerUsage {
+    pub mode: PeerMode,
+    pub count: usize,
+    pub minimum: usize,
+    pub personal_limit: Option<u64>,
+    /// Withheld until enough other principals qualify.
+    pub median: Option<u64>,
+    pub mad: Option<u64>,
+    pub limit: Option<u64>,
 }
 
 /// Per-metric evidence. An absent limit means the workload is still warming up.
@@ -255,7 +347,9 @@ pub struct AdaptiveUsage {
     pub current: u64,
     pub median: u64,
     pub mad: u64,
+    /// Effective limit after applying any peer rule.
     pub limit: Option<u64>,
+    pub peer: Option<Box<PeerUsage>>,
 }
 
 #[derive(Debug)]
@@ -277,6 +371,30 @@ fn median(values: &mut [u64]) -> u64 {
     *values.select_nth_unstable(mid).1
 }
 
+impl Estimate {
+    fn from_values(values: &mut [u64], floor: u64, minimum: usize) -> Self {
+        let center = median(values);
+        for value in values.iter_mut() {
+            *value = value.abs_diff(center);
+        }
+        let mad = median(values);
+        let limit = floor
+            .max(center.saturating_mul(2))
+            .max(center.saturating_add(mad.saturating_mul(6)));
+        Self {
+            median: center,
+            mad,
+            limit: (values.len() >= minimum).then_some(limit),
+        }
+    }
+}
+
+#[derive(Default)]
+struct Population {
+    count: usize,
+    estimates: [Estimate; 4],
+}
+
 #[derive(Default)]
 struct Window {
     totals: Totals,
@@ -288,6 +406,8 @@ struct Window {
 #[derive(Default)]
 struct Account {
     identity: Arc<()>,
+    cohort: Option<u64>,
+    population: Option<Box<Population>>,
     start: u64,
     expires: u64,
     current: Window,
@@ -296,6 +416,12 @@ struct Account {
 }
 
 impl Account {
+    fn needs_snapshot(&self, rule: &Rule) -> Option<(PeerRule, u64)> {
+        rule.peers
+            .zip(self.cohort)
+            .filter(|_| self.population.is_none())
+    }
+
     fn advance(&mut self, rule: &Rule, now: u64) {
         let start = now - now % rule.seconds;
         if self.expires != 0 && start <= self.start {
@@ -314,6 +440,7 @@ impl Account {
             .retain(|(t, _)| start.saturating_sub(*t) <= rule.retention);
         self.start = start;
         self.current = Window::default();
+        self.population = None;
         self.estimates = [Estimate::default(); 4];
         if self.history.is_empty() {
             return;
@@ -327,19 +454,15 @@ impl Account {
             for (value, (_, totals)) in v.iter_mut().zip(&self.history) {
                 *value = totals[i]
             }
-            let center = median(v);
-            for x in v.iter_mut() {
-                *x = x.abs_diff(center)
-            }
-            let mad = median(v);
-            let limit = floor
-                .max(center.saturating_mul(2))
-                .max(center.saturating_add(mad.saturating_mul(6)));
-            self.estimates[i] = Estimate {
-                median: center,
-                mad,
-                limit: (v.len() >= rule.minimum).then_some(limit),
-            };
+            self.estimates[i] = Estimate::from_values(v, floor, rule.minimum);
+        }
+    }
+
+    fn limit(&self, rule: &Rule, i: usize) -> Option<u64> {
+        let personal = self.estimates[i].limit;
+        match (rule.peers, &self.population) {
+            (Some(config), Some(pop)) => config.mode.limit(personal, pop.estimates[i].limit),
+            _ => personal,
         }
     }
 
@@ -353,15 +476,27 @@ impl Account {
             current: self.current.totals[i],
             median: e.median,
             mad: e.mad,
-            limit: e.limit,
+            limit: self.limit(rule, i),
+            peer: rule.peers.map(|config| {
+                let estimate = self
+                    .population
+                    .as_ref()
+                    .map_or_else(Estimate::default, |pop| pop.estimates[i]);
+                Box::new(PeerUsage {
+                    mode: config.mode,
+                    minimum: config.minimum,
+                    count: self.population.as_ref().map_or(0, |pop| pop.count),
+                    personal_limit: e.limit,
+                    median: estimate.limit.map(|_| estimate.median),
+                    mad: estimate.limit.map(|_| estimate.mad),
+                    limit: estimate.limit,
+                })
+            }),
         }
     }
 
     fn check(&mut self, rule: &Rule, i: usize, projected: u64) -> Result<(), Rejection> {
-        if self.estimates[i]
-            .limit
-            .is_some_and(|limit| projected > limit)
-        {
+        if self.limit(rule, i).is_some_and(|limit| projected > limit) {
             self.current.tainted = true;
             return Err(Rejection::Deviation(self.usage(rule, i), projected));
         }
@@ -407,6 +542,46 @@ pub(crate) struct Tracker {
 }
 
 impl Tracker {
+    // Roll idle peers too, so their last complete window can count even
+    // without a new request. Freeze the subject's estimate for this window.
+    fn snapshot(
+        &mut self,
+        key: u64,
+        rule: &Rule,
+        config: PeerRule,
+        cohort: u64,
+        now: u64,
+    ) -> &mut Account {
+        let mut samples = Vec::new();
+        for (&other, peer) in &mut self.accounts {
+            if key == other || peer.cohort != Some(cohort) || now >= peer.expires {
+                continue;
+            }
+            peer.advance(rule, now);
+            if peer.history.len() >= rule.minimum {
+                samples.push(peer.estimates.map(|e| e.median));
+            }
+        }
+        let mut pop = Population {
+            count: samples.len(),
+            ..Default::default()
+        };
+        if pop.count >= config.minimum {
+            let mut values = Vec::with_capacity(pop.count);
+            for (i, &floor) in rule.floors.iter().enumerate() {
+                if floor == 0 {
+                    continue;
+                }
+                values.clear();
+                values.extend(samples.iter().map(|s| s[i]));
+                pop.estimates[i] = Estimate::from_values(&mut values, floor, config.minimum);
+            }
+        }
+        let account = self.accounts.get_mut(&key).unwrap();
+        account.population = Some(Box::new(pop));
+        account
+    }
+
     pub(crate) fn reserve(
         &mut self,
         policy: &AdaptiveBaselines,
@@ -422,14 +597,31 @@ impl Tracker {
                 return Err(Rejection::Capacity);
             }
         }
-        let account = self.accounts.entry(sample.key).or_default();
         let rule = &policy.rules[sample.index];
+        let account = self.accounts.entry(sample.key).or_default();
+        // Credential aliases share a personal budget. If their trusted
+        // classes disagree, keep that mixed history out of peer estimates.
+        if account.expires <= now {
+            if account.expires != 0 {
+                // An old in-flight ticket must not debit a reactivated account.
+                *account = Account::default();
+            }
+            account.cohort = sample.cohort;
+        } else if account.cohort != sample.cohort {
+            account.cohort = None;
+            account.population = None;
+        }
         account.advance(rule, now);
         account.expires = account
             .start
             .saturating_add(rule.retention)
             .saturating_add(rule.seconds);
         self.next_prune = self.next_prune.min(account.expires);
+        let account = if let Some((config, cohort)) = account.needs_snapshot(rule) {
+            self.snapshot(sample.key, rule, config, cohort, now)
+        } else {
+            account
+        };
         account.reserve(rule, &sample)?;
         Ok(Ticket {
             key: sample.key,
@@ -458,6 +650,11 @@ impl Tracker {
             return Err(Rejection::Stale);
         }
         a.advance(rule, now);
+        let a = if let Some((config, cohort)) = a.needs_snapshot(rule) {
+            self.snapshot(ticket.key, rule, config, cohort, now)
+        } else {
+            a
+        };
         // A late response contributes bytes in its delivery window. Neither
         // half of a split exchange is a complete training observation.
         if a.start != ticket.start {
@@ -492,12 +689,14 @@ impl Tracker {
     ) -> Vec<AdaptiveUsage> {
         let mut out = vec![];
         for (index, rule) in policy.rules.iter().enumerate() {
-            if let Some(a) = self.accounts.get_mut(&policy.key(index, id, scope, hash)) {
-                // Looking up a dormant account must not extend its lifetime.
-                if now >= a.expires {
-                    continue;
-                }
+            let key = policy.key(index, id, scope, hash);
+            if let Some(a) = self.accounts.get_mut(&key).filter(|a| now < a.expires) {
                 a.advance(rule, now);
+                let a = if let Some((config, cohort)) = a.needs_snapshot(rule) {
+                    self.snapshot(key, rule, config, cohort, now)
+                } else {
+                    a
+                };
                 for (i, &floor) in rule.floors.iter().enumerate() {
                     if floor != 0 {
                         out.push(a.usage(rule, i))
@@ -518,11 +717,29 @@ mod tests {
     }
     fn sample(key: u64, path: u64) -> Sample {
         Sample {
+            cohort: None,
             index: 0,
             key,
             path,
             write: false,
         }
+    }
+
+    #[test]
+    fn a_response_cannot_charge_an_expired_and_reactivated_account() {
+        let policy = rules();
+        let mut tracker = Tracker::default();
+        let stale = tracker.reserve(&policy, sample(1, 1), 0).unwrap();
+        let fresh = tracker.reserve(&policy, sample(1, 1), 610).unwrap();
+        assert!(matches!(
+            tracker.response(&policy, &stale, 20, 610),
+            Err(Rejection::Stale)
+        ));
+        tracker.response(&policy, &fresh, 10, 610).unwrap();
+        tracker.commit(&fresh, 10);
+        tracker.complete(&fresh);
+        assert_eq!(tracker.accounts[&1].current.totals[3], 10);
+        assert!(!tracker.accounts[&1].current.tainted);
     }
 
     #[test]

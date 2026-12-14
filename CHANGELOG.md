@@ -6,6 +6,13 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+- Added optional `peer_profile` to adaptive workloads. The engine and
+  facade report aggregate peer evidence and the effective threshold.
+  Existing policies keep their digests. Rust callers constructing
+  `AdaptiveUsage` directly must supply the new `peer` field.
+- Expired adaptive accounts now invalidate outstanding response tickets
+  when reactivated, preventing late responses from charging fresh usage.
+
 - Added offline Rust policy calibration and a `calibrate_policy` replay
   command. Recommendations require fewer legitimate flags in both modes
   with no lost or delayed detections, new or earlier false flags, or

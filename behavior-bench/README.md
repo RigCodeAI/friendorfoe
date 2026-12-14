@@ -596,3 +596,39 @@ cargo run --release -p friendorfoe-bench --bin eval_behavior -- \
   --strict --expect behavior-bench/expected/adaptive.tsv \
   behavior-bench/traces/adaptive/workloads.jsonl
 ```
+
+### Peer profile fixture
+
+The [workload policy](analysis/peer_profiles.json) and [79 scripted
+exchanges](traces/peers/workloads.jsonl) compare the same adaptive workload
+with and without its peer profile. Three reviewers make three requests
+each per training window, one busy reviewer makes nine and a lighter
+worker makes one. The light worker changes credentials and takes on the
+three-request workload. A new worker also performs the same normal task.
+Four new accounts separately exceed the group limits.
+
+| Outcome | Personal only | With peer corroboration |
+|---|---:|---:|
+| New caller deviations flagged | 0/4 | 4/4 |
+| Training and legitimate sessions flagged | 1/7 | 0/7 |
+
+The personal limit interrupted the light worker's change. Corroboration
+cleared it. Peer screening intercepted volume on request 7, writes on
+request 3 and distinct paths on request 5 before forwarding. A 201-byte
+response exceeded the 200-byte peer budget on the first exchange at
+egress. All four replay views agree. Removing task labels has no effect.
+Isolated sessions flag nobody because they share no history.
+
+These are constructed cases. The recorded fleet candidate has two
+dispatchers and one declared fleet agent per scope. Neither group supplies
+the minimum of three other comparable principals, so this test cannot
+establish a reduction in recorded false positives. The fixture also
+does not measure performance at high principal counts.
+
+```sh
+cargo test -p friendorfoe-bench --test peers
+cargo run --release -p friendorfoe-bench --bin eval_behavior -- \
+  --policy behavior-bench/analysis/peer_profiles.json --shared-engine \
+  --strict --expect behavior-bench/expected/peers.tsv \
+  behavior-bench/traces/peers/workloads.jsonl
+```
