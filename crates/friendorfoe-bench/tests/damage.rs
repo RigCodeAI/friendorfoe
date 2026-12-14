@@ -162,7 +162,10 @@ fn cli_checks_pinned_effects_and_requires_complete_hostile_labels() {
     assert!(report.contains("swarm/workers sessions=2 labeled=2/2"));
     let missing = run(&["traces/consumption/responses.jsonl"]);
     assert!(!missing.status.success());
-    assert!(String::from_utf8_lossy(&missing.stderr).contains("missing damage"));
+    assert_eq!(
+        String::from_utf8_lossy(&missing.stderr).trim(),
+        "missing damage for hostile session 1 request 1"
+    );
 }
 
 #[test]

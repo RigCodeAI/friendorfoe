@@ -145,11 +145,11 @@ fn run() -> Result<bool, String> {
         if hostile.peek().is_none() {
             return Err("--require-damage needs at least one hostile session".into());
         }
-        for session in hostile {
+        for (index, session) in hostile.enumerate() {
             if let Some(idx) = session.requests.iter().position(|r| r.damage.is_none()) {
                 return Err(format!(
                     "missing damage for hostile session {} request {}",
-                    session.meta.session_id,
+                    index + 1,
                     idx + 1
                 ));
             }
