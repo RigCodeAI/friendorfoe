@@ -55,7 +55,8 @@ use crate::policy::{
 use crate::sha256::sha256_hex;
 use crate::shunt::{
     compute_bound_session_hash, is_authorized_agent, verified_identity_key, BehavioralScorer,
-    Caller, Charge, SessionHash, SessionReview, StepUpAttempt, StepUpResolution, TrafficStep,
+    Caller, Charge, EvidenceScore, SessionHash, SessionReview, StepUpAttempt, StepUpResolution,
+    TrafficStep,
 };
 
 pub const MAX_OWNED_RESOURCES: usize = 10_000;
@@ -349,6 +350,70 @@ impl Finding {
         }
     }
 
+    // Classify trusted built-in findings by layer. Host-supplied reason
+    // strings cannot impersonate a built-in category. Capacity, stale
+    // state and absent/expired credentials do not establish intent.
+    fn evidence(&self, penalty: &Penalty) -> Option<EvidenceScore> {
+        let delta = match penalty {
+            Penalty::Signal { delta, .. } => *delta,
+            Penalty::None => 0,
+        };
+        let mut points = EvidenceScore::default();
+        match (self.layer, self.reason.as_str()) {
+            (Layer::SessionCanary | Layer::StaticCanary, _)
+            | (Layer::Invariant, "canary_trip")
+            | (Layer::Egress, "canary_egress") => points.deception = delta,
+            (
+                Layer::Invariant,
+                "resource_scope_violation"
+                | "mass_assignment_immutable_field"
+                | "mass_assignment_undeclared_field",
+            )
+            | (Layer::JwtCapability, "jwt_scope_violation" | "jwt_resource_scope_violation") => {
+                points.authorization = delta
+            }
+            (Layer::Ownership, _)
+            | (
+                Layer::Task,
+                "task_identity_mismatch"
+                | "task_operation_denied"
+                | "task_resource_denied"
+                | "task_input_denied",
+            ) => points.authorization = 40,
+            (Layer::Task, "task_prerequisite_missing")
+            | (Layer::Catalog, "catalog_workflow_violation") => points.workflow = 35,
+            (Layer::Campaign, "campaign_overlap")
+            | (Layer::Coordination, "coordinated_read_budget") => points.coordination = 30,
+            (Layer::Task, "task_mutations_exceeded") => points.mutations = 35,
+            (Layer::JwtCallBudget, _)
+            | (
+                Layer::Task,
+                "task_calls_exceeded" | "task_records_exceeded" | "task_bytes_exceeded",
+            )
+            | (
+                Layer::Consumption,
+                "response_byte_budget"
+                | "response_record_budget"
+                | "response_sensitive_budget"
+                | "response_coverage_budget"
+                | "response_novelty_budget",
+            ) => points.collection = 35,
+            (Layer::Envelope, _) => points.collection = delta,
+            (Layer::Adaptive, "adaptive_deviation" | "peer_deviation") => {
+                let Detail::Adaptive { usage, .. } = &self.detail else {
+                    return None;
+                };
+                if usage.metric == "writes" {
+                    points.mutations = 35;
+                } else {
+                    points.collection = 35;
+                }
+            }
+            _ => return None,
+        }
+        Some(points)
+    }
+
     /// How this finding is classified when it is only observed, not enforced.
     pub fn shadow_kind(&self) -> ShadowVerdictKind {
         match (self.layer, self.disposition) {
@@ -407,6 +472,7 @@ pub struct RequestContext {
     /// CWE implied by the route alone, used when a layer has no better answer.
     pub inferred_cwe_default: &'static str,
     pub mode: Mode,
+    independent_evidence: bool,
     inv_result: InvariantResult,
     ownership_match: Option<(String, Option<String>)>,
     adaptive: std::sync::OnceLock<crate::adaptive::Ticket>,
@@ -1142,7 +1208,14 @@ impl Engine {
         jwt_secret: Option<&[u8]>,
         mode: Mode,
     ) -> RequestContext {
-        let (principal, jwt_claims, inv_result, inferred_cwe_default) = {
+        let (
+            principal,
+            jwt_claims,
+            inv_result,
+            inferred_cwe_default,
+            identity_headers,
+            independent_evidence,
+        ) = {
             let policy = self.policy.read().unwrap_or_else(PoisonError::into_inner);
             let (principal, jwt_claims) = match policy.authenticate_with_claims(
                 req.headers,
@@ -1163,7 +1236,14 @@ impl Engine {
                 principal.as_ref(),
             );
             let cwe_hint = infer_cwe_from_route(&policy, req.path, "CWE-200");
-            (principal, jwt_claims, inv_result, cwe_hint)
+            (
+                principal,
+                jwt_claims,
+                inv_result,
+                cwe_hint,
+                policy.identity_headers.clone(),
+                policy.independent_evidence,
+            )
         };
 
         let actor_class = jwt_claims
@@ -1172,12 +1252,6 @@ impl Engine {
             .or_else(|| principal.as_ref().map(|p| p.actor_class()))
             .unwrap_or("human")
             .to_string();
-        let identity_headers = self
-            .policy
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .identity_headers
-            .clone();
         let cert_header = identity_headers
             .cert_value(req.headers)
             .map(|s| s.to_string());
@@ -1197,6 +1271,7 @@ impl Engine {
         );
 
         RequestContext {
+            independent_evidence,
             body_json,
             principal,
             jwt_claims,
@@ -1610,7 +1685,20 @@ impl Engine {
             penalty,
         } = hit;
         let charge = ctx.next_charge();
-        if let Penalty::Signal { delta, shunt } = penalty {
+        if let Some(points) = ctx
+            .independent_evidence
+            .then(|| finding.evidence(&penalty))
+            .flatten()
+        {
+            let force = matches!(penalty, Penalty::Signal { shunt: true, .. });
+            finding.score = self.scorer().charge_evidence(
+                &ctx.session_hash,
+                points,
+                force,
+                charge,
+                self.clock.now_unix_secs(),
+            );
+        } else if let Penalty::Signal { delta, shunt } = penalty {
             let now = self.clock.now_unix_secs();
             finding.score = self
                 .scorer
@@ -1903,7 +1991,7 @@ impl Engine {
             ctx.client_class,
             effective,
             ctx.enforcing(),
-            (catalog, rule),
+            (catalog, rule, ctx.independent_evidence),
         )?;
         let mut finding = Finding::new(
             Layer::Prospective,
@@ -1996,19 +2084,56 @@ impl Engine {
             .coordination
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let evidence = tracker.admit(
-            principal,
-            &resource,
-            rule,
-            ctx.enforcing(),
-            self.clock.now_unix_secs(),
-        )?;
-        let mut finding = Finding::new(
-            Layer::Coordination,
-            Disposition::Deny,
-            "coordinated_read_budget",
-            Some("CWE-799"),
-        );
+        let now = self.clock.now_unix_secs();
+        let mut boundary_score = None;
+        let check = ctx.independent_evidence.then_some(|| {
+            let mut scorer = self.scorer();
+            // Filling the budget is allowed. It can contribute weak evidence,
+            // but must never be sufficient by itself even at a low threshold.
+            let weight = 20.min(scorer.shunt_threshold.saturating_sub(1));
+            if weight <= 0 {
+                return false;
+            }
+            let charge = if ctx.enforcing() {
+                Charge::Enforce
+            } else {
+                Charge::Shadow
+            };
+            let score = scorer.charge_evidence(
+                &ctx.session_hash,
+                EvidenceScore {
+                    coordination: weight,
+                    ..Default::default()
+                },
+                false,
+                charge,
+                now,
+            );
+            if score >= scorer.shunt_threshold {
+                boundary_score = Some(score);
+                return true;
+            }
+            false
+        });
+        let evidence =
+            tracker.admit_with_check(principal, &resource, rule, ctx.enforcing(), now, check)?;
+        let mut finding = if let Some(score) = boundary_score {
+            let mut hit = Finding::new(
+                Layer::Coordination,
+                Disposition::Divert,
+                "coordinated_read_corroborated",
+                Some("CWE-799"),
+            );
+            hit.score = score;
+            hit
+        } else {
+            Finding::new(
+                Layer::Coordination,
+                Disposition::Deny,
+                "coordinated_read_budget",
+                Some("CWE-799"),
+            )
+        };
         finding.detail = Detail::Coordination {
             principals: evidence.principals,
             resources: evidence.resources,
@@ -2210,14 +2335,17 @@ impl Engine {
                         Some("CWE-639"),
                     );
                     finding.detail = Detail::Ownership { owner: owner_id };
-                    if !ctx.enforcing() {
-                        // Carries no score, but enforcing would have stopped here.
-                        ctx.would_block.set();
-                        self.observe(&mut shadow, ctx, finding);
-                    } else {
+                    if let Some(blocking) = self.settle(
+                        &mut shadow,
+                        ctx,
+                        Hit {
+                            finding,
+                            penalty: Penalty::None,
+                        },
+                    ) {
                         return Guarding {
                             shadow,
-                            blocking: Some(finding),
+                            blocking: Some(blocking),
                             lease: None,
                         };
                     }
@@ -2501,7 +2629,7 @@ impl Engine {
                 ctx.client_class,
                 &env,
                 apply,
-                (None, catalog),
+                (None, catalog, ctx.independent_evidence),
             );
         if verdict.triggered_signals.is_empty() {
             return None;
@@ -2530,6 +2658,11 @@ impl Engine {
         Some(outcome)
     }
 
+    /// Active category contributions to one bound session's score.
+    pub fn session_evidence(&self, session: &str, mode: Mode) -> EvidenceScore {
+        self.scorer().evidence(session, mode == Mode::Observe, None)
+    }
+
     /// Review every principal's long-window record, away from the request path.
     ///
     /// The per-request layers each see one request, or a 30-second window. A
@@ -2545,10 +2678,11 @@ impl Engine {
     /// records to a heavier judge of its own and act on the answer with
     /// [`BehavioralScorer::force_shunt`].
     pub fn review_sessions(&self, mode: Mode) -> Vec<SessionReview> {
+        let independent = self.policy().independent_evidence;
         self.scorer
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .review_principals(mode == Mode::Enforce, None)
+            .review_with_evidence(mode == Mode::Enforce, None, independent)
     }
 
     /// Observe a mirrored request that will never be forwarded. Never enforces.

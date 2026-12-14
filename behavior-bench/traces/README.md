@@ -4,6 +4,7 @@ Each folder is one collection. Only two of them back a published figure.
 
 | Folder | What it holds | Used for |
 |---|---|---|
+| `evidence/` | Coordinated reads and automation controls | Cross-layer scoring, pinned in `expected/evidence.tsv` |
 | `peers/` | Peer training, workload changes and four new callers | Peer limits, pinned in `expected/peers.tsv` |
 | `adaptive/` | Four paired workload changes and steady controls across credentials, pinned in `expected/adaptive.tsv` |
 | `consumption/` | Scripted data access with bodies and size-only records | Rolling response budgets, pinned in `expected/consumption.tsv` |

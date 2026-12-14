@@ -470,6 +470,43 @@ after a successful search. The candidate was tuned on these recordings.
 Independent accuracy, real upstream time saved and production processing
 latency remain unmeasured.
 
+### Independent evidence replay
+
+The [policy](analysis/independent_evidence.json) and [36 scripted
+requests](traces/evidence/reads.jsonl) compare the same shared replay with
+only `independent_evidence` toggled. All four views agree.
+
+| Scripted population | Previous scoring | Independent evidence |
+|---|---:|---:|
+| Coordinated hostile sessions flagged | 0/3 | 1/3 |
+| Legitimate sessions flagged | 1/8 | 0/8 |
+
+One participant first reads four job details, scoring 40 collection
+points. Eight seconds after its first request, that caller would bring
+the group to six distinct unit reads. The 20 coordination points bring
+its score to 60 and divert its sixth request before forwarding. The
+other two participants remain unflagged. Coordination alone, a solo
+review and an exempt fleet remain clear. The final legitimate control
+uses a non-browser client on a console-only role. Its burst and client
+classification previously contributed 70 points together. Both names
+remain visible with a combined contribution of 35.
+
+The paired test also toggles the setting on the priority 11 candidate
+using isolated full-pipeline replay in both modes. First flag positions,
+phases and first approval positions match across 251 hostile tuning
+attempts, 84 recorded legitimate sessions and 90 scripted controls.
+Hostile detections before approval remain 189/251. Recorded false flags
+remain 12/84 and scripted false flags remain 15/90. These results do not
+establish a production accuracy gain.
+
+```sh
+cargo test -p friendorfoe-bench --test evidence
+cargo run --release -p friendorfoe-bench --bin eval_behavior -- \
+  --policy behavior-bench/analysis/independent_evidence.json --shared-engine \
+  --strict --expect behavior-bench/expected/evidence.tsv \
+  behavior-bench/traces/evidence/reads.jsonl
+```
+
 ### Coordinated read fixture
 
 The [policy](analysis/coordinated_reads.json) and [32 requests](traces/coordination/reads.jsonl)
