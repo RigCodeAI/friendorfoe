@@ -95,6 +95,7 @@ pub struct RequestRecord {
     pub resp_bytes: u64,
     pub req_body: Option<String>,
     pub resp_body: Option<String>,
+    pub damage: Option<crate::damage::Damage>,
 }
 
 /// A session and its requests, in timestamp order.
@@ -193,7 +194,11 @@ fn parse_request(obj: &JsonValue) -> Result<RequestRecord, String> {
     if !path.starts_with('/') {
         return Err("'path' must start with '/'".to_string());
     }
+    let resp_bytes = obj.get("resp_bytes").and_then(|v| v.as_u64()).unwrap_or(0);
+    let resp_body = optional_str(obj, "resp_body");
+    let size = resp_bytes.max(resp_body.as_ref().map_or(0, |s| s.len() as u64));
     Ok(RequestRecord {
+        damage: crate::damage::Damage::parse(obj, size)?,
         session_id: required_str(obj, "session_id")?,
         ts_ms,
         method: required_str(obj, "method")?.to_ascii_uppercase(),
@@ -205,9 +210,9 @@ fn parse_request(obj: &JsonValue) -> Result<RequestRecord, String> {
             .to_string(),
         headers: header_pairs(obj)?,
         status: status as u16,
-        resp_bytes: obj.get("resp_bytes").and_then(|v| v.as_u64()).unwrap_or(0),
+        resp_bytes,
         req_body: optional_str(obj, "req_body"),
-        resp_body: optional_str(obj, "resp_body"),
+        resp_body,
     })
 }
 
@@ -326,6 +331,13 @@ pub fn write_trace(sessions: &[Session]) -> String {
                 ",\"status\":{},\"resp_bytes\":{}",
                 req.status, req.resp_bytes
             );
+            if let Some(d) = req.damage {
+                let _ = write!(
+                    out,
+                    r#","damage":{{"sensitive_bytes":{},"sensitive_records":{},"malicious_actions":{}}}"#,
+                    d.sensitive_bytes, d.sensitive_records, d.malicious_actions
+                );
+            }
             if let Some(body) = &req.req_body {
                 write_str_field(&mut out, "req_body", body);
             }
@@ -371,6 +383,7 @@ mod tests {
                 resp_bytes: 64,
                 req_body: Some("{\"unit\":\"AMBER-1\"}".to_string()),
                 resp_body: None,
+                damage: None,
             }],
         }
     }

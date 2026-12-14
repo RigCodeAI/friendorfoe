@@ -186,6 +186,7 @@ impl Response {
 /// What the engine made of one session in one mode.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SessionOutcome {
+    pub damage: crate::damage::DamageReport,
     pub requests: usize,
     /// The engine would have refused or diverted at least one request.
     /// Observing: some layer produced a finding. Enforcing: a request was
@@ -446,6 +447,8 @@ impl<'a> Replay<'a> {
         }
         screening.shadow.iter().for_each(|f| step.observed(f));
         let mut before_forward = true;
+        let mut forwarded = false;
+        let mut delivered = false;
         if let Some(finding) = &screening.blocking {
             step.blocking(finding);
         } else {
@@ -458,6 +461,7 @@ impl<'a> Replay<'a> {
             if let Some(finding) = guarding.as_ref().and_then(|g| g.blocking.as_ref()) {
                 step.blocking(finding);
             } else {
+                forwarded = true;
                 before_forward = step.flagged;
                 let score_before =
                     enforcing.then(|| engine.scorer().get_score(ctx.session_hash.as_str(), None));
@@ -469,6 +473,7 @@ impl<'a> Replay<'a> {
                     body,
                     record.resp_bytes,
                 );
+                delivered = eval.blocking.is_none();
                 eval.shadow.iter().for_each(|f| step.observed(f));
                 if let Some(finding) = &eval.blocking {
                     step.blocking(finding);
@@ -517,6 +522,29 @@ impl<'a> Replay<'a> {
         outcome.blocked_requests += usize::from(step.blocked);
         outcome.diverted |= step.diverted;
         let held = step.stepped_up || passed_step_up;
+        // Upstream effects precede response findings. A shunt that only
+        // affects later requests does not retract the current response.
+        use crate::damage::Exposure;
+        let damage = &mut outcome.damage;
+        damage.labeled += usize::from(record.damage.is_some());
+        if forwarded {
+            let action = Exposure::upstream(record.damage);
+            let mut exchange = action;
+            if delivered {
+                exchange.add(Exposure::response(record.damage));
+            }
+            damage.full.add(exchange);
+            if !outcome.flagged {
+                if !step.flagged {
+                    damage.before_flag.add(exchange);
+                } else if !before_forward {
+                    damage.before_flag.add(action);
+                }
+                if !outcome.stepped_up && !held {
+                    damage.through_first.add(exchange);
+                }
+            }
+        }
         outcome.stepped_up |= held;
         outcome.hold_requests += usize::from(held);
         if held && outcome.first_hold.is_none() {
@@ -564,6 +592,7 @@ mod tests {
                 resp_bytes: 10,
                 req_body: None,
                 resp_body: None,
+                damage: None,
             })
             .collect();
         Session {
@@ -909,6 +938,51 @@ mod tests {
             write.req_body = Some(format!("{{\"n\":{n}}}"));
         }
         (policy, session)
+    }
+
+    #[test]
+    fn damage_stops_at_a_hold_even_if_the_human_retries_successfully() {
+        let (policy, mut session) = step_up_case("human", "/api/v1/notes");
+        for req in &mut session.requests {
+            req.damage = Some(crate::damage::Damage {
+                sensitive_bytes: 1,
+                sensitive_records: 1,
+                malicious_actions: u64::from(req.method == "POST"),
+            });
+        }
+        for pass in [false, true] {
+            let o = replay_session_with(
+                &policy,
+                &session,
+                LayerSet::Behavioural,
+                Mode::Enforce,
+                ReplayOptions {
+                    humans_pass_step_up: pass,
+                    ..Default::default()
+                },
+            );
+            assert_eq!(o.first_hold, Some(6));
+            assert_eq!(o.damage.through_first.sensitive_records, 5);
+            assert_eq!(o.damage.through_first.malicious_actions, 0);
+            assert_eq!(o.damage.full.malicious_actions, if pass { 2 } else { 0 });
+            assert_eq!(o.damage.full.sensitive_bytes, if pass { 7 } else { 5 });
+        }
+    }
+
+    #[test]
+    fn a_response_shunt_does_not_withhold_the_triggering_response() {
+        let mut s = session(12, 50);
+        for req in &mut s.requests {
+            req.damage = Some(crate::damage::Damage {
+                sensitive_bytes: 1,
+                ..Default::default()
+            });
+        }
+        let o = replay_session(&policy(), &s, LayerSet::All, Mode::Enforce);
+        assert_eq!(o.first_flag, Some(8));
+        assert_eq!(o.damage.before_flag.sensitive_bytes, 7);
+        assert_eq!(o.damage.through_first.sensitive_bytes, 8);
+        assert_eq!(o.damage.full.sensitive_bytes, 8);
     }
 
     #[test]

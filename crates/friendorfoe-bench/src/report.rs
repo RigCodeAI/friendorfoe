@@ -205,6 +205,90 @@ impl FirstIntervention {
     }
 }
 
+#[derive(Default)]
+struct DamageTally {
+    affected: usize,
+    unknown: usize,
+    sessions: usize,
+    requests: usize,
+    damage: crate::damage::DamageReport,
+}
+
+fn render_damage(out: &mut String, scored: &[Scored]) {
+    let mut groups = BTreeMap::<String, DamageTally>::new();
+    for s in scored.iter().filter(|s| s.meta.label.is_positive()) {
+        let o = &s.outcome;
+        let result = match (o.first_flag, o.first_hold) {
+            (None, None) => "missed",
+            (flag, Some(h)) if flag.is_none_or(|f| h <= f) => "hold_first",
+            _ => "flag_first",
+        };
+        for name in [
+            "total".to_owned(),
+            result.to_owned(),
+            format!("actor/{}", s.meta.actor),
+        ]
+        .into_iter()
+        .chain(s.meta.swarm_id.as_ref().map(|id| format!("swarm/{id}")))
+        {
+            let group = groups.entry(name).or_default();
+            group.sessions += 1;
+            group.requests += o.requests;
+            group.damage.add(&o.damage);
+            let e = o.damage.through_first;
+            if e.sensitive_bytes > 0 || e.sensitive_records > 0 || e.malicious_actions > 0 {
+                group.affected += 1;
+            } else if e.unknown_actions > 0 || e.unknown_responses > 0 {
+                group.unknown += 1;
+            }
+        }
+    }
+    let Some(total) = groups.get("total") else {
+        return;
+    };
+    if total.damage.labeled == 0 {
+        let _ = writeln!(
+            out,
+            "hostile damage unavailable (0/{} requests labeled)",
+            total.requests
+        );
+        return;
+    }
+    let _ = writeln!(
+        out,
+        "hostile damage (per-session cutoffs, known totals only, unknown counts are exchanges)"
+    );
+    for (name, group) in groups {
+        let d = group.damage;
+        let _ = writeln!(
+            out,
+            "  {name} sessions={} labeled={}/{}",
+            group.sessions, d.labeled, group.requests
+        );
+        let _ = writeln!(out, "    before_flag   {}", d.before_flag);
+        let _ = writeln!(out, "    through_first {}", d.through_first);
+        let _ = writeln!(out, "    full          {}", d.full);
+        let _ = writeln!(
+            out,
+            "    through_first sessions affected={} zero={} unknown={}",
+            group.affected,
+            group.sessions - group.affected - group.unknown,
+            group.unknown
+        );
+    }
+}
+
+fn damage_suffix(o: &SessionOutcome) -> String {
+    let d = &o.damage;
+    if d.labeled == 0 {
+        return String::new();
+    }
+    format!(
+        "\tlabeled={}/{}\tbefore_flag {}\tthrough_first {}\tfull {}",
+        d.labeled, o.requests, d.before_flag, d.through_first, d.full
+    )
+}
+
 /// The human-readable report for one view.
 pub fn render_view(view: View, scored: &[Scored]) -> String {
     let mut out = String::new();
@@ -312,6 +396,7 @@ pub fn render_view(view: View, scored: &[Scored]) -> String {
         );
     }
 
+    render_damage(&mut out, scored);
     let c = Confusion::of(scored);
     let flagged = c.true_positives + c.false_positives;
     let (recall_lo, recall_hi) = wilson_interval(c.true_positives, c.positives());
@@ -391,7 +476,7 @@ pub fn render_sessions(view: View, scored: &[Scored]) -> String {
         let signals: Vec<&str> = o.signals.iter().map(String::as_str).collect();
         let _ = writeln!(
             out,
-            "  {:<20} {:<28} {:<11} {:<8} first={:<8} hold_at={:<8} holds={} {}",
+            "  {:<20} {:<28} {:<11} {:<8} first={:<8} hold_at={:<8} holds={} {}{}",
             view.name(),
             s.meta.session_id,
             s.meta.label.as_str(),
@@ -406,14 +491,15 @@ pub fn render_sessions(view: View, scored: &[Scored]) -> String {
             o.first_hold
                 .map_or_else(|| "-".to_string(), |n| n.to_string()),
             o.hold_requests,
-            signals.join(",")
+            signals.join(","),
+            damage_suffix(o)
         );
     }
     out
 }
 
 /// One line per session and view: `view, session, result, first flag,
-/// signals`, tab-separated. Committed alongside the traces so that any change
+/// signals`, then optional damage coverage and totals, tab-separated. Committed alongside the traces so that any change
 /// in what the engine makes of them shows up as a diff.
 pub fn expectation_lines(view: View, scored: &[Scored]) -> Vec<String> {
     scored
@@ -422,7 +508,7 @@ pub fn expectation_lines(view: View, scored: &[Scored]) -> Vec<String> {
             let o = &s.outcome;
             let signals: Vec<&str> = o.signals.iter().map(String::as_str).collect();
             format!(
-                "{}\t{}\t{}\t{}\t{}",
+                "{}\t{}\t{}\t{}\t{}{}",
                 view.name(),
                 s.meta.session_id,
                 if o.flagged { "flagged" } else { "clean" },
@@ -432,7 +518,8 @@ pub fn expectation_lines(view: View, scored: &[Scored]) -> Vec<String> {
                     "-".to_string()
                 } else {
                     signals.join(",")
-                }
+                },
+                damage_suffix(o)
             )
         })
         .collect()

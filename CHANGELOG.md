@@ -6,6 +6,10 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+- Added optional request-level damage labels and exposure reporting to
+  `eval_behavior`. The evaluator separates completed upstream actions
+  from delivered sensitive data and reports missing label coverage.
+
 - Reduced response parsing, route normalization and per-session history
   allocations. Added a release benchmark for request latency, shared
   scorer contention and memory under high session counts.

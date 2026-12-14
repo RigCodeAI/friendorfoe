@@ -6,6 +6,7 @@
 //! scoring of the results, and the scripted baseline generators. See
 //! `behavior-bench/README.md`.
 
+pub mod damage;
 pub mod replay;
 pub mod report;
 pub mod synth;
