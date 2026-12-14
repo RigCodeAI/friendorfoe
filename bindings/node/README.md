@@ -210,5 +210,5 @@ Copyright 2026 Cortex Coding, Corp. Licensed under
 
 ## Express middleware
 
-The source checkout after 0.6.0 includes `checkedJson` in
+Version 0.7.0 includes `checkedJson` in
 `@rigcodeai/friendorfoe/express`. See [setup and limits](https://github.com/RigCodeAI/friendorfoe/blob/main/docs/adapters.md#express-5).

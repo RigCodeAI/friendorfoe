@@ -6,39 +6,41 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
-- Added a [durable authorization interface](integrations/shared/README.md)
-  with a SQLite host adapter, [ASGI, Express and tool adapters](docs/adapters.md),
-  and a [compatibility guide](docs/compatibility.md).
-- The study runner can [preflight cohort coverage](behavior-bench/validation/STUDY.md)
-  without scoring. [Performance diagnostics](behavior-bench/REPLAY.md#calibrate-overlapping-limits-under-load)
+## [0.7.0] - 2026-12-14
+
+- Added a [durable authorization interface](https://github.com/RigCodeAI/friendorfoe/blob/v0.7.0/integrations/shared/README.md)
+  with a SQLite host adapter, [ASGI, Express and tool adapters](https://github.com/RigCodeAI/friendorfoe/blob/v0.7.0/docs/adapters.md),
+  and a [compatibility guide](https://github.com/RigCodeAI/friendorfoe/blob/v0.7.0/docs/compatibility.md).
+- The study runner can [preflight cohort coverage](https://github.com/RigCodeAI/friendorfoe/blob/v0.7.0/behavior-bench/validation/STUDY.md)
+  without scoring. [Performance diagnostics](https://github.com/RigCodeAI/friendorfoe/blob/v0.7.0/behavior-bench/REPLAY.md#calibrate-overlapping-limits-under-load)
   now include scorer lock acquisition and synchronized workers.
 
-- Added [local paired validation](behavior-bench/validation/STUDY.md), [decision timing](behavior-bench/TUNING.md#when-can-the-handler-be-stopped)
-  and [approval comparisons](behavior-bench/DAMAGE.md#who-can-answer-an-approval).
-- Policies can specify [assigned read sequences](docs/policy/catalog.md#assigned-reads),
-  [required query filters](docs/policy/access.md#require-an-explicit-query-scope),
-  [per-operation resources](docs/policy/tasks.md#different-resources-for-each-operation)
-  and [independent agent approval](docs/policy/writes.md#when-an-agent-cannot-answer-a-prompt).
+- Added [local paired validation](https://github.com/RigCodeAI/friendorfoe/blob/v0.7.0/behavior-bench/validation/STUDY.md), [decision timing](https://github.com/RigCodeAI/friendorfoe/blob/v0.7.0/behavior-bench/TUNING.md#when-can-the-handler-be-stopped)
+  and [approval comparisons](https://github.com/RigCodeAI/friendorfoe/blob/v0.7.0/behavior-bench/DAMAGE.md#who-can-answer-an-approval).
+- Policies can specify [assigned read sequences](https://github.com/RigCodeAI/friendorfoe/blob/v0.7.0/docs/policy/catalog.md#assigned-reads),
+  [required query filters](https://github.com/RigCodeAI/friendorfoe/blob/v0.7.0/docs/policy/access.md#require-an-explicit-query-scope),
+  [per-operation resources](https://github.com/RigCodeAI/friendorfoe/blob/v0.7.0/docs/policy/tasks.md#different-resources-for-each-operation)
+  and [independent agent approval](https://github.com/RigCodeAI/friendorfoe/blob/v0.7.0/docs/policy/writes.md#when-an-agent-cannot-answer-a-prompt).
   All are opt-in. Rust callers constructing exhaustive `PolicyConfig` literals
   should initialize `required_scope_query` and `agent_approval_routes` with
   `Default::default()`. Benchmark users can do the same for
   `ReplayOptions::all_pass_step_up`.
 
-- Added [paired damage and legitimate work measurements](behavior-bench/DAMAGE.md#damage-and-legitimate-work-across-matched-workloads),
+- Added [paired damage and legitimate work measurements](https://github.com/RigCodeAI/friendorfoe/blob/v0.7.0/behavior-bench/DAMAGE.md#damage-and-legitimate-work-across-matched-workloads),
   including refusal costs, response withholding, approval burden and unknown effects.
 
-- [Reserve in-flight capacity](docs/policy/budgets.md#reserving-capacity-before-forwarding)
+- [Reserve in-flight capacity](https://github.com/RigCodeAI/friendorfoe/blob/v0.7.0/docs/policy/budgets.md#reserving-capacity-before-forwarding)
   across overlapping response budgets and delegated tasks. Rust literals for
   `ResponseBudget` can use `..Default::default()` for the new reservation fields.
 
-- Added opt-in [single-use action grants](docs/policy/writes.md)
-  for humans and agents, with [matched damage tests](behavior-bench/DAMAGE.md#matched-write-authorization).
+- Added opt-in [single-use action grants](https://github.com/RigCodeAI/friendorfoe/blob/v0.7.0/docs/policy/writes.md)
+  for humans and agents, with [matched damage tests](https://github.com/RigCodeAI/friendorfoe/blob/v0.7.0/behavior-bench/DAMAGE.md#matched-write-authorization).
   Existing policies remain unchanged. Rust callers using explicit `PolicyConfig`
   literals should initialize `action_authorization` to `None`.
 
 - Response budgets can now require a minimum remaining byte allowance
-  before forwarding writes. See [policy configuration](docs/policy/budgets.md#measuring-data-consumption)
-  and the [paired damage replay](behavior-bench/DAMAGE.md#preventing-writes-before-execution).
+  before forwarding writes. See [policy configuration](https://github.com/RigCodeAI/friendorfoe/blob/v0.7.0/docs/policy/budgets.md#measuring-data-consumption)
+  and the [paired damage replay](https://github.com/RigCodeAI/friendorfoe/blob/v0.7.0/behavior-bench/DAMAGE.md#preventing-writes-before-execution).
   Rust code constructing `ResponseBudget` explicitly should initialize
   `min_remaining_bytes_for_write` to zero to retain the previous behavior.
 

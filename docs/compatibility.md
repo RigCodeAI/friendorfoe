@@ -1,8 +1,7 @@
 # Compatibility and operating limits
 
-This is the proposed contract for the next release. The public packages
-are still at 0.6.0. Independent validation of the recommended policies
-remains open. Keep the 1.0 decision separate from these regression checks.
+These checks cover compatibility with 0.7.0. They do not establish
+detection accuracy on your workload.
 
 ## Upgrading from 0.6.0
 

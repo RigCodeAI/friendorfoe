@@ -4,7 +4,7 @@
 
 ## Reserving capacity before forwarding
 
-Reservations and minimum remaining bytes for writes require a source checkout newer than 0.6.0.
+Reservations and minimum remaining bytes for writes require 0.7.0 or later.
 
 When two workers start together, both can see the same remaining allowance.
 Opt in to reservations by setting the expected cost per matching request in

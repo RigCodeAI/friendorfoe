@@ -1,6 +1,5 @@
 # Run an independent comparison locally
 
-[Volunteer for a pilot](https://github.com/RigCodeAI/friendorfoe/issues/35).
 Use a private machine with Python 3.11+, Git and stable Rust. Nothing in
 this workflow uploads data. Do not post recordings or hidden tasks.
 Run commands from `behavior-bench/validation`. Start with

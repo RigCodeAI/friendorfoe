@@ -20,7 +20,7 @@ To use the facade in a separate project, add this dependency under
 `[dependencies]` in your Cargo.toml for the published release.
 
 ```toml
-friendorfoe-facade = { git = "https://github.com/RigCodeAI/friendorfoe.git", tag = "v0.6.0" }
+friendorfoe-facade = { git = "https://github.com/RigCodeAI/friendorfoe.git", tag = "v0.7.0" }
 ```
 
 For the current checkout use a local path to `crates/friendorfoe-facade`

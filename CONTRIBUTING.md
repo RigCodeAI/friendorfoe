@@ -86,7 +86,7 @@ labels or what gets flagged; a patch release (`0.1.1`) may not.
    `[package]` in `bindings/python/Cargo.toml`, `bindings/node/Cargo.toml` and
    `integrations/envoy/Cargo.toml`, and `bindings/node/package.json`. Then run
    `cargo check` in the root, in both binding directories and in
-   `integrations/envoy` and `integrations/axum`. Refresh the core version
+   `integrations/envoy`, `integrations/axum` and `integrations/shared`. Refresh the core version
    in `fuzz/Cargo.lock`. Run `npm install --package-lock-only` in both
    `bindings/node` and `integrations/express`. Run `npm run build:debug` in
    `bindings/node` to refresh the native version checks in `index.js`.
