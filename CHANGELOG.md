@@ -6,6 +6,25 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## [0.5.0] - 2026-12-14
+
+FriendOrFoe can now correlate reads across identities and replicas,
+enforce shared budgets for delegated tasks, and check selected requests
+before forwarding them. Replay distinguishes completed actions from
+sensitive data delivered to the caller.
+
+### Upgrading
+
+- New detection policies are opt-in. Start in observe mode and review
+  legitimate traffic before enabling enforcement. Rust callers using
+  exhaustive struct literals or matches should review the additions below.
+- Python and Node ship the updated engine. The host-managed exchange API
+  is available through Rust. Benchmark tools run from a source checkout.
+- Historical stolen-login figures describe the frozen policy on one API.
+  Fresh independent accuracy measurements for 0.5.0 are still needed.
+
+### Changes
+
 - Added optional request-level damage labels and exposure reporting to
   `eval_behavior`. The evaluator separates completed upstream actions
   from delivered sensitive data and reports missing label coverage.

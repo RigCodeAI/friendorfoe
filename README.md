@@ -37,10 +37,11 @@ Putting it in front of an application you would rather not change? Start at
 
 ## Quick start
 
-This page follows `main`. For the published Python and Node packages see
-the [v0.4.1 documentation](https://github.com/RigCodeAI/friendorfoe/tree/v0.4.1#readme).
-The [unreleased changes](CHANGELOG.md#unreleased) include shared detection
-state, task-specific limits and damage accounting in the benchmark.
+[Version 0.5.0](CHANGELOG.md#050---2026-12-14) adds opt-in detection
+across identities, task-specific limits and damage accounting in the
+benchmark. The Rust API also supports host-managed exchange of detection
+evidence across replicas. [Python](bindings/python/README.md) and
+[Node.js](bindings/node/README.md) include the updated engine.
 
 Try the Rust example from a clone with no API key or model account.
 Cargo may need network access for the initial build.
@@ -1010,8 +1011,8 @@ Read these with care too:
   figure yet, so none is quoted.
 
 [Reproduce the historical counts](behavior-bench/README.md#reproduce-the-stolen-login-results)
-using the tagged v0.4.1 evaluator. These results do not validate later
-changes on `main`. See the [paired tuning diagnostics](behavior-bench/validation/RESULTS.md)
+using the tagged v0.4.1 evaluator. These results do not validate the
+new features in 0.5.0. See the [paired tuning diagnostics](behavior-bench/validation/RESULTS.md)
 for separate comparisons.
 
 **Telling an undeclared agent from a person by behaviour alone: not
