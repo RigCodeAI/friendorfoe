@@ -201,6 +201,18 @@ fn header<'a>(req: &'a RequestView<'_>, name: &str) -> Result<&'a str> {
     Ok(v)
 }
 
+pub(crate) fn has_method_override(req: &RequestView<'_>) -> bool {
+    req.headers.iter().any(|(k, _)| {
+        [
+            "X-HTTP-Method-Override",
+            "X-Method-Override",
+            "X-HTTP-Method",
+        ]
+        .iter()
+        .any(|h| k.eq_ignore_ascii_case(h))
+    })
+}
+
 impl ActionPolicy {
     pub(crate) fn parse(v: &Json) -> Result<Self> {
         object(v, &["approvers", "grants"], 2)?;
@@ -229,6 +241,10 @@ impl ActionPolicy {
         self.0.raw.clone()
     }
 
+    pub(crate) fn requires_approver(&self) -> bool {
+        !self.0.approvers.is_empty()
+    }
+
     pub(crate) fn prepare(
         &self,
         ctx: &RequestContext,
@@ -236,15 +252,7 @@ impl ActionPolicy {
         now: u64,
         tasks: Option<&crate::task::TaskPolicy>,
     ) -> Result<Option<Ticket>> {
-        if req.headers.iter().any(|(k, _)| {
-            [
-                "X-HTTP-Method-Override",
-                "X-Method-Override",
-                "X-HTTP-Method",
-            ]
-            .iter()
-            .any(|h| k.eq_ignore_ascii_case(h))
-        }) {
+        if has_method_override(req) {
             return Err("action_input_denied");
         }
         if matches!(req.method, "GET" | "HEAD" | "OPTIONS") {

@@ -165,6 +165,29 @@ impl Engine {
         layers: Layers,
     ) -> Result<Option<crate::action::Ticket>, &'static str> {
         let policy = self.policy();
+        // Agents cannot answer a human presence challenge. Fail closed even
+        // when there is no action issuer, or grants can lack an approver.
+        if !policy.agent_approval_routes.is_empty()
+            && (ctx.is_authorized_agent()
+                || ctx
+                    .principal
+                    .as_ref()
+                    .is_some_and(|p| p.actor_class().eq_ignore_ascii_case("agent")))
+            && (!matches!(req.method, "GET" | "HEAD" | "OPTIONS")
+                || crate::action::has_method_override(req))
+            && policy.agent_approval_routes.contains(
+                &PolicyConfig::canonicalize_route_path(&crate::invariants::percent_decode(
+                    req.path,
+                ))
+                .to_ascii_lowercase(),
+            )
+            && !policy
+                .action_authorization
+                .as_ref()
+                .is_some_and(crate::action::ActionPolicy::requires_approver)
+        {
+            return Err("action_approval_required");
+        }
         let Some(rules) = &policy.action_authorization else {
             return Ok(None);
         };

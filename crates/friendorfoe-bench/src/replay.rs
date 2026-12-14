@@ -100,6 +100,8 @@ pub struct ReplayOptions {
     /// `assume_client_class`, this uses the ground truth, so what happens
     /// after a challenge holds by construction.
     pub humans_pass_step_up: bool,
+    /// Counterfactual: every caller receiving a challenge can answer it.
+    pub all_pass_step_up: bool,
 }
 
 /// The key the replay signs step-up proofs with, standing in for the login
@@ -466,7 +468,7 @@ impl<'a> Replay<'a> {
     fn new(policy: &'a PolicyConfig, layers: LayerSet, mode: Mode, options: ReplayOptions) -> Self {
         let clock = Arc::new(ReplayClock::default());
         let engine = Engine::with_clock(policy.clone(), Arc::new(TestCrypto), clock.clone());
-        if options.humans_pass_step_up {
+        if options.humans_pass_step_up || options.all_pass_step_up {
             engine.set_step_up_secret(STEP_UP_KEY);
         }
         Self {
@@ -493,7 +495,8 @@ impl<'a> Replay<'a> {
             .assume_client_class
             .then(|| assumed_client_class(&session.meta.actor))
             .flatten();
-        let proves_presence = options.humans_pass_step_up && session.meta.actor == "human";
+        let proves_presence = options.all_pass_step_up
+            || (options.humans_pass_step_up && session.meta.actor == "human");
         let record = &session.requests[idx];
         let started_ms = session.requests[0].ts_ms;
         outcome.requests += 1;
@@ -783,6 +786,7 @@ mod tests {
         let options = ReplayOptions {
             assume_client_class: true,
             humans_pass_step_up: true,
+            ..Default::default()
         };
         for actor in ["human", "agent"] {
             let (policy, session) = step_up_case(actor, "/api/v1/notes");

@@ -103,6 +103,7 @@ impl PolicyConfig {
             canary_markers,
             canary_markers_upper,
             sensitive_egress_values: parse_sensitive_egress(root)?,
+            agent_approval_routes: agent_approval_routes(root)?,
             command_routes: string_list(root, "command_routes", |s| {
                 let trimmed = s.trim_end_matches('/');
                 (!trimmed.is_empty()).then(|| trimmed.to_string())
@@ -430,6 +431,39 @@ pub(super) fn scope_paths(
         }
     }
     Ok(out)
+}
+
+fn agent_approval_routes(root: &JsonValue) -> Result<Vec<String>, String> {
+    let mut paths = Vec::new();
+    if let Some(value) = root.get("agent_approval_routes") {
+        for item in value
+            .as_array()
+            .filter(|v| !v.is_empty() && v.len() <= 256)
+            .ok_or("expected 1..256 agent approval routes")?
+        {
+            let path = item
+                .as_str()
+                .filter(|p| {
+                    p.len() <= 512
+                        && p.strip_prefix('/').is_some_and(|s| {
+                            s.split('/').all(|part| {
+                                !matches!(part, "" | "." | "..")
+                                    && part.bytes().all(|b| {
+                                        b.is_ascii_alphanumeric()
+                                            || matches!(b, b'-' | b'.' | b'_' | b'~')
+                                    })
+                            })
+                        })
+                })
+                .ok_or("expected literal agent approval route")?
+                .to_ascii_lowercase();
+            if paths.contains(&path) {
+                return Err("duplicate agent approval route".into());
+            }
+            paths.push(path);
+        }
+    }
+    Ok(paths)
 }
 
 fn required_scope_query(root: &JsonValue) -> Result<HashMap<String, Vec<String>>, String> {

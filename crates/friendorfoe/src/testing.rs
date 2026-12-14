@@ -165,6 +165,7 @@ pub fn sample_policy() -> PolicyConfig {
         canary_markers_upper,
         sensitive_egress_values,
         command_routes,
+        agent_approval_routes: Vec::new(),
         restricted_prefixes: Vec::new(),
         immutable_fields: Vec::new(),
         allowed_body_fields: HashMap::new(),

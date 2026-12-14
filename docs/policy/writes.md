@@ -98,3 +98,28 @@ while it was open and obtained approval from a separate reviewer.
 
 Run the [matched write replay](../../behavior-bench/DAMAGE.md#matched-write-authorization)
 to compare completed actions and legitimate requests on the same traffic.
+
+## When an agent cannot answer a prompt
+
+Verified agents skip human presence checks. For high-impact operations
+you can require a separate action approval for an agent or refuse that
+agent's write outright. Available from source.
+
+```json
+{"agent_approval_routes":["/updates","/reports/export"]}
+```
+
+Use 1–256 literal paths. Match on the normalized, case-insensitive path.
+Route the resolved application path to the detector and disable method
+overrides at ingress. The action layer denies agent writes on a listed route
+with `action_approval_required` if no grant policy with named approvers is
+configured. A trusted issuer must provide an exact action grant with a
+distinct authorized approver. Task participants cannot approve their own
+delegated write. Changing a body value requires a new approval.
+
+This list adds a requirement. Enabling `action_authorization` still checks
+**all writes** on that engine. Keep unrelated writes separate at trusted
+ingress. Keep your own authentication, permissions, and atomic application
+version checks. Automation using a human account needs protection on the
+human route as well. The [approval comparison](../../behavior-bench/DAMAGE.md#who-can-answer-an-approval)
+shows why a successful presence check alone can be insufficient.

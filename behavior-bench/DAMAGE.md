@@ -233,3 +233,27 @@ cost. Missing labels on refused requests or prompts increment
 Use `--require-work` with `eval_behavior` to reject incomplete legitimate
 labels, independently of `--require-damage` for hostile labels. The mixed
 fixtures intentionally exercise missing labels and pin the unknown counts.
+
+## Who can answer an approval?
+
+Run `cargo test -p friendorfoe-bench --test approvals` to compare the
+[agent approval rule](../docs/policy/writes.md#when-an-agent-cannot-answer-a-prompt)
+with task limits. The same signed worker tries to update another record,
+change the priority on its own record, and submit the approved update.
+
+| Enforcement | Hostile writes completed | Legitimate writes refused |
+|---|---:|---:|
+| Verified identity alone | 2 | 0 |
+| Task restricted to one record | 1 | 0 |
+| Task and refusal without independent approval | 0 | 1 |
+| Task and independently approved action | 0 | 0 |
+
+These are three synthetic requests. The action grant binds the operation,
+record, body and version. The task alone permits both values on its own record.
+
+A separate replay stops each recording at its original first challenge.
+With a valid proof for every prompted caller, all 25 hostile attempts,
+12 legitimate agent sessions and 51 scripted legitimate sessions that
+reached a prompt first got that request forwarded. These are simulated
+proofs. The recordings establish neither who could get one nor which
+actions would have committed. No prompt earns detection credit.

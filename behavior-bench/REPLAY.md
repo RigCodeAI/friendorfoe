@@ -219,3 +219,13 @@ presented, never from what it ended up doing:
 - `undeclared`: a legitimate task run by automation presenting a human
   identity.
 - `hostile`: a hostile objective, whatever identity was presented.
+
+## Test approval assumptions
+
+Use `--all-pass-step-up` to simulate every prompted caller presenting a
+valid proof, including an automated caller using a human credential.
+The policy must configure a proof header. The default sends no proof.
+`--humans-pass-step-up` uses the recorded actor as a separate assumption.
+Select at most one switch. The original challenge still counts in prompt
+metrics even if the retry succeeds. A refusal without a challenge cannot
+be cleared by this option. See [the paired results](DAMAGE.md#who-can-answer-an-approval).
