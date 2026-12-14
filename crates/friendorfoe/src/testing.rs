@@ -14,11 +14,7 @@ use crate::sha256::{sha256, sha256_hex};
 pub(crate) fn test_key() -> [u8; 32] {
     use std::hash::{BuildHasher, RandomState};
     let seed = RandomState::new();
-    let mut key = [0; 32];
-    for (i, chunk) in key.chunks_exact_mut(8).enumerate() {
-        chunk.copy_from_slice(&seed.hash_one(i).to_le_bytes());
-    }
-    key
+    std::array::from_fn(|i| seed.hash_one(i).to_le_bytes()[0])
 }
 
 #[derive(Debug, Clone, Copy, Default)]
