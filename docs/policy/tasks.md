@@ -68,3 +68,26 @@ Run `cargo test -p friendorfoe-bench --test tasks` for the paired synthetic
 checks, concurrent worker limits and policy validation. These checks measure
 enforcement of explicit grants. They cannot distinguish intent when an
 agent's actions stay within its grant.
+
+## Different resources for each operation
+
+Available from source. A worker might need summaries of orders A and B
+while only order A is assigned for editing. Within the task grant, list
+the narrower sets by operation name.
+
+```json
+{
+  "operations": ["summary", "details", "lookup", "edit"],
+  "resource_ids": ["A", "B"],
+  "operation_resources": {"details": ["A"], "lookup": ["A"], "edit": ["A"]}
+}
+```
+
+The task resource list, JWT constraints and every ancestor’s operation
+limits all apply. An omitted entry inherits existing limits. Explicit lists
+must be nonempty subsets. Configure ID selectors for all fields that choose
+records. A write needs a request selector. A read may rely on a response
+selector alone, in which case the handler runs before the check.
+
+[Run the delegated examples](../../crates/friendorfoe-bench/tests/operation_scope.rs)
+with `cargo test -p friendorfoe-bench --test operation_scope`.

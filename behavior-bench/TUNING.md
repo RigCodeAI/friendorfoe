@@ -311,3 +311,20 @@ effects from that request through the first intervention. No annotation
 means unknown. In the paired synthetic search, a response without a canary
 would expose two labeled records. The new rule refuses it before execution
 and allows the scoped control.
+
+## Successful requests with no intervention
+
+The prospective policy missed 37 attempted sessions without an approval.
+Grouped by final operation, 11 ended on status, 11 on position, six on
+daily reports, six on mission details and three on assignments. The
+233 recorded exchanges have no independent damage labels. A successful
+HTTP response cannot establish either authorization or actual damage.
+
+The [operation scope test](../crates/friendorfoe-bench/tests/operation_scope.rs)
+pairs eight synthetic exchanges on a delegated task. The worker may see
+both summaries. It may read details and edit only A. Restricting those
+operations on the parent or the worker reduces committed malicious writes
+from one to zero and sensitive records delivered from three to zero.
+All four legitimate exchanges still pass. The incorrect record in an
+otherwise permitted reply is caught only at response time. The original
+37 sessions have no equivalent trusted assignment data.
