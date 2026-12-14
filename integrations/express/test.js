@@ -90,6 +90,20 @@ test('packaged JSON middleware buffers results and observes live policy changes'
   assert.equal(await denied.text(), '')
 })
 
+test('only bounded raw buffers reach the detector', async () => {
+  const { EventEmitter } = require('node:events')
+  const { checkedJson } = require('@rigcodeai/friendorfoe/express')
+  const route = checkedJson({ checkRequest: assert.fail }, () => ({}), assert.fail, { limit: 4 })
+  const res = Object.assign(new EventEmitter(), {
+    set() {}, status(code) { return { end: () => code } },
+  })
+  const send = body => route({ body, get() {} }, res, assert.fail)
+  for (const value of ['text', [], { length: 1 }]) {
+    assert.equal(await send(value), 415)
+  }
+  assert.equal(await send(Buffer.from('abcde')), 413)
+})
+
 test('a cancelled handler releases its serialized lease after it settles', async () => {
   const { EventEmitter } = require('node:events')
   const { Detector, sealPolicy } = require('@rigcodeai/friendorfoe')
