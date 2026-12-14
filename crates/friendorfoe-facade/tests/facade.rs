@@ -789,3 +789,28 @@ fn signed_peer_profile_exposes_warmup_without_small_group_statistics() {
         .replace_policy(&signed.replace("corroborate", "either"))
         .is_err());
 }
+
+#[test]
+fn independent_evidence_is_explainable_by_bound_session() {
+    let raw = include_str!("../../../behavior-bench/analysis/independent_evidence.json");
+    let signed = seal_policy(raw, Some(FLEET_SECRET)).unwrap();
+    for mode in [Mode::Enforce, Mode::Observe] {
+        let detector = Detector::from_policy_json(
+            &signed,
+            Options {
+                mode,
+                policy_hmac_secret: Some(FLEET_SECRET.into()),
+                ..Options::default()
+            },
+        )
+        .unwrap();
+        let mut req = Request::new("GET", "/units/U-1-1/status");
+        req.headers
+            .push(("X-Client-Cert".into(), "CERT-COMBINED-1".into()));
+        let check = detector.check_request(req);
+        let evidence = detector.session_evidence(&check.session);
+        assert_eq!((evidence.total(), evidence.authorization), (40, 40));
+        assert_eq!(detector.session_evidence("unseen").total(), 0);
+        assert_eq!(check.allowed(), mode == Mode::Observe);
+    }
+}

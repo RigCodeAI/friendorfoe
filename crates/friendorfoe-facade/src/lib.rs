@@ -515,6 +515,11 @@ impl Detector {
         Ok(())
     }
 
+    /// Current score contributions for a session returned by check_request.
+    pub fn session_evidence(&self, session: &str) -> friendorfoe::shunt::EvidenceScore {
+        self.inner.engine.session_evidence(session, self.inner.mode)
+    }
+
     /// Current adaptive usage and learned limits for this detector's mode.
     pub fn adaptive_usage(
         &self,

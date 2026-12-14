@@ -6,6 +6,11 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+- Added optional `independent_evidence` for cross-layer session scoring.
+  The engine and Rust facade expose category contributions. A partitioned
+  read at the shared limit can now be diverted when other evidence agrees.
+  Existing policies retain their scoring and canonical digests.
+
 - Added optional `peer_profile` to adaptive workloads. The engine and
   facade report aggregate peer evidence and the effective threshold.
   Existing policies keep their digests. Rust callers constructing

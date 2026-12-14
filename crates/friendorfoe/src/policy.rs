@@ -731,6 +731,8 @@ pub struct PolicyConfig {
     pub resource_scopes: HashMap<String, String>,
     /// Shared budget for partitioned GETs on the scoped resource routes.
     pub coordinated_reads: Option<CoordinatedReads>,
+    /// Keep the strongest active score per evidence category across layers.
+    pub independent_evidence: bool,
     /// Named rolling limits on responses delivered to verified principals.
     pub response_budgets: Vec<ResponseBudget>,
     /// Optional task grants for a task-only ingress.
@@ -842,6 +844,7 @@ impl PolicyConfig {
             principals: HashMap::new(),
             resource_scopes: HashMap::new(),
             coordinated_reads: None,
+            independent_evidence: false,
             response_budgets: Vec::new(),
             task_authorization: None,
             catalog_workflows: None,
@@ -933,7 +936,20 @@ impl PolicyConfig {
         {
             return Err("coordinated_reads requires scope_route_prefix and resource_scopes".into());
         }
+        let mut flags = root
+            .as_object()
+            .unwrap_or_default()
+            .iter()
+            .filter(|(k, _)| k == "independent_evidence");
+        let independent_evidence = match flags.next() {
+            None => false,
+            Some((_, value)) if flags.next().is_none() => value
+                .as_bool()
+                .ok_or("independent_evidence must be boolean")?,
+            _ => return Err("duplicate independent_evidence".into()),
+        };
         Ok(Self {
+            independent_evidence,
             coordinated_reads,
             response_budgets: ResponseBudget::parse_all(root)?,
             task_authorization: crate::task::TaskPolicy::parse(root)?,
@@ -1883,6 +1899,9 @@ impl PolicyConfig {
                 ));
             }
             root_fields.push(field("identity_headers", JsonValue::Object(headers)));
+        }
+        if self.independent_evidence {
+            root_fields.push(field("independent_evidence", JsonValue::Bool(true)));
         }
         if let Some(rule) = &self.prospective_scoring {
             root_fields.push(field("prospective_scoring", rule.raw.clone()));

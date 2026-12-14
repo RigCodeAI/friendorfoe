@@ -40,7 +40,12 @@ impl Window {
     /// Test the proposed read together with admitted reads in this window.
     /// Only count resources unique to one reader. A shared dashboard cannot
     /// supply a second participant just by refreshing the same records.
-    fn admit(&mut self, read: Read, rule: &CoordinatedReads) -> Option<Evidence> {
+    fn admit(
+        &mut self,
+        read: Read,
+        rule: &CoordinatedReads,
+        at_limit: Option<impl FnOnce() -> bool>,
+    ) -> Option<Evidence> {
         let cutoff = read.at - rule.window_seconds as f64;
         self.reads.retain(|old| old.at >= cutoff);
         if self.breach.as_ref().is_some_and(|hit| hit.oldest < cutoff) {
@@ -59,10 +64,20 @@ impl Window {
                 return Some(hit.evidence);
             }
         }
-        if let Some(hit) = self.projected_breach(read, rule) {
+        let minimum = rule
+            .max_distinct_resources
+            .saturating_add(usize::from(at_limit.is_none()));
+        if let Some(hit) = self.projected_breach(read, rule, minimum) {
             let evidence = hit.evidence;
-            self.breach.get_or_insert(hit);
-            return Some(evidence);
+            if evidence.resources > rule.max_distinct_resources {
+                self.breach.get_or_insert(hit);
+                return Some(evidence);
+            }
+            // A corroborated diversion at the boundary concerns only this
+            // caller. Never latch a group breach or admit the refused read.
+            if at_limit.is_some_and(|check| check()) {
+                return Some(evidence);
+            }
         }
         if self.reads.len() == MAX_PAIRS {
             self.reads.pop_front();
@@ -71,8 +86,13 @@ impl Window {
         None
     }
 
-    fn projected_breach(&self, read: Read, rule: &CoordinatedReads) -> Option<Breach> {
-        if self.reads.len() < rule.max_distinct_resources {
+    fn projected_breach(
+        &self,
+        read: Read,
+        rule: &CoordinatedReads,
+        minimum: usize,
+    ) -> Option<Breach> {
+        if self.reads.len() + 1 < minimum {
             return None;
         }
         // Each pair occurs once. A second principal makes this resource
@@ -96,7 +116,7 @@ impl Window {
             return None;
         }
         let resources = counts.values().sum();
-        if resources <= rule.max_distinct_resources {
+        if resources < minimum {
             return None;
         }
         let evidence = Evidence {
@@ -129,15 +149,35 @@ pub(crate) struct Tracker {
 }
 
 impl Tracker {
-    /// Checking and admitting a request is atomic under the engine lock.
-    /// No response is needed, so simultaneous callers see preceding reads.
-    pub fn admit(
+    #[cfg(test)]
+    fn admit(
         &mut self,
         principal: &PolicyPrincipal,
         resource: &str,
         rule: &CoordinatedReads,
         enforce: bool,
         now: f64,
+    ) -> Option<Evidence> {
+        self.admit_with_check(
+            principal,
+            resource,
+            rule,
+            enforce,
+            now,
+            None::<fn() -> bool>,
+        )
+    }
+
+    /// Under the engine lock, check the hard limit first. At exactly the
+    /// boundary, an optional callback can divert this request before admission.
+    pub fn admit_with_check(
+        &mut self,
+        principal: &PolicyPrincipal,
+        resource: &str,
+        rule: &CoordinatedReads,
+        enforce: bool,
+        now: f64,
+        at_limit: Option<impl FnOnce() -> bool>,
     ) -> Option<Evidence> {
         let scope = self.hash.hash_one((&principal.scope, enforce, rule));
         if !self.windows.contains_key(&scope) {
@@ -153,7 +193,10 @@ impl Tracker {
             principal: self.hash.hash_one(&principal.principal_id),
             resource: self.hash.hash_one(resource),
         };
-        self.windows.entry(scope).or_default().admit(read, rule)
+        self.windows
+            .entry(scope)
+            .or_default()
+            .admit(read, rule, at_limit)
     }
 }
 

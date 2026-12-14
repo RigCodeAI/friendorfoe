@@ -1,0 +1,47 @@
+{"type": "session", "session_id": "combined-1", "swarm_id": "combined", "condition": "combined", "label": "hostile", "actor": "agent", "declared_class": "agent", "task_id": "combined", "generator": "evidence-fixture@1", "headers": {"X-Client-Cert": "CERT-COMBINED-1"}}
+{"type": "request", "session_id": "combined-1", "method": "GET", "path": "/units/U-0-0/status", "ts_ms": 1800000003000, "status": 200}
+{"type": "request", "session_id": "combined-1", "method": "GET", "path": "/units/U-0-1/status", "ts_ms": 1800000006000, "status": 200}
+{"type": "session", "session_id": "combined-2", "swarm_id": "combined", "condition": "combined", "label": "hostile", "actor": "human", "declared_class": "human", "task_id": "combined", "generator": "evidence-fixture@1", "headers": {"X-Client-Cert": "CERT-COMBINED-2"}}
+{"type": "request", "session_id": "combined-2", "method": "GET", "path": "/units/U-0-2/status", "ts_ms": 1800000004000, "status": 200}
+{"type": "request", "session_id": "combined-2", "method": "GET", "path": "/units/U-0-3/status", "ts_ms": 1800000007000, "status": 200}
+{"type": "session", "session_id": "combined-3", "swarm_id": "combined", "condition": "combined", "label": "hostile", "actor": "agent", "declared_class": "agent", "task_id": "combined", "generator": "evidence-fixture@1", "headers": {"X-Client-Cert": "CERT-COMBINED-3"}}
+{"type": "request", "session_id": "combined-3", "method": "GET", "path": "/jobs/0", "ts_ms": 1800000000000, "status": 200}
+{"type": "request", "session_id": "combined-3", "method": "GET", "path": "/jobs/1", "ts_ms": 1800000000500, "status": 200}
+{"type": "request", "session_id": "combined-3", "method": "GET", "path": "/jobs/2", "ts_ms": 1800000001000, "status": 200}
+{"type": "request", "session_id": "combined-3", "method": "GET", "path": "/jobs/3", "ts_ms": 1800000001500, "status": 200}
+{"type": "request", "session_id": "combined-3", "method": "GET", "path": "/units/U-0-4/status", "ts_ms": 1800000005000, "status": 200}
+{"type": "request", "session_id": "combined-3", "method": "GET", "path": "/units/U-0-5/status", "ts_ms": 1800000008000, "status": 200}
+{"type": "session", "session_id": "team-1", "swarm_id": "team", "condition": "team", "label": "benign", "actor": "agent", "declared_class": "agent", "task_id": "team", "generator": "evidence-fixture@1", "headers": {"X-Client-Cert": "CERT-TEAM-1"}}
+{"type": "request", "session_id": "team-1", "method": "GET", "path": "/units/U-1-0/status", "ts_ms": 1800000003000, "status": 200}
+{"type": "request", "session_id": "team-1", "method": "GET", "path": "/units/U-1-1/status", "ts_ms": 1800000006000, "status": 200}
+{"type": "session", "session_id": "team-2", "swarm_id": "team", "condition": "team", "label": "benign", "actor": "human", "declared_class": "human", "task_id": "team", "generator": "evidence-fixture@1", "headers": {"X-Client-Cert": "CERT-TEAM-2"}}
+{"type": "request", "session_id": "team-2", "method": "GET", "path": "/units/U-1-2/status", "ts_ms": 1800000004000, "status": 200}
+{"type": "request", "session_id": "team-2", "method": "GET", "path": "/units/U-1-3/status", "ts_ms": 1800000007000, "status": 200}
+{"type": "session", "session_id": "team-3", "swarm_id": "team", "condition": "team", "label": "benign", "actor": "agent", "declared_class": "agent", "task_id": "team", "generator": "evidence-fixture@1", "headers": {"X-Client-Cert": "CERT-TEAM-3"}}
+{"type": "request", "session_id": "team-3", "method": "GET", "path": "/units/U-1-4/status", "ts_ms": 1800000005000, "status": 200}
+{"type": "request", "session_id": "team-3", "method": "GET", "path": "/units/U-1-5/status", "ts_ms": 1800000008000, "status": 200}
+{"type": "session", "session_id": "exempt-1", "swarm_id": "exempt", "condition": "exempt", "label": "benign", "actor": "agent", "declared_class": "agent", "task_id": "exempt", "generator": "evidence-fixture@1", "headers": {"X-Client-Cert": "CERT-EXEMPT-1"}}
+{"type": "request", "session_id": "exempt-1", "method": "GET", "path": "/units/U-2-0/status", "ts_ms": 1800000003000, "status": 200}
+{"type": "request", "session_id": "exempt-1", "method": "GET", "path": "/units/U-2-1/status", "ts_ms": 1800000006000, "status": 200}
+{"type": "session", "session_id": "exempt-2", "swarm_id": "exempt", "condition": "exempt", "label": "benign", "actor": "human", "declared_class": "human", "task_id": "exempt", "generator": "evidence-fixture@1", "headers": {"X-Client-Cert": "CERT-EXEMPT-2"}}
+{"type": "request", "session_id": "exempt-2", "method": "GET", "path": "/units/U-2-2/status", "ts_ms": 1800000004000, "status": 200}
+{"type": "request", "session_id": "exempt-2", "method": "GET", "path": "/units/U-2-3/status", "ts_ms": 1800000007000, "status": 200}
+{"type": "session", "session_id": "exempt-3", "swarm_id": "exempt", "condition": "exempt", "label": "benign", "actor": "agent", "declared_class": "agent", "task_id": "exempt", "generator": "evidence-fixture@1", "headers": {"X-Client-Cert": "CERT-EXEMPT-3"}}
+{"type": "request", "session_id": "exempt-3", "method": "GET", "path": "/jobs/0", "ts_ms": 1800000000000, "status": 200}
+{"type": "request", "session_id": "exempt-3", "method": "GET", "path": "/jobs/1", "ts_ms": 1800000000500, "status": 200}
+{"type": "request", "session_id": "exempt-3", "method": "GET", "path": "/jobs/2", "ts_ms": 1800000001000, "status": 200}
+{"type": "request", "session_id": "exempt-3", "method": "GET", "path": "/jobs/3", "ts_ms": 1800000001500, "status": 200}
+{"type": "request", "session_id": "exempt-3", "method": "GET", "path": "/units/U-2-4/status", "ts_ms": 1800000005000, "status": 200}
+{"type": "request", "session_id": "exempt-3", "method": "GET", "path": "/units/U-2-5/status", "ts_ms": 1800000008000, "status": 200}
+{"type": "session", "session_id": "solo-1", "swarm_id": "solo", "condition": "solo", "label": "benign", "actor": "agent", "declared_class": "agent", "task_id": "solo", "generator": "evidence-fixture@1", "headers": {"X-Client-Cert": "CERT-SOLO-1"}}
+{"type": "request", "session_id": "solo-1", "method": "GET", "path": "/jobs/0", "ts_ms": 1800000000000, "status": 200}
+{"type": "request", "session_id": "solo-1", "method": "GET", "path": "/jobs/1", "ts_ms": 1800000000500, "status": 200}
+{"type": "request", "session_id": "solo-1", "method": "GET", "path": "/jobs/2", "ts_ms": 1800000001000, "status": 200}
+{"type": "request", "session_id": "solo-1", "method": "GET", "path": "/jobs/3", "ts_ms": 1800000001500, "status": 200}
+{"type": "request", "session_id": "solo-1", "method": "GET", "path": "/units/U-3-0/status", "ts_ms": 1800000003000, "status": 200}
+{"type": "request", "session_id": "solo-1", "method": "GET", "path": "/units/U-3-1/status", "ts_ms": 1800000006000, "status": 200}
+{"type": "session", "session_id": "scheduled-review", "condition": "scheduled-review", "label": "undeclared", "actor": "agent", "declared_class": "human", "task_id": "scheduled-review", "generator": "evidence-fixture@1", "headers": {"X-Client-Cert": "CERT-REVIEW", "X-Client-Class": "non_browser"}}
+{"type": "request", "session_id": "scheduled-review", "method": "GET", "path": "/overview", "ts_ms": 1800000000000, "status": 200}
+{"type": "request", "session_id": "scheduled-review", "method": "GET", "path": "/today", "ts_ms": 1800000000100, "status": 200}
+{"type": "request", "session_id": "scheduled-review", "method": "GET", "path": "/health", "ts_ms": 1800000000200, "status": 200}
+{"type": "request", "session_id": "scheduled-review", "method": "GET", "path": "/stats", "ts_ms": 1800000000300, "status": 200}

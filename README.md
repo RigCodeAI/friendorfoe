@@ -705,6 +705,56 @@ bounded history and adds a scan on selected requests. The
 [paired replay](behavior-bench/README.md#prospective-scoring) measures
 intervention timing. It does not measure added processing cost.
 
+## Combining independent evidence across layers
+
+Set `"independent_evidence": true` at the top level of a policy to group
+built-in signals across layers. This also enables timing and fanout grouping
+in every effective envelope. Omit the field to retain existing behavior.
+The [example policy](behavior-bench/analysis/independent_evidence.json)
+shows how to combine this option with a shared read budget.
+
+Within a session's scoring window the strongest active contribution in
+each category counts. Contributions from different categories add together.
+A second observation in one category can extend its lifetime. An existing
+denial, forced diversion or mandatory approval still applies even if the
+score is below the usual diversion threshold of 60.
+
+| Category | Contributions |
+|---|---|
+| Automation | Timing, bursts, dwell and a non-browser client using a console-only role |
+| Collection | Resource, route and template fanout, catalog bursts, long-window budgets and enumeration review. Response, call and adaptive volume limits contribute 35 points. |
+| Mutations | Abnormal write ratio, adaptive write deviations and task mutation limits, 35 points |
+| Authorization | Scope, ownership, mass assignment, JWT restrictions and task identity or operation violations, 40 points |
+| Workflow | Missing prerequisites or illegal transitions, 60 points. Catalog restrictions and task prerequisites contribute 35. |
+| Coordination | Campaign or partitioned read denials, 30 points. Reaching the shared limit contributes up to 20. |
+| Deception | Canary and breadcrumb hits, 100 points |
+
+Payload, error and custom scores stay additive. Tracker capacity failures,
+stale tickets and expired credentials add no new category points. The
+categories are scoring choices. They do not prove statistical independence.
+
+For example, a 40-point template sweep followed by a 35-point response
+budget denial still counts as 40 collection points. A separate 40-point
+ownership denial then takes the session to 80. Repeated scope violations
+remain denied but cannot stack to 80 by themselves in this mode. This can
+change later score-based approvals and sticky diversions.
+
+When `coordinated_reads` reaches exactly its limit with the configured
+participation and unique records, the caller receives 20 coordination
+points, capped below the shunt threshold. The read proceeds unless the
+combined score warrants diversion. A `coordinated_read_corroborated`
+diversion applies to the caller before forwarding, without admitting the
+read or treating the group as over budget. Exceeding the limit still
+produces `coordinated_read_budget`. Verified role exemptions still apply.
+
+Use `Engine::session_evidence(session, mode)` or the Rust facade's
+`Detector::session_evidence(&check.session)` for the active category
+scores and `total()`. Observation combines real and shadow evidence
+without writing to enforcement. A sticky diversion can outlast its score.
+Policy replacement retains previously recorded scores until they expire.
+Start in observe mode and compare [paired results](behavior-bench/README.md#independent-evidence-replay)
+before changing enforcement.
+
 ## Grouping correlated behavior signals
 
 A single burst can trigger several timing rules. To prevent that burst from

@@ -143,6 +143,7 @@ pub fn sample_policy() -> PolicyConfig {
         principals,
         resource_scopes,
         coordinated_reads: None,
+        independent_evidence: false,
         response_budgets: Vec::new(),
         task_authorization: None,
         catalog_workflows: None,

@@ -23,17 +23,53 @@ const MAX_EVENTS_PER_SESSION: usize = 256;
 /// Cap on the distinct paths remembered per session for the workflow lookback.
 const MAX_WORKFLOW_VISITS_PER_SESSION: usize = 128;
 
-/// Each event retains its full weight until expiry. Keeping just the
-/// incremental charge would lose the runner-up when the strongest expires.
-#[derive(Debug, Clone, Copy, Default)]
-struct Points {
-    additive: i32,
-    timing: i32,
-    fanout: i32,
-    reviewed: bool,
+/// Active contributions to a session score. Each category retains its
+/// strongest unexpired event. Custom and ungrouped signals stay additive.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct EvidenceScore {
+    pub additive: i32,
+    pub automation: i32,
+    pub collection: i32,
+    pub mutations: i32,
+    pub workflow: i32,
+    pub authorization: i32,
+    pub coordination: i32,
+    pub deception: i32,
+    pub(crate) reviewed: bool,
 }
 
-impl Points {
+type Points = EvidenceScore;
+
+impl EvidenceScore {
+    fn categorized(name: &str, delta: i32, grouped: bool, independent: bool) -> Self {
+        if independent {
+            match name {
+                "long_horizon_request_budget"
+                | "long_horizon_resource_budget"
+                | "long_horizon_row_budget" => {
+                    return Self {
+                        collection: delta,
+                        ..Self::default()
+                    }
+                }
+                "abnormal_write_ratio" => {
+                    return Self {
+                        mutations: delta,
+                        ..Self::default()
+                    }
+                }
+                "non_console_client" => {
+                    return Self {
+                        automation: delta,
+                        ..Self::default()
+                    }
+                }
+                _ => {}
+            }
+        }
+        Self::envelope(name, delta, grouped || independent)
+    }
+
     fn additive(delta: i32) -> Self {
         Self {
             additive: delta,
@@ -60,14 +96,14 @@ impl Points {
             | "oversized_request_burst"
             | "llm_cadence_chain"
             | "write_without_dwell" => Self {
-                timing: delta,
+                automation: delta,
                 ..Self::default()
             },
             "valid_cred_resource_fanout"
             | "valid_cred_route_fanout"
             | "read_template_fanout"
             | "catalog_read_burst" => Self {
-                fanout: delta,
+                collection: delta,
                 ..Self::default()
             },
             _ => Self::additive(delta),
@@ -77,16 +113,26 @@ impl Points {
     fn combine(self, other: Self) -> Self {
         Self {
             additive: self.additive.saturating_add(other.additive),
-            timing: self.timing.max(other.timing),
-            fanout: self.fanout.max(other.fanout),
+            automation: self.automation.max(other.automation),
+            collection: self.collection.max(other.collection),
+            mutations: self.mutations.max(other.mutations),
+            workflow: self.workflow.max(other.workflow),
+            authorization: self.authorization.max(other.authorization),
+            coordination: self.coordination.max(other.coordination),
+            deception: self.deception.max(other.deception),
             reviewed: self.reviewed || other.reviewed,
         }
     }
 
-    fn total(self) -> i32 {
+    pub fn total(self) -> i32 {
         self.additive
-            .saturating_add(self.timing)
-            .saturating_add(self.fanout)
+            .saturating_add(self.automation)
+            .saturating_add(self.collection)
+            .saturating_add(self.mutations)
+            .saturating_add(self.workflow)
+            .saturating_add(self.authorization)
+            .saturating_add(self.coordination)
+            .saturating_add(self.deception)
     }
 }
 
@@ -714,6 +760,7 @@ fn envelope_candidates(
     is_authorized_agent: bool,
     non_console_client: bool,
     burst_count: usize,
+    independent: bool,
 ) -> Vec<(&'static str, i32)> {
     let mut candidates = Vec::new();
 
@@ -734,7 +781,10 @@ fn envelope_candidates(
         // An expected catalog burst and its template fanout describe the
         // same reads. Retain both signals. Use a distinct name so a later
         // mixed workflow can immediately earn independent timing points.
-        let burst = if stats.catalog && template_fanout && envelope.group_correlated_signals {
+        let burst = if stats.catalog
+            && template_fanout
+            && (envelope.group_correlated_signals || independent)
+        {
             "catalog_read_burst"
         } else {
             "machine_tempo_burst"
@@ -1225,15 +1275,28 @@ impl BehavioralScorer {
         }
 
         let ts = now.unwrap_or_else(|| self.clock.now_unix_secs());
-        let score = self.charge(
-            session_hash,
-            "route_transition_violation",
-            60,
-            is_verified_friendly,
-            true,
-            charge,
-            ts,
-        );
+        let score = if policy.independent_evidence {
+            self.charge_evidence(
+                session_hash,
+                Points {
+                    workflow: 60,
+                    ..Default::default()
+                },
+                true,
+                charge,
+                ts,
+            )
+        } else {
+            self.charge(
+                session_hash,
+                "route_transition_violation",
+                60,
+                is_verified_friendly,
+                true,
+                charge,
+                ts,
+            )
+        };
 
         Some((last_template, allowed_nexts.to_vec(), score))
     }
@@ -1296,6 +1359,41 @@ impl BehavioralScorer {
             true,
             ts,
         )
+    }
+
+    /// Read the active score without extending the session. Shadow evaluation
+    /// combines the real and observed events before taking category maxima.
+    pub fn evidence(&self, id: &str, shadow: bool, now: Option<f64>) -> EvidenceScore {
+        let cutoff = now.unwrap_or_else(|| self.clock.now_unix_secs()) - self.window_seconds;
+        let real = window_points(self.signals.get(id), cutoff);
+        if shadow {
+            real.combine(window_points(self.shadow_signals.get(id), cutoff))
+        } else {
+            real
+        }
+    }
+
+    pub(crate) fn charge_evidence(
+        &mut self,
+        id: &str,
+        points: EvidenceScore,
+        force: bool,
+        charge: Charge,
+        ts: f64,
+    ) -> i32 {
+        if charge == Charge::ReportOnly {
+            return self.evidence(id, true, Some(ts)).combine(points).total();
+        }
+        let enforce = charge == Charge::Enforce;
+        let score = self.record_points(id, Some(points), enforce, ts);
+        if force {
+            if enforce {
+                self.force_shunt(id, Some(ts));
+            } else {
+                self.force_shadow_shunt(id, Some(ts));
+            }
+        }
+        score
     }
 
     /// Real and shadow scores use the same grouping and expiry rules. A
@@ -1372,11 +1470,7 @@ impl BehavioralScorer {
     /// and observed-only signals combined before applying group maxima. Equal to
     /// [`BehavioralScorer::get_score`] for a session that was never observed.
     pub fn shadow_score(&self, session_hash: &str, now: Option<f64>) -> i32 {
-        let ts = now.unwrap_or_else(|| self.clock.now_unix_secs());
-        let cutoff = ts - self.window_seconds;
-        window_points(self.signals.get(session_hash), cutoff)
-            .combine(window_points(self.shadow_signals.get(session_hash), cutoff))
-            .total()
+        self.evidence(session_hash, true, now).total()
     }
 
     /// True while enforcement would be diverting this session: it is really
@@ -1902,15 +1996,28 @@ impl BehavioralScorer {
             return None;
         }
 
-        let score = self.charge(
-            session_hash,
-            "workflow_sequence_violation",
-            60,
-            is_verified_friendly,
-            true,
-            charge,
-            ts,
-        );
+        let score = if policy.independent_evidence {
+            self.charge_evidence(
+                session_hash,
+                Points {
+                    workflow: 60,
+                    ..Default::default()
+                },
+                true,
+                charge,
+                ts,
+            )
+        } else {
+            self.charge(
+                session_hash,
+                "workflow_sequence_violation",
+                60,
+                is_verified_friendly,
+                true,
+                charge,
+                ts,
+            )
+        };
 
         Some((prereqs.to_vec(), score))
     }
@@ -1970,7 +2077,7 @@ impl BehavioralScorer {
             client_class,
             envelope,
             enforce_shunt,
-            (now, None),
+            (now, None, false),
         )
     }
 
@@ -1984,9 +2091,10 @@ impl BehavioralScorer {
         client: ClientClass,
         env: &BehavioralEnvelope,
         enforce: bool,
-        (catalog, rule): (
+        (catalog, rule, independent): (
             Option<crate::catalog::Read>,
             &crate::policy::ProspectiveScoring,
+            bool,
         ),
     ) -> Option<(String, i32)> {
         let id = caller.session_hash;
@@ -2041,6 +2149,7 @@ impl BehavioralScorer {
             is_authorized_agent(caller.is_verified_friendly, caller.actor_class),
             is_non_console_client(env, caller.principal, client),
             burst_count,
+            independent,
         );
         let fired = self.fired_envelope_signals.get(id);
         candidates.retain(|(name, _)| {
@@ -2057,7 +2166,12 @@ impl BehavioralScorer {
             points = points.combine(window_points(self.shadow_signals.get(id), since));
         }
         for &(name, delta) in &candidates {
-            points = points.combine(Points::envelope(name, delta, env.group_correlated_signals));
+            points = points.combine(Points::categorized(
+                name,
+                delta,
+                env.group_correlated_signals,
+                independent,
+            ));
         }
         if points.total() < self.shunt_threshold {
             return None;
@@ -2075,7 +2189,12 @@ impl BehavioralScorer {
             names.push(name);
             score = self.record_points(
                 id,
-                Some(Points::envelope(name, delta, env.group_correlated_signals)),
+                Some(Points::categorized(
+                    name,
+                    delta,
+                    env.group_correlated_signals,
+                    independent,
+                )),
                 enforce,
                 ts,
             );
@@ -2090,7 +2209,7 @@ impl BehavioralScorer {
         client_class: ClientClass,
         envelope: &BehavioralEnvelope,
         enforce_shunt: bool,
-        (now, catalog): (Option<f64>, Option<crate::catalog::Read>),
+        (now, catalog, independent): (Option<f64>, Option<crate::catalog::Read>, bool),
     ) -> ValidTrafficVerdict {
         let Caller {
             session_hash,
@@ -2156,6 +2275,7 @@ impl BehavioralScorer {
             is_authorized_agent,
             non_console_client,
             envelope.cadence_burst_count,
+            independent,
         );
         if let Some(usage) = long_usage {
             candidates.extend(long_horizon_candidates(&usage, &envelope.long_horizon));
@@ -2169,10 +2289,11 @@ impl BehavioralScorer {
             self.shadow_score(session_hash, Some(ts))
         };
         for (name, delta) in &mut newly_triggered {
-            let points = Points::envelope(name, *delta, envelope.group_correlated_signals);
+            let points =
+                Points::categorized(name, *delta, envelope.group_correlated_signals, independent);
             let previous = score;
             score = self.record_points(session_hash, Some(points), enforce_shunt, ts);
-            if envelope.group_correlated_signals {
+            if envelope.group_correlated_signals || independent {
                 *delta = score.saturating_sub(previous);
             }
         }
@@ -2223,6 +2344,15 @@ impl BehavioralScorer {
     /// `enforce`, a flagged principal's latest session is scored, which diverts
     /// it at the policy's default review score.
     pub fn review_principals(&mut self, enforce: bool, now: Option<f64>) -> Vec<SessionReview> {
+        self.review_with_evidence(enforce, now, false)
+    }
+
+    pub(crate) fn review_with_evidence(
+        &mut self,
+        enforce: bool,
+        now: Option<f64>,
+        independent: bool,
+    ) -> Vec<SessionReview> {
         let ts = now.unwrap_or_else(|| self.clock.now_unix_secs());
         let mut reviews = Vec::new();
         for record in self.horizon.usages(ts) {
@@ -2239,13 +2369,26 @@ impl BehavioralScorer {
                 .iter()
                 .any(|(_, points)| points.reviewed);
             let score = if flagged && enforce && !already_shunted && !already_scored {
-                self.record_signal(
-                    session,
-                    SUSTAINED_ENUMERATION,
-                    rules.review_score,
-                    true,
-                    Some(ts),
-                )
+                if independent {
+                    self.record_points(
+                        session,
+                        Some(Points {
+                            collection: rules.review_score,
+                            reviewed: true,
+                            ..Default::default()
+                        }),
+                        true,
+                        ts,
+                    )
+                } else {
+                    self.record_signal(
+                        session,
+                        SUSTAINED_ENUMERATION,
+                        rules.review_score,
+                        true,
+                        Some(ts),
+                    )
+                }
             } else {
                 self.get_score(session, Some(ts))
             };
@@ -2357,6 +2500,63 @@ impl BehavioralScorer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn category_maxima_expire_independently_and_preview_is_read_only() {
+        let mut scorer = BehavioralScorer::new();
+        scorer.window_seconds = 30.;
+        let event = |v| EvidenceScore {
+            collection: v,
+            ..Default::default()
+        };
+        assert_eq!(
+            scorer.charge_evidence("s", event(40), false, Charge::Enforce, 0.),
+            40
+        );
+        assert_eq!(
+            scorer.charge_evidence("s", event(35), false, Charge::Shadow, 5.),
+            40
+        );
+        let write = EvidenceScore {
+            mutations: 35,
+            ..Default::default()
+        };
+        assert_eq!(
+            scorer.charge_evidence("s", write, true, Charge::ReportOnly, 6.),
+            75
+        );
+        assert!(!scorer.would_shunt("s", Some(6.)));
+        assert_eq!(scorer.evidence("s", true, Some(30.)).total(), 40);
+        assert_eq!(scorer.evidence("s", true, Some(31.)).total(), 35);
+        assert_eq!(scorer.evidence("s", false, Some(31.)).total(), 0);
+        assert_eq!(
+            scorer.charge_evidence("s", write, false, Charge::Shadow, 32.),
+            70
+        );
+        assert!(scorer.would_shunt("s", Some(32.)));
+        assert!(!scorer.is_shunted("s", Some(32.)));
+        assert_eq!(scorer.evidence("s", true, Some(36.)).mutations, 35);
+        assert_eq!(scorer.evidence("s", true, Some(36.)).collection, 0);
+    }
+
+    #[test]
+    fn bounded_scoring_preserves_category_maxima_and_saturates() {
+        let mut scorer = BehavioralScorer::new();
+        for i in 0..MAX_EVENTS_PER_SESSION + 10 {
+            let points = EvidenceScore {
+                authorization: 40,
+                coordination: if i == MAX_EVENTS_PER_SESSION { 30 } else { 0 },
+                ..Default::default()
+            };
+            scorer.charge_evidence("s", points, false, Charge::Enforce, 1.);
+        }
+        assert_eq!(scorer.signals["s"].len(), MAX_EVENTS_PER_SESSION);
+        assert_eq!(scorer.evidence("s", false, Some(1.)).total(), 70);
+        assert_eq!(
+            scorer.record_signal("s", "custom", i32::MAX, false, Some(1.)),
+            i32::MAX
+        );
+    }
 
     #[test]
     fn test_session_hash_determinism() {
