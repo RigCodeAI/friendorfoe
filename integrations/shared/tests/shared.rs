@@ -45,7 +45,7 @@ fn req() -> Request {
 }
 
 #[test]
-fn competing_process_connections_and_restart() {
+fn competing_connections_and_restart() {
     let f = Fixture::new(BUDGET);
     let start = Barrier::new(12);
     let permits = std::thread::scope(|scope| {
@@ -89,6 +89,63 @@ fn competing_process_connections_and_restart() {
         Err(Rejection::Shared(Refusal::Capacity))
     ));
 }
+
+#[test]
+fn worker_exit_preserves_lease_until_expiry() {
+    const CHILD: &str = "FOF_TEST_WORKER_EXIT_DB";
+    if let Some(path) = std::env::var_os(CHILD) {
+        let raw = seal_policy(BUDGET, None).unwrap();
+        let digest = Detector::from_policy_json(&raw, Options::default())
+            .unwrap()
+            .policy_sha256();
+        let store = SqliteStore::open(&PathBuf::from(path), &digest, 60).unwrap();
+        let worker = SharedDetector::new(&raw, Options::default(), Arc::new(store)).unwrap();
+        let _pending = worker.admit("lost", req()).unwrap();
+        // Exit without running Admission::drop, just like a lost worker.
+        std::process::exit(42);
+    }
+
+    let f = Fixture::new(BUDGET);
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "worker_exit_preserves_lease_until_expiry"])
+        .env(CHILD, &f.path)
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(42));
+    let _ = f
+        .worker()
+        .admit("live", req())
+        .unwrap()
+        .finish(200, &[0; 50])
+        .unwrap();
+    assert!(matches!(
+        f.worker().admit("blocked", req()),
+        Err(Rejection::Shared(Refusal::Capacity))
+    ));
+
+    // Advance just the dead worker's lease without waiting on wall time.
+    let db = rusqlite::Connection::open(&f.path).unwrap();
+    assert_eq!(
+        db.execute("UPDATE deliveries SET until=0 WHERE id='lost'", [])
+            .unwrap(),
+        1
+    );
+    let _ = f
+        .worker()
+        .admit("next", req())
+        .unwrap()
+        .finish(200, &[0; 50])
+        .unwrap();
+    assert!(matches!(
+        f.worker().admit("lost", req()),
+        Err(Rejection::Shared(Refusal::Duplicate))
+    ));
+    assert!(matches!(
+        f.worker().admit("excess", req()),
+        Err(Rejection::Shared(Refusal::Capacity))
+    ));
+}
+
 #[test]
 fn cancellation_rotation_expiry_and_outage() {
     let f = Fixture::new(BUDGET);
