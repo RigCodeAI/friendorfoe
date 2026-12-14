@@ -274,6 +274,12 @@ impl RequestCheck {
         self.blocking.is_none()
     }
 
+    /// True when a missing caller identity and address prevent session history.
+    #[getter]
+    fn ephemeral_session(&self) -> bool {
+        lock(&self.inner).ephemeral_session
+    }
+
     /// True once the response was checked or the check was released.
     #[getter]
     fn finished(&self) -> bool {

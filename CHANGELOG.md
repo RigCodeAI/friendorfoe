@@ -6,6 +6,31 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## [0.6.0] - 2026-12-14
+
+Start in observe mode with runnable FastAPI, Express, Axum and Envoy examples.
+Use the new `check_policy` command to catch configuration mistakes before deployment.
+See the [quick start](https://github.com/RigCodeAI/friendorfoe/tree/v0.6.0#quick-start)
+and [migration guide](https://github.com/RigCodeAI/friendorfoe/blob/v0.6.0/POLICY.md#upgrading-from-050).
+
+### Migration from 0.5.0
+
+- **Row caps are now explicit.** Set `default_max_rows` to 3 and reseal
+  your bundle to keep the old fallback. Without a configured cap, ordinary
+  lists no longer trigger a row-count diversion. Principal and token
+  `max_rows` still take precedence. Rust uses zero to represent inheritance.
+- Requests without a verified identity, peer address or other session
+  inputs get a temporary identifier. Check `ephemeral_session` in the Rust
+  facade or Python and `ephemeralSession` in Node. Supply a trusted address
+  for anonymous correlation.
+- Policy loading and sealing now reject unknown fields, duplicate keys
+  and malformed settings. Review existing bundles with
+  [the offline validator](https://github.com/RigCodeAI/friendorfoe/blob/v0.6.0/POLICY.md#validate-and-deploy) before deploying.
+- Added tested observation examples for Rust, Python and Node, framework
+  integrations for Axum, FastAPI and Express, and an Envoy setup for
+  existing Docker applications. The [policy reference](https://github.com/RigCodeAI/friendorfoe/blob/v0.6.0/POLICY.md)
+  contains the detailed configuration guides.
+
 ## [0.5.0] - 2026-12-14
 
 FriendOrFoe can now correlate reads across identities and replicas,

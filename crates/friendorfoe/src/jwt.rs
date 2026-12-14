@@ -20,6 +20,7 @@ pub struct JwtClaims {
     pub sub: String,
     /// The partition this principal belongs to (claim `principal_scope`).
     pub principal_scope: String,
+    /// Zero when omitted. The engine then uses the policy's default cap.
     pub max_rows: usize,
     pub role: Option<String>,
     pub act: Option<String>,
@@ -411,11 +412,22 @@ pub fn verify_hs256_jwt(
         &payload_json,
         &["principal_scope", "sector", "aoi_sector", "tenant", "role"],
     );
-    let max_rows = payload_json
-        .get("max_rows")
-        .and_then(|v| v.as_u64())
-        .unwrap_or(3)
-        .max(1) as usize;
+    let mut row_claims = payload_json
+        .as_object()
+        .ok_or(JwtError::PayloadNotObject)?
+        .iter()
+        .filter(|(key, _)| key == "max_rows");
+    let max_rows = match row_claims.next() {
+        None => 0,
+        // Preserve the historical clamp for issuers that explicitly send 0.
+        Some((_, value)) if row_claims.next().is_none() => value
+            .as_f64()
+            .filter(|n| (0.0..=9_007_199_254_740_991.0).contains(n) && n.fract() == 0.)
+            .and_then(|n| usize::try_from(n as u64).ok())
+            .ok_or(JwtError::InvalidMaxRows)?
+            .max(1),
+        _ => return Err(JwtError::InvalidMaxRows),
+    };
     let role = payload_json
         .get("role")
         .and_then(|v| v.as_str())
@@ -649,14 +661,14 @@ mod tests {
         assert_eq!(claims.principal_scope, "NORTH-1");
         assert_eq!(claims.max_rows, 5);
 
-        // Fallback claim aliases: email + aoi_sector + default max_rows=3 (and clamping 0 -> 1)
+        // Fallback claim aliases: email + aoi_sector + absent max_rows inherits (explicit 0 clamps to 1)
         let alias_payload = r#"{"email":"op@north.example","aoi_sector":"NORTH-1"}"#;
         let alias_token = sign_hs256_jwt(alias_payload, secret, &TestCrypto);
         let alias_claims = verify_hs256_jwt(&alias_token, secret, 1800000000, &TestCrypto)
             .expect("alias JWT must verify");
         assert_eq!(alias_claims.sub, "op@north.example");
         assert_eq!(alias_claims.principal_scope, "NORTH-1");
-        assert_eq!(alias_claims.max_rows, 3);
+        assert_eq!(alias_claims.max_rows, 0);
 
         let clamp_payload = r#"{"principal_id":"BIRCH-1","tenant":"SOUTH-2","max_rows":0}"#;
         let clamp_token = sign_hs256_jwt(clamp_payload, secret, &TestCrypto);
@@ -665,6 +677,17 @@ mod tests {
         assert_eq!(clamp_claims.sub, "BIRCH-1");
         assert_eq!(clamp_claims.principal_scope, "SOUTH-2");
         assert_eq!(clamp_claims.max_rows, 1);
+        for invalid in [
+            r#"{"max_rows":1.5}"#,
+            r#"{"max_rows":null}"#,
+            r#"{"max_rows":2,"max_rows":4}"#,
+        ] {
+            let token = sign_hs256_jwt(invalid, secret, &TestCrypto);
+            assert_eq!(
+                verify_hs256_jwt(&token, secret, 1800000000, &TestCrypto),
+                Err(JwtError::InvalidMaxRows)
+            );
+        }
     }
 
     #[test]

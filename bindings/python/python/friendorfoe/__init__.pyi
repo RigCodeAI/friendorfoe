@@ -131,6 +131,9 @@ class RequestCheck:
     def session(self) -> str:
         """Opaque identifier of the caller's session."""
     @property
+    def ephemeral_session(self) -> bool:
+        """True when a missing caller identity and address prevent session history."""
+    @property
     def finished(self) -> bool: ...
     def check_response(self, status: int, body: Optional[bytes] = None) -> ResponseCheck:
         """Show the engine the upstream response. May be called once."""

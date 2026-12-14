@@ -9,6 +9,14 @@ use crate::crypto::CryptoProvider;
 use crate::policy::{PolicyConfig, PolicyPrincipal, SensitiveEgressGroup};
 use crate::sha256::{sha256, sha256_hex};
 
+/// Per-run test material for signing round trips. Never used by the library.
+#[cfg(test)]
+pub(crate) fn test_key() -> [u8; 32] {
+    use std::hash::{BuildHasher, RandomState};
+    let seed = RandomState::new();
+    std::array::from_fn(|i| seed.hash_one(i).to_le_bytes()[0])
+}
+
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TestCrypto;
 
@@ -140,6 +148,7 @@ pub fn sample_policy() -> PolicyConfig {
         scope_value_fields: HashMap::new(),
         scope_resource_paths: HashMap::new(),
         scope_value_paths: HashMap::new(),
+        default_max_rows: None,
         principals,
         resource_scopes,
         coordinated_reads: None,

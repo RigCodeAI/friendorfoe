@@ -347,3 +347,28 @@ def test_observing_reports_a_step_up_and_holds_nothing():
     held = [f for f in check.observed if f.disposition == "step_up"]
     assert [f.reason for f in held] == ["step_up_required"]
     assert held[0].step_up is not None
+
+
+def test_missing_caller_data_isolated_and_starter_policy_accepts_ordinary_lists():
+    detector = Detector(seal_policy('{"policy_name":"starter"}'))
+    with detector.check_request("GET", "/items") as first:
+        assert first.ephemeral_session
+        assert first.check_response(200, b"[1,2,3,4]").allowed
+    with detector.check_request("GET", "/items") as second:
+        assert second.session != first.session
+    with detector.check_request("GET", "/items", client_ip="192.0.2.1") as tracked:
+        assert not tracked.ephemeral_session
+
+
+def test_readme_quick_start_and_buffered_wrapper_run():
+    import subprocess
+    import sys
+
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+
+    def run(section):
+        code = readme.split(f"## {section}\n")[1].split("```python\n")[1].split("```")[0]
+        return subprocess.check_output([sys.executable, "-c", code], text=True).strip()
+
+    assert run("Try it").endswith("False sql_injection")
+    assert run("Use") == "(200, b'[]')"

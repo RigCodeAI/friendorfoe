@@ -159,7 +159,7 @@ impl BaselineLearner {
         let route_template = normalize_route_template(&canon);
 
         self.learn_route(exchange, &norm_method, &canon, &route_template);
-        if (200..300).contains(&exchange.status_code) {
+        if !exchange.session_hash.is_empty() && (200..300).contains(&exchange.status_code) {
             self.learn_transition(exchange.session_hash, &route_template, ts);
         }
         if let Some(pid) = exchange.principal_id {
@@ -683,7 +683,7 @@ impl BaselineLearner {
             concat!(
                 "{{\"policy_name\":{},\"version\":\"1.0.0\",",
                 "\"scope_route_prefix\":{},\"scope_route_suffix\":{},",
-                "\"principals\":{{{}}},\"resource_scopes\":{{{}}},",
+                "{}\"principals\":{{{}}},\"resource_scopes\":{{{}}},",
                 "\"canary_markers\":[{}],\"sensitive_egress_values\":[{}],",
                 "\"command_routes\":[{}],\"allowed_body_fields\":{{{}}},",
                 "{}",
@@ -701,6 +701,10 @@ impl BaselineLearner {
             json_escape(&policy_name),
             json_escape(&base_policy.scope_route_prefix),
             json_escape(&base_policy.scope_route_suffix),
+            base_policy
+                .default_max_rows
+                .map(|rows| format!("\"default_max_rows\":{rows},"))
+                .unwrap_or_default(),
             self.candidate_principals_json(base_policy),
             scopes_json.join(","),
             escaped_list(&base_policy.canary_markers),
@@ -741,12 +745,16 @@ impl BaselineLearner {
         let entries: Vec<String> = principals_map
             .iter()
             .map(|(cert, (uid, sec, rows))| {
+                let cap = if *rows == 0 {
+                    String::new()
+                } else {
+                    format!(",\"max_rows\":{rows}")
+                };
                 format!(
-                    "{}:{{\"principal_id\":{},\"scope\":{},\"max_rows\":{}}}",
+                    "{}:{{\"principal_id\":{},\"scope\":{}{cap}}}",
                     json_escape(cert),
                     json_escape(uid),
-                    json_escape(sec),
-                    rows
+                    json_escape(sec)
                 )
             })
             .collect();
@@ -930,6 +938,31 @@ mod tests {
     use super::*;
     use crate::json::parse_json;
     use crate::testing::TestCrypto;
+
+    #[test]
+    fn candidate_preserves_default_and_explicit_row_caps() {
+        let mut base = crate::testing::sample_policy();
+        base.default_max_rows = Some(8);
+        base.principals.get_mut("CERT-AMBER-1").unwrap().max_rows = 0;
+        let candidate = BaselineLearner::new().export_candidate_policy_json(&base);
+        let parsed = parse_json(&candidate).unwrap();
+        assert_eq!(parsed.get("default_max_rows").unwrap().as_u64(), Some(8));
+        let principals = parsed.get("principals").unwrap();
+        assert!(principals
+            .get("CERT-AMBER-1")
+            .unwrap()
+            .get("max_rows")
+            .is_none());
+        assert_eq!(
+            principals
+                .get("CERT-AMBER-2")
+                .unwrap()
+                .get("max_rows")
+                .unwrap()
+                .as_u64(),
+            Some(3)
+        );
+    }
 
     #[test]
     fn test_baseline_learner_tracks_peaks_transitions_and_exports_candidate_policy() {

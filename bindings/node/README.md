@@ -14,9 +14,16 @@ Windows on x64. Node.js 18 or later. TypeScript types are included.
 
 ## Try it
 
-This runs as it stands, with no account, key or network access. The smallest
-policy is a name; with nothing else in it, only the built-in payload checks
-can fire.
+After installation the example runs locally with no account or key. A
+name-only policy includes built-in request and response checks. The
+detector **enforces by default**. Start in observe mode as shown here.
+Version 0.6.0 removes the implicit three-row response cap.
+Set `default_max_rows` for a policy-wide
+fallback or `max_rows` for a specific principal. Test real response sizes
+before enabling enforcement.
+
+See the [runnable Express app](https://github.com/RigCodeAI/friendorfoe/tree/main/integrations/express)
+for an application policy, test requests and expected findings.
 
 ```js
 const { Detector, sealPolicy } = require('@rigcodeai/friendorfoe')
@@ -35,49 +42,72 @@ console.log(check.allowed, check.blocking.reason)             // false sql_injec
 
 ## Use
 
+Create one detector at startup. This wrapper is for buffered responses.
+The handler returns an object with `status` and a `Buffer` body. Send
+the returned body only after both checks succeed.
+
 ```js
-const { Detector } = require('@rigcodeai/friendorfoe')
+const { Detector, sealPolicy } = require('@rigcodeai/friendorfoe')
 
-const detector = new Detector(policyJson, { policyHmacSecret: secret })
+const detector = new Detector(sealPolicy('{"policy_name":"my-app"}'), { mode: 'observe' })
 
-const check = detector.checkRequest({
-  method: req.method,
-  path: url.pathname,          // without the query string
-  query: url.search,           // raw string, pairs or an object
-  headers: req.headers,
-  body,                        // Buffer, Uint8Array or string
-  clientIp: req.socket.remoteAddress,
-})
-if (!check.allowed) {
-  const finding = check.blocking   // layer, disposition, reason, cwe
-  if (finding.disposition === 'step_up') return askThePerson(finding.stepUp)   // see "Step-up" below
-  return refuse(finding.reason)
+async function protect(request, callUpstream) {
+  const check = detector.checkRequest(request)
+  try {
+    for (const finding of check.observed) console.info('request', finding.reason)
+    if (!check.allowed) return { status: 403, body: Buffer.alloc(0) }
+
+    const upstream = await callUpstream()
+    const response = check.checkResponse(upstream.status, upstream.body)
+    for (const finding of response.observed) console.info('response', finding.reason)
+    if (!response.allowed) return { status: 403, body: Buffer.alloc(0) }
+    return { status: upstream.status, body: response.body ?? upstream.body }
+  } finally {
+    check.release()
+  }
 }
 
-let response
-try {
-  const upstream = await callTheRealHandler()
-  response = check.checkResponse(upstream.status, upstream.body)
-} finally {
-  check.release()              // a no-op once the response was checked
+const request = {
+  method: 'GET',
+  path: '/items',                // without the query string
+  query: 'page=1',               // raw string, pairs or an object
+  headers: { accept: 'application/json' },
+  clientIp: '192.0.2.10',        // replace with a trusted peer address
 }
-if (!response.allowed) return refuse(response.blocking.reason)
-return response.body ?? upstream.body   // body is set when a decoy was added
+protect(request, async () => ({ status: 200, body: Buffer.from('[]') }))
+  .then(result => console.log(result.status, result.body.toString()))  // 200 []
 ```
 
-`new Detector(policy, { mode: 'observe' })` blocks nothing and reports what it
-would have blocked in `check.observed` and `response.observed`. Start there.
+Pass the actual request body as a Buffer, Uint8Array or string in
+`request.body`. For a signed policy, construct the detector with
+`new Detector(sealed, { mode: 'observe', policyHmacSecret: secret })`.
+The wrapper maps every refusal to 403. Handle approval prompts separately
+when using step-up.
 
 Create one detector per process and share it: it holds the sessions, scores
 and ownership the stateful layers rely on. State is per process, so under
 `cluster` or several replicas each one sees only its own share of the traffic.
-Calls are synchronous and take tens of microseconds.
+Calls are synchronous. Measure their cost on your own workload.
 
 A finding's `disposition` is a recommendation. `deny` means refuse, `divert`
 means the engine considers the session hostile, `conflict` means the same
 caller already has this mutation in flight, and `step_up` means hold the write
 until the person proves they are present. What each becomes on the wire is
 your decision.
+
+### Identity and response handling
+
+Use a peer address supplied by your server or a trusted ingress. A proxy
+address can group unrelated visitors. Strip caller-supplied identity headers
+at ingress and populate them from verified authentication. A verified
+principal keeps its own history across address changes. When there is no
+identity, peer address or session information, `check.ephemeralSession`
+marks a one-exchange session in 0.6.0. In 0.5.0 these requests could
+share history.
+
+Response checks cannot undo a completed write. Inspect the complete body
+before sending any bytes. When a replacement is returned, recompute the
+content length and discard stale validators. Never send a blocked body.
 
 ### Step-up
 
@@ -158,7 +188,7 @@ not leave the route held.
 ## What is not here yet
 
 The binding covers request and response checking. Custom layers, WebSocket
-frame inspection, mirrored traffic and a replaceable clock are available in
+frame inspection, mirrored traffic, host-managed state exchange and a replaceable clock are available in
 the Rust library but not from Node.js.
 
 ## Develop

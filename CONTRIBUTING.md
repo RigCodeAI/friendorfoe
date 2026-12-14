@@ -11,6 +11,27 @@ cargo test --workspace
 CI runs the same commands, plus the public-data evaluation and a short fuzz
 run of every target.
 
+## Finding the right module
+
+Start in [the engine](crates/friendorfoe/src/engine.rs) for public request
+types and shared state. Follow one exchange through
+[screening](crates/friendorfoe/src/engine/screening.rs),
+[guards](crates/friendorfoe/src/engine/guard.rs) and
+[response evaluation](crates/friendorfoe/src/engine/response.rs).
+The [facade](crates/friendorfoe-facade/src/lib.rs) adapts those calls for
+hosts and language bindings.
+
+- For policy changes, update the [schema](crates/friendorfoe/src/policy/schema.rs),
+  [parser](crates/friendorfoe/src/policy/parse.rs),
+  [serialization](crates/friendorfoe/src/policy/serialize.rs) and
+  [validator summary](crates/friendorfoe-facade/src/bin/check_policy.rs).
+  Test default omission and round trips with a signed policy.
+- For session changes, check [identity binding](crates/friendorfoe/src/shunt/session.rs)
+  and [window statistics](crates/friendorfoe/src/shunt/window.rs).
+  Test both observation and enforcement.
+- For adapters, run the integration's README commands. Keep the examples
+  executable and verify what gets delivered as well as what gets flagged.
+
 ## Ground rules
 
 - **No dependencies in the library.** `crates/friendorfoe` uses the standard
@@ -62,8 +83,10 @@ labels or what gets flagged; a patch release (`0.1.1`) may not.
    `[package]` in `bindings/python/Cargo.toml`, `bindings/node/Cargo.toml` and
    `integrations/envoy/Cargo.toml`, and `bindings/node/package.json`. Then run
    `cargo check` in the root, in both binding directories and in
-   `integrations/envoy`, and `npm install` in `bindings/node`, so the lock
-   files follow.
+   `integrations/envoy` and `integrations/axum`. Refresh the core version
+   in `fuzz/Cargo.lock`. Run `npm install --package-lock-only` in both
+   `bindings/node` and `integrations/express`. Run `npm run build:debug` in
+   `bindings/node` to refresh the native version checks in `index.js`.
 2. In `CHANGELOG.md`, rename `## Unreleased` to `## [X.Y.Z] - YYYY-MM-DD` and
    add a fresh, empty `## Unreleased` above it.
 3. Check everything agrees: `scripts/release-notes.sh vX.Y.Z` prints the notes.

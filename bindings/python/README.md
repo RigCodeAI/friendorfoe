@@ -16,9 +16,16 @@ builds from source, which needs a Rust toolchain (1.88 or newer).
 
 ## Try it
 
-This runs as it stands, with no account, key or network access. The smallest
-policy is a name; with nothing else in it, only the built-in payload checks
-can fire.
+After installation the example runs locally with no account or key. A
+name-only policy includes built-in request and response checks. The
+detector **enforces by default**. Start in observe mode as shown here.
+Version 0.6.0 removes the implicit three-row response cap.
+Set `default_max_rows` for a policy-wide
+fallback or `max_rows` for a specific principal. Test real response sizes
+before enabling enforcement.
+
+See the [runnable FastAPI app](https://github.com/RigCodeAI/friendorfoe/tree/main/integrations/fastapi)
+for an application policy, test requests and expected findings.
 
 ```python
 import json
@@ -37,35 +44,46 @@ print(check.allowed, check.blocking.reason)            # False sql_injection
 
 ## Use
 
+Create one detector at startup. This wrapper takes a handler returning an
+HTTP status and buffered bytes. Send the result after both checks succeed.
+
 ```python
-from friendorfoe import Detector
+from friendorfoe import Detector, seal_policy
 
-detector = Detector(policy_json, policy_hmac_secret=secret)
+detector = Detector(seal_policy('{"policy_name":"my-app"}'), mode="observe")
 
-check = detector.check_request(
-    "GET",
-    "/api/v1/units/AMBER-1/position",
-    query="verbose=1",                     # raw string, dict or pairs
-    headers={"X-Client-Cert": "CERT-AMBER-1"},
-    body=b"",
-    client_ip="192.0.2.10",
-)
-if not check.allowed:
-    finding = check.blocking               # layer, disposition, reason, cwe
-    if finding.disposition == "step_up":   # see "Step-up" below
-        return ask_the_person(finding.step_up)
-    return refuse(finding.reason)
 
-upstream = call_the_real_handler()
+def protect(method, path, call_upstream, *, client_ip, headers, query="", body=b""):
+    with detector.check_request(
+        method, path, client_ip=client_ip, headers=headers, query=query, body=body
+    ) as check:
+        for finding in check.observed:
+            print("request", finding.reason)
+        if not check.allowed:
+            return 403, b""
 
-response = check.check_response(upstream.status_code, upstream.content)
-if not response.allowed:
-    return refuse(response.blocking.reason)
-return response.body or upstream.content   # body is set when a decoy was added
+        status, content = call_upstream()
+        response = check.check_response(status, content)
+        for finding in response.observed:
+            print("response", finding.reason)
+        if not response.allowed:
+            return 403, b""
+        return status, response.body if response.body is not None else content
+
+
+print(protect(
+    "GET", "/items", lambda: (200, b"[]"),
+    query="page=1",                        # raw string, dict or pairs
+    headers={"Accept": "application/json"},
+    client_ip="192.0.2.10",                # replace with a trusted peer address
+))  # (200, b'[]')
 ```
 
-`Detector(..., mode="observe")` blocks nothing and reports what it would have
-blocked in `check.observed` and `response.observed`. Start there.
+Pass the path without its query string and use bytes for the request body.
+For a signed policy, construct the detector with
+`Detector(sealed, mode="observe", policy_hmac_secret=secret)`.
+The wrapper maps every refusal to 403. Handle approval prompts separately
+when using step-up.
 
 One detector is meant to be shared by every thread in the process: it holds
 the sessions, scores and ownership the stateful layers rely on, and it
@@ -77,6 +95,20 @@ means the engine considers the session hostile, `conflict` means the same
 caller already has this mutation in flight, and `step_up` means hold the write
 until the person proves they are present. What each becomes on the wire is
 your decision.
+
+### Identity and response handling
+
+Use a peer address supplied by your server or a trusted ingress. A proxy
+address can group unrelated visitors. Strip caller-supplied identity headers
+at ingress and populate them from verified authentication. A verified
+principal keeps its own history across address changes. When there is no
+identity, peer address or session information, `check.ephemeral_session`
+marks a one-exchange session in 0.6.0. In 0.5.0 these requests could
+share history.
+
+Response checks cannot undo a completed write. Inspect the complete body
+before sending any bytes. When a replacement is returned, recompute the
+content length and discard stale validators. Never send a blocked body.
 
 ### Step-up
 
@@ -158,7 +190,7 @@ with detector.check_request("POST", "/api/credits/redeem", headers=h) as check:
 ## What is not here yet
 
 The binding covers request and response checking. Custom layers, WebSocket
-frame inspection, mirrored traffic and a replaceable clock are available in
+frame inspection, mirrored traffic, host-managed state exchange and a replaceable clock are available in
 the Rust library but not from Python.
 
 ## Develop

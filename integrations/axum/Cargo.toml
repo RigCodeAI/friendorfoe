@@ -1,0 +1,21 @@
+[package]
+name = "friendorfoe-axum-example"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+publish = false
+license = "PolyForm-Shield-1.0.0"
+
+# Keep web framework dependencies out of the library workspace.
+[workspace]
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+friendorfoe-facade = { path = "../../crates/friendorfoe-facade" }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+
+[lints.rust]
+unsafe_code = "forbid"

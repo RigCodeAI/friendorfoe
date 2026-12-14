@@ -1,0 +1,12 @@
+{
+  "name": "friendorfoe-express-example",
+  "private": true,
+  "scripts": {
+    "start": "node app.js",
+    "test": "node --test test.js"
+  },
+  "dependencies": {
+    "@rigcodeai/friendorfoe": "file:../../bindings/node",
+    "express": "^5.2.1"
+  }
+}

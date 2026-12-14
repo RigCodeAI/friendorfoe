@@ -12,7 +12,7 @@ services:
     volumes:
       - ./envoy.yaml:/etc/envoy/envoy.yaml:ro
     ports:
-      - "${FRIENDORFOE_DEMO_PORT:-8080}:8080"
+      - "127.0.0.1:${FRIENDORFOE_DEMO_PORT:-8080}:8080"
     depends_on: [friendorfoe, upstream]
 
   friendorfoe:

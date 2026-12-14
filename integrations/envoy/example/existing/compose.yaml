@@ -1,0 +1,21 @@
+services:
+  envoy:
+    image: envoyproxy/envoy:v1.35-latest
+    command: ["envoy", "-c", "/etc/envoy/envoy.yaml", "--log-level", "warn"]
+    volumes:
+      - ./envoy.yaml:/etc/envoy/envoy.yaml:ro
+    ports:
+      - "127.0.0.1:${FRIENDORFOE_PORT:-8080}:8080"
+    depends_on: [friendorfoe]
+    networks: [default, application]
+  friendorfoe:
+    image: friendorfoe-envoy:local
+    environment:
+      FRIENDORFOE_POLICY: /etc/friendorfoe/policy.json
+      FRIENDORFOE_MODE: ${FRIENDORFOE_MODE:-observe}
+    volumes:
+      - ./policy.sealed.json:/etc/friendorfoe/policy.json:ro
+networks:
+  application:
+    external: true
+    name: ${APP_NETWORK:?Set APP_NETWORK to the upstream Docker network}

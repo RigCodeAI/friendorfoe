@@ -31,9 +31,29 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --workspace
       - run: cargo run -p friendorfoe --example screen_requests --features test-util
+      - name: Run the observation quick start and verify the finding
+        run: |
+          cargo run --locked -p friendorfoe-facade --example observe > "$RUNNER_TEMP/observe.txt"
+          printf 'send 9 bytes\nrequest: canary_trip\nsend 9 bytes\n' | diff - "$RUNNER_TEMP/observe.txt"
+      - name: Validate the documented starter policy
+        run: cargo run --locked -p friendorfoe-facade --bin check_policy -- integrations/envoy/example/starter-policy.json
       # The library must stay free of third-party crates.
       - name: Library has no dependencies
         run: test "$(cargo tree -p friendorfoe --edges normal --prefix none | wc -l)" -eq 1
+
+  axum:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: integrations/axum
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
 
   # The library alone must build on its minimum supported Rust version.
   msrv:
@@ -69,6 +89,8 @@ jobs:
       - run: .venv/bin/pytest
       # The type stubs must match what the extension module really exposes.
       - run: .venv/bin/python -m mypy.stubtest friendorfoe
+      - run: .venv/bin/pip install -r ../../integrations/fastapi/requirements.txt
+      - run: .venv/bin/python -m pytest -q ../../integrations/fastapi/test_app.py
 
   # The Node.js binding is its own workspace, built with the napi CLI.
   node:
@@ -95,6 +117,8 @@ jobs:
         run: git diff --exit-code -- index.js index.d.ts
       - run: npm test
       - run: npm run typecheck
+      - run: npm ci --prefix ../../integrations/express --ignore-scripts
+      - run: npm test --prefix ../../integrations/express
 
   evaluate:
     runs-on: ubuntu-latest
