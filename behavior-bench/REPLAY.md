@@ -229,3 +229,46 @@ The policy must configure a proof header. The default sends no proof.
 Select at most one switch. The original challenge still counts in prompt
 metrics even if the retry succeeds. A refusal without a challenge cannot
 be cleared by this option. See [the paired results](DAMAGE.md#who-can-answer-an-approval).
+
+## Calibrate overlapping limits under load
+
+Build optimized binaries and run each measurement in a fresh process on
+macOS or Linux. The wrapper reports peak resident memory for the entire
+child process, including inputs and measurement buffers.
+
+```sh
+cargo build --release --locked -p friendorfoe-bench --bin eval_performance --bin fleet_cost
+python3 behavior-bench/operating_cost.py
+```
+
+In the synchronized workload 15 authorized workers read 50 bytes per
+minute. One additional worker collects 100 per minute for an hour. They
+use the same endpoint on one engine with distinct principals. Each has a
+100-byte minute limit and an overlapping hour limit. The clock advances
+between waves. Stop each worker at the first intervention. These are
+constructed workloads with assigned intent and test cryptography.
+
+| Hour limit | Ordinary workers refused | First hostile refusal | Bytes delivered before refusal |
+|---:|---:|---|---:|
+| 2,500 | 15/15 | Request 26 after 25 minutes | 2,500 |
+| 3,000 | 0/15 | Request 31 after 30 minutes | 3,000 |
+| 4,500 | 0/15 | Request 46 after 45 minutes | 4,500 |
+| 6,000 | 0/15 | None | 6,000 |
+
+A single local Apple silicon run measured the following microseconds per
+exchange. Scorer-only rows time window evaluation including lock acquisition.
+The 16-worker row uses the 3,000-byte setting.
+
+| Workload | p50 | p95 | p99 | Peak MiB |
+|---|---:|---:|---:|---:|
+| One full pipeline | 43.62 | 50.83 | 56.04 | 2.91 |
+| One scorer thread | 7.83 | 9.88 | 10.29 | 3.38 |
+| Four scorer threads | 10.33 | 12.62 | 153.17 | 3.95 |
+| 8,000 scorer sessions | 1.58 | 2.25 | 3.21 | 77.36 |
+| 16 synchronized workers | 55.88 | 118.04 | 159.67 | 3.70 across the sweep |
+
+Four-thread scorer lock acquisition reached 141.96 µs at p99 and 587.71 µs
+in another run. The strictest fleet setting reached 1,230.62 µs at p99.
+These measurements exclude upstream work, shared storage and transport.
+Repeat on target hardware. Calibrate on separate traffic and keep the
+candidate frozen during independent validation. No threshold here is a default.

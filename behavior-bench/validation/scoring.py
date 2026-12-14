@@ -86,6 +86,8 @@ def summarize(outcomes, times):
         median_request=quantile([r.position for r in flagged], 0.5),
         median_elapsed_ms=quantile([r.elapsed_ms for r in flagged], 0.5),
         requests=len(times),
+        p50_ns=quantile(times, 0.50),
+        p95_ns=quantile(times, 0.95),
         p99_ns=quantile(times, 0.99),
     )
 
