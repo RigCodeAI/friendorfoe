@@ -263,7 +263,6 @@ fn invalid_configuration_and_sender_capacity_fail_explicitly() {
     );
     for conf in [
         config(0, secret),
-        config(1, [0; 32]),
         ExchangeConfig {
             sender: 1,
             generation: 0,

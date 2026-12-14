@@ -121,15 +121,22 @@ fn number(data: &[u8]) -> u64 {
     u64::from_be_bytes(data[..8].try_into().unwrap())
 }
 
+impl ExchangeConfig {
+    fn validate(&self) -> Result<(), ExchangeError> {
+        if self.sender == 0 || self.generation == 0 || self.key == [0; 32] {
+            return Err(ExchangeError::InvalidConfig);
+        }
+        Ok(())
+    }
+}
+
 impl Exchange {
     pub(crate) fn new(
         config: ExchangeConfig,
         policy: &PolicyConfig,
         crypto: Arc<dyn CryptoProvider>,
     ) -> Result<Self, ExchangeError> {
-        if config.sender == 0 || config.generation == 0 || config.key == [0; 32] {
-            return Err(ExchangeError::InvalidConfig);
-        }
+        config.validate()?;
         let mut domain = b"friendorfoe/state/v1".to_vec();
         domain.extend(config.generation.to_be_bytes());
         domain.extend(sha256(policy.canonical_unsigned_json().as_bytes()));
@@ -353,4 +360,14 @@ impl Exchange {
             missed: sequence - previous - 1,
         })
     }
+}
+
+#[test]
+fn rejects_uninitialized_key_before_derivation() {
+    let config = ExchangeConfig {
+        sender: 1,
+        generation: 1,
+        key: [0; 32],
+    };
+    assert_eq!(config.validate(), Err(ExchangeError::InvalidConfig));
 }
