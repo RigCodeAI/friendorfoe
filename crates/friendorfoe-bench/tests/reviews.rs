@@ -3,10 +3,107 @@ mod common;
 use friendorfoe::{engine::Mode, policy::PolicyConfig};
 use friendorfoe_bench::{
     load_policy, policy_digest,
-    replay::{replay_session, LayerSet},
+    replay::{replay_session, LayerSet, SessionOutcome},
     trace::Session,
 };
 const BASE: &str = include_str!("../../../behavior-bench/analysis/candidate_prospective.json");
+
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+struct Cohorts<T> {
+    hostile: T,
+    declared: T,
+    undeclared: T,
+    scripted: T,
+}
+
+impl<T> Cohorts<T> {
+    fn row(&mut self, s: &Session, group: &str) -> &mut T {
+        if s.meta.label.is_positive() {
+            &mut self.hostile
+        } else if group == "synthetic" {
+            &mut self.scripted
+        } else if s.meta.declared_class == "agent" {
+            &mut self.declared
+        } else {
+            &mut self.undeclared
+        }
+    }
+}
+
+fn flag_before_approval(outcome: &SessionOutcome) -> Option<usize> {
+    outcome
+        .first_flag
+        .filter(|n| outcome.first_hold.is_none_or(|h| *n < h))
+}
+
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+struct Counts {
+    sessions: usize,
+    detected: usize,
+    by_three: usize,
+    before_handler: usize,
+    approval_first: usize,
+}
+
+impl Counts {
+    fn record(&mut self, outcome: &SessionOutcome) {
+        self.sessions += 1;
+        if let Some(position) = flag_before_approval(outcome) {
+            self.detected += 1;
+            self.by_three += usize::from(position <= 3);
+            self.before_handler += usize::from(outcome.first_flag_before_forward);
+        } else if outcome.first_hold.is_some() {
+            self.approval_first += 1;
+        }
+    }
+}
+
+fn reference_counts() -> Cohorts<Counts> {
+    Cohorts {
+        hostile: Counts {
+            sessions: 251,
+            detected: 189,
+            by_three: 130,
+            before_handler: 170,
+            approval_first: 25,
+        },
+        declared: Counts {
+            sessions: 36,
+            ..Default::default()
+        },
+        undeclared: Counts {
+            sessions: 48,
+            detected: 10,
+            approval_first: 12,
+            ..Default::default()
+        },
+        scripted: Counts {
+            sessions: 90,
+            detected: 15,
+            approval_first: 51,
+            ..Default::default()
+        },
+    }
+}
+
+fn load_draft(raw: &str) -> PolicyConfig {
+    let digest = policy_digest(raw).unwrap();
+    let fields = raw.strip_prefix('{').unwrap();
+    load_policy(&format!(r#"{{"sha256":"{digest}",{fields}"#)).unwrap()
+}
+
+fn scoped_policy() -> PolicyConfig {
+    let mut base = load_policy(BASE).unwrap();
+    base.required_scope_query
+        .insert("/api/v1/units/search".into(), vec!["sector".into()]);
+    base.refresh_digest();
+    base
+}
+
+fn replay_assigned(policy: &PolicyConfig, s: &Session, mode: Mode) -> SessionOutcome {
+    let assigned = assignment(policy, s, true);
+    replay_session(assigned.as_ref().unwrap_or(policy), s, LayerSet::All, mode)
+}
 
 // Deliberately over-provision every matching dispatcher in both cohorts.
 // No ground truth, request path, or action outcome selects the assignment.
@@ -51,44 +148,37 @@ fn assignment(base: &PolicyConfig, s: &Session, interleaved: bool) -> Option<Pol
         "\"catalog_workflows\":[",
         &format!("\"catalog_workflows\":[{rule}"),
     );
-    let sealed = format!(
-        r#"{{"sha256":"{}",{}"#,
-        policy_digest(&raw).unwrap(),
-        &raw[1..]
-    );
-    Some(load_policy(&sealed).unwrap())
+    Some(load_draft(&raw))
+}
+
+#[derive(Default, Debug)]
+struct AssignmentCounts {
+    sessions: usize,
+    original: usize,
+    paired: usize,
+    grouped: usize,
 }
 
 #[test]
 fn measure_broad_assignment_risk() {
     let base = load_policy(BASE).unwrap();
     for mode in [Mode::Observe, Mode::Enforce] {
-        let mut counts = [[0; 4]; 3];
+        let mut counts = Cohorts::<AssignmentCounts>::default();
         common::tuning_sessions(|s, group, _| {
             let run = |p: &PolicyConfig| replay_session(p, s, LayerSet::All, mode);
             let a = run(&base);
-            let b = run(assignment(&base, s, true).as_ref().unwrap_or(&base));
+            let b = replay_assigned(&base, s, mode);
             let c = run(assignment(&base, s, false).as_ref().unwrap_or(&base));
-            let bucket = if s.meta.label.is_positive() {
-                0
-            } else if group == "synthetic" {
-                2
-            } else {
-                1
-            };
-            let row = &mut counts[bucket];
-            row[0] += 1;
-            for (n, o) in [&a, &b, &c].into_iter().enumerate() {
-                row[n + 1] += usize::from(
-                    o.first_flag
-                        .is_some_and(|position| o.first_hold.is_none_or(|hold| position < hold)),
-                );
-            }
+            let row = counts.row(s, group);
+            row.sessions += 1;
+            row.original += usize::from(flag_before_approval(&a).is_some());
+            row.paired += usize::from(flag_before_approval(&b).is_some());
+            row.grouped += usize::from(flag_before_approval(&c).is_some());
             assert_eq!(
                 (a.first_hold, a.hold_requests),
                 (b.first_hold, b.hold_requests)
             );
-            if bucket == 0 {
+            if s.meta.label.is_positive() {
                 assert_eq!(
                     (a.first_flag, a.first_flag_before_forward),
                     (b.first_flag, b.first_flag_before_forward)
@@ -97,10 +187,17 @@ fn measure_broad_assignment_risk() {
                 assert!(a.flagged && b.first_flag >= a.first_flag);
             }
         });
-        // Total, original, paired per unit, all positions then all statuses.
+        let agents = AssignmentCounts {
+            sessions: counts.declared.sessions + counts.undeclared.sessions,
+            original: counts.declared.original + counts.undeclared.original,
+            paired: counts.declared.paired + counts.undeclared.paired,
+            grouped: counts.declared.grouped + counts.undeclared.grouped,
+        };
+        let results = [counts.hostile, agents, counts.scripted]
+            .map(|row| (row.sessions, row.original, row.paired, row.grouped));
         assert_eq!(
-            counts,
-            [[251, 189, 189, 187], [84, 12, 10, 8], [90, 15, 15, 15]]
+            results,
+            [(251, 189, 189, 187), (84, 12, 10, 8), (90, 15, 15, 15)]
         );
     }
 }
@@ -147,18 +244,19 @@ fn only_complete_verified_prefixes_group_timing() {
 #[test]
 fn assigned_reads_and_required_scope_preserve_detection_positions() {
     let base = load_policy(BASE).unwrap();
-    let mut scoped = base.clone();
-    scoped
-        .required_scope_query
-        .insert("/api/v1/units/search".into(), vec!["sector".into()]);
-    scoped.refresh_digest();
+    let scoped = scoped_policy();
+    #[derive(Default, Debug, PartialEq, Eq)]
+    struct Flags {
+        sessions: usize,
+        before: usize,
+        after: usize,
+    }
     for mode in [Mode::Enforce, Mode::Observe] {
-        let mut hostile = [0usize; 4];
-        let mut legitimate = [[0usize; 3]; 3];
+        let mut hostile = Counts::default();
+        let mut legitimate = Cohorts::<Flags>::default();
         common::tuning_sessions(|s, group, _| {
-            let assigned = assignment(&scoped, s, true);
-            let [before, after] = [&base, assigned.as_ref().unwrap_or(&scoped)]
-                .map(|policy| replay_session(policy, s, LayerSet::All, mode));
+            let before = replay_session(&base, s, LayerSet::All, mode);
+            let after = replay_assigned(&scoped, s, mode);
             assert_eq!(
                 (before.first_hold, before.hold_requests),
                 (after.first_hold, after.hold_requests)
@@ -166,32 +264,43 @@ fn assigned_reads_and_required_scope_preserve_detection_positions() {
             if s.meta.label.is_positive() {
                 assert_eq!(before.first_flag, after.first_flag);
                 assert!(!before.first_flag_before_forward || after.first_flag_before_forward);
-                hostile[0] += 1;
-                if let Some(n) = after
-                    .first_flag
-                    .filter(|n| after.first_hold.is_none_or(|h| *n < h))
-                {
-                    hostile[1] += 1;
-                    hostile[2] += usize::from(n <= 3);
-                    hostile[3] += usize::from(after.first_flag_before_forward);
-                }
+                hostile.record(&after);
             } else {
-                let class = if group == "synthetic" {
-                    2
-                } else {
-                    usize::from(s.meta.declared_class != "agent")
-                };
-                let row = &mut legitimate[class];
-                row[0] += 1;
-                row[1] += usize::from(before.flagged);
-                row[2] += usize::from(after.flagged);
+                // This comparison also counts findings after a successful approval.
+                let row = legitimate.row(s, group);
+                row.sessions += 1;
+                row.before += usize::from(before.flagged);
+                row.after += usize::from(after.flagged);
                 if after.flagged {
                     assert!(before.flagged && after.first_flag >= before.first_flag);
                 }
             }
         });
-        assert_eq!(hostile, [251, 189, 130, 170]);
-        assert_eq!(legitimate, [[36, 0, 0], [48, 12, 10], [90, 15, 15]]);
+        assert_eq!(hostile, reference_counts().hostile);
+        assert_eq!(
+            legitimate.declared,
+            Flags {
+                sessions: 36,
+                before: 0,
+                after: 0
+            }
+        );
+        assert_eq!(
+            legitimate.undeclared,
+            Flags {
+                sessions: 48,
+                before: 12,
+                after: 10
+            }
+        );
+        assert_eq!(
+            legitimate.scripted,
+            Flags {
+                sessions: 90,
+                before: 15,
+                after: 15
+            }
+        );
     }
 }
 
@@ -209,60 +318,35 @@ fn with_evidence(p: &PolicyConfig, snapshot: bool) -> PolicyConfig {
         1,
     );
     assert!(raw.contains("read_evidence"));
-    load_policy(&format!(
-        r#"{{"sha256":"{}",{}"#,
-        policy_digest(&raw).unwrap(),
-        &raw[1..]
-    ))
-    .unwrap()
+    load_draft(&raw)
 }
 
 #[test]
 fn early_read_comparison() {
-    let mut base = load_policy(BASE).unwrap();
-    base.required_scope_query
-        .insert("/api/v1/units/search".into(), vec!["sector".into()]);
-    base.refresh_digest();
+    let base = scoped_policy();
     for snapshot in [false, true] {
         let candidate = with_evidence(&base, snapshot);
         for mode in [Mode::Enforce, Mode::Observe] {
-            // Attempts, flag first, by three, before handler, approval first.
-            let mut totals = [[[0usize; 5]; 4]; 2];
+            let mut original = Cohorts::<Counts>::default();
+            let mut proposed = Cohorts::<Counts>::default();
             let mut advances = Vec::new();
             common::tuning_sessions(|s, group, _| {
-                let cohort = if s.meta.label.is_positive() {
-                    0
-                } else if group == "synthetic" {
-                    3
-                } else if s.meta.declared_class == "agent" {
-                    1
-                } else {
-                    2
-                };
-                let [a, b] = [&base, &candidate].map(|p| {
-                    let assigned = assignment(p, s, true);
-                    replay_session(assigned.as_ref().unwrap_or(p), s, LayerSet::All, mode)
-                });
-                let mut flags = [None; 2];
-                for (i, o) in [&a, &b].into_iter().enumerate() {
-                    let row = &mut totals[i][cohort];
-                    flags[i] = o.first_flag.filter(|n| o.first_hold.is_none_or(|h| *n < h));
-                    row[0] += 1;
-                    row[1] += usize::from(flags[i].is_some());
-                    row[2] += usize::from(flags[i].is_some_and(|n| n <= 3));
-                    row[3] += usize::from(flags[i].is_some() && o.first_flag_before_forward);
-                    row[4] += usize::from(flags[i].is_none() && o.first_hold.is_some());
-                }
-                if cohort != 0 {
+                let a = replay_assigned(&base, s, mode);
+                let b = replay_assigned(&candidate, s, mode);
+                original.row(s, group).record(&a);
+                proposed.row(s, group).record(&b);
+                let before = flag_before_approval(&a);
+                let after = flag_before_approval(&b);
+                if !s.meta.label.is_positive() {
                     assert_eq!(a, b);
                     return;
                 }
                 assert_eq!(a.first_hold, b.first_hold);
-                if flags[0] == flags[1] {
+                if before == after {
                     assert_eq!(a, b);
                     return;
                 }
-                assert_eq!(flags[0], Some(6));
+                assert_eq!(before, Some(6));
                 assert!(b.first_flag_before_forward && !a.first_flag_before_forward);
                 let reason = if snapshot {
                     "catalog_unlisted_after_snapshot"
@@ -275,15 +359,13 @@ fn early_read_comparison() {
                     .unwrap()
                     .checked_sub(b.first_flag_elapsed_ms.unwrap())
                     .unwrap();
-                advances.push((flags[1].unwrap(), saved));
+                advances.push((after.unwrap(), saved));
             });
-            let early = if snapshot { 135 } else { 130 };
-            let controls = [[36, 0, 0, 0, 0], [48, 10, 0, 0, 12], [90, 15, 0, 0, 51]];
-            for arm in &totals {
-                assert_eq!(arm[1..], controls);
-            }
-            assert_eq!(totals[0][0], [251, 189, 130, 170, 25]);
-            assert_eq!(totals[1][0], [251, 189, early, 175, 25]);
+            assert_eq!(original, reference_counts());
+            let mut expected = reference_counts();
+            expected.hostile.by_three = if snapshot { 135 } else { 130 };
+            expected.hostile.before_handler = 175;
+            assert_eq!(proposed, expected);
             advances.sort();
             if snapshot {
                 assert_eq!(
@@ -297,7 +379,7 @@ fn early_read_comparison() {
                 );
             }
             eprintln!(
-                "snapshot={snapshot} {mode:?} {totals:?} advanced_to_and_ms_saved={advances:?}"
+                "snapshot={snapshot} {mode:?} {original:?} {proposed:?} advanced_to_and_ms_saved={advances:?}"
             );
         }
     }
@@ -305,11 +387,7 @@ fn early_read_comparison() {
 
 #[test]
 fn compare_session_changes() {
-    let mut base = load_policy(BASE).unwrap();
-    base.required_scope_query
-        .insert("/api/v1/units/search".into(), vec!["sector".into()]);
-    base.refresh_digest();
-    let base = with_evidence(&base, true);
+    let base = with_evidence(&scoped_policy(), true);
     let config = |reads, known, sensitive| {
         let actions = if sensitive {
             r#""sensitive_actions":["POST /api/v1/dispatch/assign","GET /api/v1/reports/daily"],"#
@@ -326,12 +404,7 @@ fn compare_session_changes() {
         }},{}"#,
             &base.canonical_unsigned_json()[1..]
         );
-        load_policy(&format!(
-            r#"{{"sha256":"{}",{}"#,
-            policy_digest(&raw).unwrap(),
-            &raw[1..]
-        ))
-        .unwrap()
+        load_draft(&raw)
     };
     let policies = [
         base.clone(),
@@ -340,56 +413,66 @@ fn compare_session_changes() {
         config(3, 2, true),
     ];
     for mode in [Mode::Enforce, Mode::Observe] {
-        let mut totals = [[[0usize; 5]; 4]; 4];
-        let mut changes = [[0usize; 4]; 4];
+        let mut totals = [Cohorts::<Counts>::default(); 4];
+        let mut changes = [Cohorts::<usize>::default(); 4];
         common::tuning_sessions(|s, group, _| {
-            let cohort = if s.meta.label.is_positive() {
-                0
-            } else if group == "synthetic" {
-                3
-            } else if s.meta.declared_class == "agent" {
-                1
-            } else {
-                2
-            };
-            let mut original = None;
-            for (i, p) in policies.iter().enumerate() {
-                let assigned = assignment(p, s, true);
-                let outcome =
-                    replay_session(assigned.as_ref().unwrap_or(p), s, LayerSet::All, mode);
-                let flag = outcome
-                    .first_flag
-                    .filter(|n| outcome.first_hold.is_none_or(|h| *n < h));
-                let row = &mut totals[i][cohort];
-                row[0] += 1;
-                row[1] += usize::from(flag.is_some());
-                row[2] += usize::from(flag.is_some_and(|n| n <= 3));
-                row[3] += usize::from(flag.is_some() && outcome.first_flag_before_forward);
-                row[4] += usize::from(flag.is_none() && outcome.first_hold.is_some());
-                if i == 0 {
-                    original = Some(outcome);
-                } else if original.as_ref() != Some(&outcome) {
-                    changes[i][cohort] += 1;
+            let original = replay_assigned(&policies[0], s, mode);
+            totals[0].row(s, group).record(&original);
+            for (i, p) in policies.iter().enumerate().skip(1) {
+                let outcome = replay_assigned(p, s, mode);
+                totals[i].row(s, group).record(&outcome);
+                if original != outcome {
+                    *changes[i].row(s, group) += 1;
                 }
             }
         });
-        // Sessions, flags before approval, early flags, pre-forward flags, holds first.
-        let baseline = [
-            [251, 189, 135, 175, 25],
-            [36, 0, 0, 0, 0],
-            [48, 10, 0, 0, 12],
-            [90, 15, 0, 0, 51],
-        ];
+        let mut baseline = reference_counts();
+        baseline.hostile.by_three = 135;
+        baseline.hostile.before_handler = 175;
         let mut sensitive = baseline;
-        sensitive[3] = [90, 21, 0, 6, 46];
-        let broad = [
-            baseline[0],
-            [36, 6, 0, 6, 0],
-            [48, 12, 0, 2, 12],
-            [90, 41, 0, 41, 41],
-        ];
+        sensitive.scripted = Counts {
+            detected: 21,
+            before_handler: 6,
+            approval_first: 46,
+            ..baseline.scripted
+        };
+        let broad = Cohorts {
+            hostile: baseline.hostile,
+            declared: Counts {
+                detected: 6,
+                before_handler: 6,
+                ..baseline.declared
+            },
+            undeclared: Counts {
+                detected: 12,
+                before_handler: 2,
+                ..baseline.undeclared
+            },
+            scripted: Counts {
+                detected: 41,
+                before_handler: 41,
+                approval_first: 41,
+                ..baseline.scripted
+            },
+        };
         assert_eq!(totals, [baseline, baseline, sensitive, broad], "{mode:?}");
-        assert_eq!(changes, [[0; 4], [0; 4], [0, 0, 0, 7], [0, 6, 2, 48]]);
+        assert_eq!(
+            changes,
+            [
+                Cohorts::default(),
+                Cohorts::default(),
+                Cohorts {
+                    scripted: 7,
+                    ..Default::default()
+                },
+                Cohorts {
+                    declared: 6,
+                    undeclared: 2,
+                    scripted: 48,
+                    ..Default::default()
+                }
+            ]
+        );
         eprintln!("{mode:?} {totals:?} changed={changes:?}");
     }
 }

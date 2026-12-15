@@ -2,6 +2,10 @@
 
 [Benchmark guide](README.md) · [Trace sources](traces/README.md)
 
+The examples below use labeled fixtures to check accounting and compare
+policies. For an estimate on another application, [collect independent
+outcomes](validation/STUDY.md) before inspecting detector decisions.
+
 ## Damage before detection
 
 Run the synthetic damage check from the repository root. The workspace
