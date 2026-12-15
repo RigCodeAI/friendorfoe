@@ -3,8 +3,8 @@
 ## Choose a starting policy
 
 Pick one workflow. Start in [observe mode](README.md#connect-your-application)
-and check the outcome on both sides of the limit. These examples work with
-the published 0.7.0 packages.
+and check the outcome on both sides of the limit. We tested all three with
+`friendorfoe-detect==0.7.0` for Python.
 
 | Workflow | Start with | Check the boundary |
 |---|---|---|
@@ -18,7 +18,7 @@ keep [task traffic on a dedicated detector](docs/policy/tasks.md).
 
 ## Version compatibility
 
-**Source only after 0.7.0.** The published packages reject `payload_fields`,
+**Source only after 0.7.0.** The 0.7.0 release rejects `payload_fields`,
 `catalog_workflows[].read_evidence` and `session_changes`. Use the
 [0.7.0 guide](https://github.com/RigCodeAI/friendorfoe/blob/v0.7.0/POLICY.md)
 for a released deployment, or build the detector and bindings from the

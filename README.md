@@ -46,7 +46,7 @@ Keep the whole task on one detector. A restart clears its counters.
 | Host | Get started | Runnable application |
 |---|---|---|
 | Python 3.9+ | `python -m pip install friendorfoe-detect` · [Python example](bindings/python/README.md#try-it) | [FastAPI](integrations/fastapi/README.md) |
-| Node.js 18+ | `npm install @rigcodeai/friendorfoe` · [Node example](bindings/node/README.md#try-it) | [Express](integrations/express/README.md) |
+| Node.js 18+ | `npm install @rigcodeai/friendorfoe` · [Node example](bindings/node/README.md#try-it) | [Express from source](integrations/express/README.md) |
 | Rust 1.88+ | [Rust facade](docs/integration.md#rust) with built-in cryptography | [Axum](integrations/axum/README.md) |
 | Existing HTTP service | [Envoy sidecar](integrations/envoy/README.md#try-it) with Docker | [Connect your application](integrations/envoy/README.md#in-front-of-your-own-application) |
 

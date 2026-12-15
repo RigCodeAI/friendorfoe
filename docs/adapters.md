@@ -1,7 +1,10 @@
 # Protect one route or tool
 
-Install the 0.7.0 adapters with `python -m pip install friendorfoe-detect==0.7.0`
-or `npm install @rigcodeai/friendorfoe@0.7.0`.
+For ASGI, run `python -m pip install friendorfoe-detect==0.7.0`.
+For Express, [build the Node binding locally](../integrations/express/README.md).
+The `checkedJson` export requires 0.7.0 or later. The 0.6.0 npm package
+doesn’t include it.
+
 The Python adapter uses the standard library and the Node adapter runs
 inside Express. Both require an authenticated identity even during observation.
 Install them inside your authentication boundary and before compression.

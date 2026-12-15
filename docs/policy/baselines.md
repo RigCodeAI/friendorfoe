@@ -179,7 +179,7 @@ controls. A coordinated majority can distort the population, and
 
 ## Detect a change within a verified session
 
-**Source only after 0.7.0.** The released packages reject this field.
+**Source only after 0.7.0.** Version 0.7.0 rejects this field.
 
 Use `session_changes` for roles that usually stay on one job. Start in
 observe mode. If workers often switch jobs, share credentials or export
