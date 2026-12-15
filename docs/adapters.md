@@ -1,6 +1,6 @@
 # Protect one route or tool
 
-For ASGI, run `python -m pip install friendorfoe-detect==0.7.0`.
+For ASGI, run `python -m pip install friendorfoe-detect==0.8.0`.
 For Express, [build the Node binding locally](../integrations/express/README.md).
 The `checkedJson` export requires 0.7.0 or later. The 0.6.0 npm package
 doesn’t include it.

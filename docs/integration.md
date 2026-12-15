@@ -20,7 +20,7 @@ To use the facade in a separate project, add this dependency under
 `[dependencies]` in your Cargo.toml for the published release.
 
 ```toml
-friendorfoe-facade = { git = "https://github.com/RigCodeAI/friendorfoe.git", tag = "v0.7.0" }
+friendorfoe-facade = { git = "https://github.com/RigCodeAI/friendorfoe.git", tag = "v0.8.0" }
 ```
 
 For the current checkout use a local path to `crates/friendorfoe-facade`
@@ -68,13 +68,13 @@ See [the benchmark](../behavior-bench/README.md) for replay instructions.
 
 ## What it detects
 
-The table covers the current source. See [version compatibility](../POLICY.md#version-compatibility)
+The table covers 0.8.0. See [version compatibility](../POLICY.md#version-compatibility)
 before copying a policy into a released package.
 
 | Layer | What it looks for |
 |---|---|
 | Invariants | SQL injection, OS command injection, path traversal and null bytes, sensitive-file requests, mass assignment, out-of-scope resource reads |
-| [Payload fields](policy/payloads.md) (source only) | Active markup in request values (`cross_site_scripting`) and field-specific checks for identifiers, URLs, prose, code and structured input |
+| [Payload fields](policy/payloads.md) (0.8.0+) | Active markup in request values (`cross_site_scripting`) and field-specific checks for identifiers, URLs, prose, code and structured input |
 | Canaries | Planted markers coming back in a later request, from the same or a different session |
 | Token capabilities | Signed-token scopes, resource lists and call budgets being exceeded |
 | Workflow | Steps taken out of order, and route transitions a role never makes |
@@ -84,8 +84,8 @@ before copying a policy into a released package.
 | [Prospective scoring](policy/scoring.md#checking-a-proposed-action-before-forwarding) | Whether the next request would cross a configured behavioral threshold |
 | Behaviour | Machine-tempo bursts, LLM-style think-then-act cadence, id enumeration, error-oracle probing, route sweeps |
 | Protocols | Injection inside gRPC messages and WebSocket frames, compressed or not |
-| [Catalog workflows](policy/catalog.md) | Detect restricted roles leaving a review. Source builds can also compare a proposed read with a prior complete list or a distinct miss. |
-| [Session changes](policy/baselines.md#detect-a-change-within-a-verified-session) (source only) | After repeated reads of a small working set, check unfamiliar writes, sensitive actions and bursts of new IDs before forwarding |
+| [Catalog workflows](policy/catalog.md) | Detect restricted roles leaving a review. Version 0.8.0 and later can also compare a proposed read with a prior complete list or a distinct miss. |
+| [Session changes](policy/baselines.md#detect-a-change-within-a-verified-session) (0.8.0+) | After repeated reads of a small working set, check unfamiliar writes, sensitive actions and bursts of new IDs before forwarding |
 | [Action authorization](policy/writes.md) | Single-use writes bound to the authenticated caller, exact change, resource version and optional independent approval |
 | Task authorization | Signed task identity, operation and resource checks, workflow prerequisites and budgets shared across workers |
 | Adaptive baselines | Detect increases in request volume, writes, distinct paths and bytes relative to each verified principal’s workload history |

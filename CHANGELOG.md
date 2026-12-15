@@ -6,22 +6,24 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
-- Added optional [session changes](docs/policy/baselines.md#detect-a-change-within-a-verified-session)
+## [0.8.0] - 2026-12-14
+
+- Added optional [session changes](https://github.com/RigCodeAI/friendorfoe/blob/v0.8.0/docs/policy/baselines.md#detect-a-change-within-a-verified-session)
   to screen unfamiliar writes, sensitive actions and bursts of new reads
-  after a stable working set. Review the [handoff and replay results](behavior-bench/TUNING.md#changes-after-a-trusted-start)
+  after a stable working set. Review the [handoff and replay results](https://github.com/RigCodeAI/friendorfoe/blob/v0.8.0/behavior-bench/TUNING.md#changes-after-a-trusted-start)
   before enforcement.
 
-- Added [optional catalog read evidence](docs/policy/catalog.md#check-successive-reads-against-a-closed-catalog)
+- Added [optional catalog read evidence](https://github.com/RigCodeAI/friendorfoe/blob/v0.8.0/docs/policy/catalog.md#check-successive-reads-against-a-closed-catalog)
   to check a proposed read against a recent complete listing or distinct
-  404. Review the [stale bookmark tradeoff](behavior-bench/TUNING.md#early-catalog-decisions)
+  404. Review the [stale bookmark tradeoff](https://github.com/RigCodeAI/friendorfoe/blob/v0.8.0/behavior-bench/TUNING.md#early-catalog-decisions)
   before enabling it.
 
-- Added [payload field checks](docs/policy/payloads.md) and an XSS finding.
+- Added [payload field checks](https://github.com/RigCodeAI/friendorfoe/blob/v0.8.0/docs/policy/payloads.md) and an XSS finding.
   Command, traversal and decoding changes also affect existing policies.
-  Review [the measured false positives](behavior-bench/EVIDENCE.md#payload-checks)
+  Review [the measured false positives](https://github.com/RigCodeAI/friendorfoe/blob/v0.8.0/behavior-bench/EVIDENCE.md#payload-checks)
   before enforcing on source code or documentation. Rust callers using
   exhaustive `PolicyConfig` literals can set `payload_fields` to
-  `Default::default()`.
+  `Default::default()` and `session_changes` to `None`.
 
 ## [0.7.0] - 2026-12-14
 

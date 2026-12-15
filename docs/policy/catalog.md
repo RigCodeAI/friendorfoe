@@ -105,7 +105,7 @@ Do not give every dispatcher an exemption.
 
 ## Check successive reads against a closed catalog
 
-Available from source after 0.7.0. Use this optional check only when the
+Requires 0.8.0 or later. Use this optional check only when the
 listed IDs cover the entire set the role normally reads. Start in observe
 mode. Two independent stale links can look like someone guessing IDs.
 

@@ -22,7 +22,7 @@ From a checkout with Python 3.9+ and a virtual environment, run
 a local policy and an in-memory list in place of a database.
 
 ```sh
-python -m pip install friendorfoe-detect==0.7.0
+python -m pip install friendorfoe-detect==0.8.0
 python examples/shared_budget.py
 ```
 
@@ -64,7 +64,7 @@ route and check both an allowed request and one outside the caller's scope.
 For more integrations see [ASGI, Express and agent tools](docs/adapters.md)
 and [durable Rust authorization](integrations/shared/README.md).
 See the [handler lifecycle](docs/integration.md), [policy guides](POLICY.md)
-and [upgrade notes](docs/compatibility.md#upgrading-from-060). The Rust core uses only
+and [upgrade notes](docs/compatibility.md#upgrading-from-070). The Rust core uses only
 the standard library, forbids unsafe code and performs no I/O. The facade
 and bindings supply cryptography.
 
@@ -73,7 +73,7 @@ and bindings supply cryptography.
 [Choose a starting policy](POLICY.md#choose-a-starting-policy) for an orders
 API, a delegated job or a paginated export. The examples work with
 [0.7.0](https://github.com/RigCodeAI/friendorfoe/blob/v0.7.0/POLICY.md).
-The [source-only options](POLICY.md#version-compatibility) require a newer build.
+See [what changed in 0.8.0](docs/compatibility.md#upgrading-from-070) before upgrading.
 
 | Question | What the application supplies |
 |---|---|
