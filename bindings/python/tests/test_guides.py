@@ -49,3 +49,26 @@ def test_orders_access_guide():
                 assert response.allowed == (mode == "observe" or order != "C")
         assert calls == list("ABC" if mode == "observe" else "AC")
         assert findings == ["resource_scope_violation", "row_cap_exceeded"]
+
+
+def test_paginated_export_guide():
+    import json
+    from friendorfoe import Detector, seal_policy
+
+    root = Path(__file__).resolve().parents[3]
+    guide = (root / "docs/policy/budgets.md").read_text(encoding="utf8")
+    policy = seal_policy(guide.split("```json\n", 1)[1].split("```", 1)[0])
+    for mode in ("observe", "enforce"):
+        detector = Detector(policy, mode=mode)
+        for ids in ((1, 2), (1, 2), (2, 3), (3, 4)):
+            with detector.check_request(
+                "GET", "/contacts", headers={"X-Client-Cert": "demo"}
+            ) as request:
+                assert request.allowed and not request.observed
+                body = json.dumps({"items": [{"id": n} for n in ids]}).encode()
+                response = request.check_response(200, body)
+                assert response.allowed == (mode == "observe" or 4 not in ids)
+                findings = [f.reason for f in response.observed]
+                if not response.allowed:
+                    findings.append(response.blocking.reason)
+                assert findings == (["response_record_budget"] if 4 in ids else [])

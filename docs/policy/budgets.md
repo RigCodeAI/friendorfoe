@@ -2,6 +2,36 @@
 
 [Policy guide](../../POLICY.md) · [Validate a policy](../../POLICY.md#validate-and-deploy)
 
+## Limit a paginated export
+
+This complete 0.7.0 policy allows two rows per page and three distinct
+records across pages in ten minutes. The trusted ingress maps the verified
+reader to `X-Client-Cert: demo`. Strip client-supplied copies first.
+
+```json
+{
+  "policy_name": "export",
+  "principals": {
+    "demo": {"principal_id": "sam", "scope": "east", "max_rows": 2}
+  },
+  "response_budgets": [{
+    "name": "contacts",
+    "routes": ["/contacts"],
+    "window_seconds": 600,
+    "record_id_paths": ["items.id"],
+    "max_distinct_records": 3
+  }]
+}
+```
+
+On one detector, return `{"items":[{"id":1},{"id":2}]}` twice from
+`GET /contacts`. Both responses fit. A page with IDs 2 and 3 also fits.
+A page with IDs 3 and 4 triggers `response_record_budget`. In enforce mode
+withhold that entire page. The handler has already run.
+
+The application must authorize each record. This budget needs a complete
+JSON body with the configured IDs. Add a byte limit if the format varies.
+
 ## Reserving capacity before forwarding
 
 Reservations and minimum remaining bytes for writes require 0.7.0 or later.

@@ -70,11 +70,16 @@ and bindings supply cryptography.
 
 ## What it detects
 
+[Choose a starting policy](POLICY.md#choose-a-starting-policy) for an orders
+API, a delegated job or a paginated export. The examples work with
+[0.7.0](https://github.com/RigCodeAI/friendorfoe/blob/v0.7.0/POLICY.md).
+The [source-only options](POLICY.md#version-compatibility) require a newer build.
+
 | Question | What the application supplies |
 |---|---|
 | Is this caller allowed to touch this record? | [Verified identity and resource scope](docs/policy/access.md#checking-resource-scope-before-forwarding) |
 | Is an agent still doing its assigned job? | [Operations, resource IDs and delegated limits](docs/policy/tasks.md) |
-| Are several identities collecting the same data? | [Related routes, scopes and expected workloads](docs/policy/coordination.md#detecting-coordinated-reads) |
+| Are several identities dividing up a collection? | [Related routes, scopes and expected workloads](docs/policy/coordination.md#detecting-coordinated-reads) |
 | How much data has this caller received? | [Response bodies and collection limits](docs/policy/budgets.md#measuring-data-consumption) |
 
 The [layer reference](docs/integration.md#what-it-detects) also covers
