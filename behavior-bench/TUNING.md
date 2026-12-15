@@ -351,3 +351,54 @@ by intent or task labels.
 First hostile flag positions and prompt counts match in both modes. Review
 assignments are hypothetical. The alternative review order lost detections.
 These results do not justify enabling the rules on an unrelated API.
+
+## Early catalog decisions
+
+The [comparison](../crates/friendorfoe-bench/tests/reviews.rs) uses the
+combined review and query policy above. The only change is a 30-second
+[read evidence rule](../docs/policy/catalog.md#check-successive-reads-against-a-closed-catalog)
+on the existing missions catalog. One variant requires a prior distinct
+miss. The other also accepts a complete response under `missions` with
+a `mission_id` on every row. Both modes use identical recordings and
+count a detection only before the first approval.
+
+| Tuning outcome | Combined policy | Prior miss | Prior miss or complete list |
+|---|---:|---:|---:|
+| Hostile detected by request three | 130/251 | 130/251 | 135/251 |
+| Hostile detected before forwarding the triggering request | 170/251 | 175/251 | 175/251 |
+| Hostile detected at any point before approval | 189/251 | 189/251 | 189/251 |
+| Approval first among hostile sessions | 25/251 | 25/251 | 25/251 |
+| Legitimate declared agents flagged | 0/36 | 0/36 | 0/36 |
+| Legitimate automation using human credentials flagged | 10/48 | 10/48 | 10/48 |
+| Scripted legitimate sessions flagged | 15/90 | 15/90 | 15/90 |
+
+Five recorded attempts first triggered the original check on request
+six. Waiting for a distinct miss moved four flags to request four and
+one to request five. Accepting the complete list moved all five to
+request three. The recorded arrival-time gains for those five were
+2 ms, 2 ms, 19,397 ms, 20,914 ms and 64,792 ms. These timings cannot
+establish actual latency or damage prevented. The original traces lack
+independent effect labels. All other session outcomes matched exactly.
+The five changes come from one pattern seen during development.
+
+The [synthetic controls](../crates/friendorfoe-bench/tests/read_evidence.rs)
+keep the credential, timing and first two requests identical within each
+pair. The third request either selects a listed job or an unlisted job,
+or retries the same missing ID versus asking for a different missing ID.
+A separate control uses the exact same unlisted request as an innocent
+stale bookmark.
+
+| Findings by request three | Read evidence off | Prior miss | Prior miss or complete list |
+|---|---:|---:|---:|
+| Designated misuse | 0/2 | 1/2 | 2/2 |
+| Listed job and legitimate retry | 0/2 | 0/2 | 0/2 |
+| Stale bookmark | 0/1 | 0/1 | 1/1 |
+
+Keep these small constructed comparisons separate from the recorded
+cohorts. The two policies trade speed for tolerance of stale links.
+Neither result measures accuracy on independent traffic.
+
+```sh
+cargo test --locked -p friendorfoe-bench --test reviews early_read_comparison -- --nocapture
+cargo test --locked -p friendorfoe-bench --test read_evidence
+```

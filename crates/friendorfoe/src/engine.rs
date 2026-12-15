@@ -391,7 +391,12 @@ impl Finding {
                 | "task_input_denied",
             ) => points.authorization = 40,
             (Layer::Task, "task_prerequisite_missing")
-            | (Layer::Catalog, "catalog_workflow_violation") => points.workflow = 35,
+            | (
+                Layer::Catalog,
+                "catalog_workflow_violation"
+                | "catalog_unlisted_after_snapshot"
+                | "catalog_distinct_miss",
+            ) => points.workflow = 35,
             (Layer::Campaign, "campaign_overlap")
             | (Layer::Coordination, "coordinated_read_budget") => points.coordination = 30,
             (Layer::Task, "task_mutations_exceeded") => points.mutations = 35,
@@ -492,7 +497,7 @@ pub struct RequestContext {
     inv_result: InvariantResult,
     ownership_match: Option<(String, Option<String>)>,
     adaptive: std::sync::OnceLock<crate::adaptive::Ticket>,
-    catalog: std::sync::OnceLock<()>,
+    catalog: std::sync::OnceLock<Option<Arc<crate::catalog::ReadTicket>>>,
     reservations: crate::reservation::Pending,
     pub(crate) task: std::sync::OnceLock<crate::task::Ticket>,
     would_block: WouldBlock,
@@ -1055,11 +1060,17 @@ impl Engine {
     }
 
     /// Mutable access to the active policy, for in-place adjustments.
-    /// Obtaining a mutable guard disables exchange for this engine.
+    /// Obtaining a mutable guard disables exchange and resets short-lived catalog read evidence.
     pub fn policy_mut(&self) -> RwLockWriteGuard<'_, PolicyConfig> {
         let policy = self.policy.write().unwrap_or_else(PoisonError::into_inner);
         if let Some(exchange) = &self.exchange {
             exchange.disable();
+        }
+        for tracker in &self.catalogs {
+            tracker
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .reset_evidence();
         }
         policy
     }

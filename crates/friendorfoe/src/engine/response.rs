@@ -247,6 +247,30 @@ impl Engine {
             }
         }
 
+        if let Some(Some(ticket)) = ctx.catalog.get() {
+            let shunted = eval
+                .envelope
+                .as_ref()
+                .is_some_and(|e| e.shunted || e.would_shunt);
+            if !shunted && !ctx.would_block() {
+                let policy = self.policy();
+                if let Some(rules) = &policy.catalog_workflows {
+                    let complete = status_code == 200
+                        && total_bytes == body.len() as u64
+                        && eval.rewritten_body.is_none()
+                        && response.valid_text().is_some();
+                    let observation = rules.observation(
+                        ticket,
+                        status_code,
+                        complete.then(|| response.json()).flatten(),
+                    );
+                    self.catalogs[usize::from(ctx.enforcing())]
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .record_read(ticket, observation, self.clock.now_unix_secs());
+                }
+            }
+        }
         eval
     }
 
