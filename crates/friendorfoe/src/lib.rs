@@ -29,6 +29,7 @@ pub mod json;
 pub mod jwt;
 pub mod policy;
 mod reservation;
+pub mod session_change;
 pub mod sha256;
 pub mod shared;
 pub mod shunt;

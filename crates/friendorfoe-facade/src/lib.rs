@@ -280,6 +280,7 @@ fn layer_name(layer: Layer) -> String {
         Layer::Action => "action",
         Layer::Catalog => "catalog",
         Layer::Adaptive => "adaptive",
+        Layer::SessionChange => "session_change",
         Layer::WebSocket => "websocket",
         Layer::StepUp => "step_up",
         _ => "unknown",
@@ -311,6 +312,15 @@ fn flatten_detail(detail: Detail) -> Vec<(String, DetailValue)> {
         Detail::CallBudget { max_calls, used } => vec![
             ("max_calls", Number(max_calls as u64)),
             ("used", Number(used as u64)),
+        ],
+        Detail::SessionChange {
+            baseline_reads,
+            known_resources,
+            new_resources,
+        } => vec![
+            ("baseline_reads", Number(baseline_reads as u64)),
+            ("known_resources", Number(known_resources as u64)),
+            ("new_resources", Number(new_resources as u64)),
         ],
         Detail::Adaptive { usage, projected } => {
             let mut fields = vec![

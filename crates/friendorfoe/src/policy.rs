@@ -660,6 +660,8 @@ pub struct PolicyConfig {
     pub prospective_scoring: Option<ProspectiveScoring>,
     /// Opt-in online per-principal workload profiles.
     pub adaptive_baselines: Option<crate::adaptive::AdaptiveBaselines>,
+    /// Abrupt changes in an established verified session.
+    pub session_changes: Option<crate::session_change::SessionChanges>,
     pub(crate) canary_markers: Vec<String>,
     pub(crate) canary_markers_upper: Vec<String>,
     pub sensitive_egress_values: Vec<SensitiveEgressGroup>,
@@ -771,6 +773,7 @@ impl PolicyConfig {
             action_authorization: None,
             catalog_workflows: None,
             adaptive_baselines: None,
+            session_changes: None,
             campaign: None,
             prospective_scoring: None,
             canary_markers: Vec::new(),

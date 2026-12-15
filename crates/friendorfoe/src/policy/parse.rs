@@ -80,6 +80,7 @@ impl PolicyConfig {
             catalog_workflows: crate::catalog::CatalogWorkflows::parse(root)?,
             campaign: crate::campaign::Campaign::parse(root)?,
             prospective_scoring: ProspectiveScoring::parse(root)?,
+            session_changes: crate::session_change::SessionChanges::parse(root)?,
             adaptive_baselines: crate::adaptive::AdaptiveBaselines::parse(root)?,
             policy_name,
             version: str_field(root, "version", "1.0.0"),

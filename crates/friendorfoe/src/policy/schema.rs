@@ -139,6 +139,7 @@ const ROOT: Shape = Object(&[
     ("campaign", Delegated),
     ("prospective_scoring", Delegated),
     ("adaptive_baselines", Delegated),
+    ("session_changes", Delegated),
     ("canary_markers", STRINGS),
     (
         "sensitive_egress_values",

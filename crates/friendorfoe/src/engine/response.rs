@@ -186,6 +186,35 @@ impl Engine {
         body: &[u8],
         total_bytes: u64,
     ) -> ResponseEvaluation {
+        let eval = self.evaluate_upstream(ctx, req, status_code, body, total_bytes);
+        if let Some(ticket) = ctx.change.get() {
+            let clean = (200..300).contains(&status_code)
+                && !ctx.would_block()
+                && eval.blocking.is_none()
+                && eval.shadow.is_empty()
+                && eval
+                    .envelope
+                    .as_ref()
+                    .is_none_or(|v| !v.shunted && !v.would_shunt);
+            let policy = self.policy();
+            if let Some(rule) = &policy.session_changes {
+                self.change[usize::from(ctx.enforcing())]
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .finish(rule, ticket, self.clock.now_unix_secs(), clean);
+            }
+        }
+        eval
+    }
+
+    fn evaluate_upstream(
+        &self,
+        ctx: &RequestContext,
+        req: &RequestView<'_>,
+        status_code: u16,
+        body: &[u8],
+        total_bytes: u64,
+    ) -> ResponseEvaluation {
         let mut eval = ResponseEvaluation::default();
         let response = ResponseBody::new(body);
         let is_2xx = (200..300).contains(&status_code);

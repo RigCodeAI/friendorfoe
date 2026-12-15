@@ -64,6 +64,7 @@ impl LayerSet {
                 .with(Layer::Consumption)
                 .with(Layer::Catalog)
                 .with(Layer::Adaptive)
+                .with(Layer::SessionChange)
                 .with(Layer::Campaign)
                 .with(Layer::Prospective)
                 .with(Layer::Workflow)

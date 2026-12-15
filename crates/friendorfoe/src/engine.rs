@@ -99,6 +99,8 @@ pub enum Layer {
     Catalog,
     /// An authenticated workload exceeded its learned range.
     Adaptive,
+    /// A verified caller departed from an established working set.
+    SessionChange,
     /// Overlapping authenticated workflows on scoped records.
     Campaign,
     /// Projected short-window score before forwarding.
@@ -167,6 +169,7 @@ impl Layer {
             Layer::Campaign => 21,
             Layer::Prospective => 22,
             Layer::Action => 23,
+            Layer::SessionChange => 24,
         }
     }
 }
@@ -266,6 +269,12 @@ pub enum Detail {
     },
     Ownership {
         owner: String,
+    },
+    /// Distinct resources in the established and proposed sets. No raw identifiers.
+    SessionChange {
+        baseline_reads: usize,
+        known_resources: usize,
+        new_resources: usize,
     },
     /// Current window, robust estimate from prior windows and proposed usage.
     Adaptive {
@@ -414,6 +423,9 @@ impl Finding {
                 | "response_novelty_budget",
             ) => points.collection = 35,
             (Layer::Envelope, _) => points.collection = delta,
+            (Layer::SessionChange, "session_write_shift") => points.mutations = 35,
+            (Layer::SessionChange, "session_workflow_shift") => points.workflow = 35,
+            (Layer::SessionChange, "session_resource_shift") => points.collection = 35,
             (Layer::Adaptive, "adaptive_deviation" | "peer_deviation") => {
                 let Detail::Adaptive { usage, .. } = &self.detail else {
                     return None;
@@ -442,6 +454,9 @@ impl Finding {
 
     /// True for the tripwires that fire on otherwise valid, authenticated traffic.
     pub fn is_valid_cred_anomaly(&self) -> bool {
+        if self.layer == Layer::SessionChange && self.disposition == Disposition::Conflict {
+            return false;
+        }
         matches!(
             self.layer,
             Layer::SessionCanary
@@ -453,6 +468,7 @@ impl Finding {
                 | Layer::Task
                 | Layer::Action
                 | Layer::Catalog
+                | Layer::SessionChange
                 | Layer::Adaptive
                 | Layer::Campaign
                 | Layer::Prospective
@@ -496,6 +512,7 @@ pub struct RequestContext {
     independent_evidence: bool,
     inv_result: InvariantResult,
     ownership_match: Option<(String, Option<String>)>,
+    change: std::sync::OnceLock<Arc<crate::session_change::Ticket>>,
     adaptive: std::sync::OnceLock<crate::adaptive::Ticket>,
     catalog: std::sync::OnceLock<Option<Arc<crate::catalog::ReadTicket>>>,
     reservations: crate::reservation::Pending,
@@ -826,6 +843,7 @@ pub struct Engine {
     scorer: Mutex<BehavioralScorer>,
     campaign: [Mutex<crate::campaign::Tracker>; 2],
     coordination: Mutex<crate::coordination::Tracker>,
+    change: [Mutex<crate::session_change::Tracker>; 2],
     adaptive: [Mutex<crate::adaptive::Tracker>; 2],
     catalogs: [Mutex<crate::catalog::Tracker>; 2],
     tasks: Mutex<crate::task::Ledger>,
@@ -956,6 +974,7 @@ impl Engine {
             scorer: Mutex::new(BehavioralScorer::with_clock(clock.clone())),
             campaign: Default::default(),
             coordination: Mutex::default(),
+            change: Default::default(),
             adaptive: Default::default(),
             catalogs: Default::default(),
             tasks: Mutex::default(),
@@ -1060,11 +1079,14 @@ impl Engine {
     }
 
     /// Mutable access to the active policy, for in-place adjustments.
-    /// Obtaining a mutable guard disables exchange and resets short-lived catalog read evidence.
+    /// Obtaining a mutable guard disables exchange and resets session change and catalog read evidence.
     pub fn policy_mut(&self) -> RwLockWriteGuard<'_, PolicyConfig> {
         let policy = self.policy.write().unwrap_or_else(PoisonError::into_inner);
         if let Some(exchange) = &self.exchange {
             exchange.disable();
+        }
+        for tracker in &self.change {
+            *tracker.lock().unwrap_or_else(PoisonError::into_inner) = Default::default();
         }
         for tracker in &self.catalogs {
             tracker
@@ -1333,6 +1355,7 @@ impl Engine {
             mode,
             inv_result,
             ownership_match: None,
+            change: Default::default(),
             adaptive: Default::default(),
             catalog: Default::default(),
             reservations: Default::default(),
