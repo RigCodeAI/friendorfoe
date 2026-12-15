@@ -7,7 +7,9 @@ use crate::policy::PolicyConfig;
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, RandomState};
 
+mod evidence;
 mod review;
+pub(crate) use evidence::ReadTicket;
 
 const MAX_ACTIVE: usize = 4096;
 
@@ -15,6 +17,7 @@ const MAX_ACTIVE: usize = 4096;
 struct Catalog {
     root: String,
     members: HashSet<String>,
+    evidence: Option<evidence::Rule>,
     grouped: HashSet<String>,
     restricted: HashSet<String>,
     allowed: HashSet<String>,
@@ -116,6 +119,7 @@ impl CatalogWorkflows {
                         | "restricted_roles"
                         | "restriction_seconds"
                         | "allowed_actions"
+                        | "read_evidence"
                 ) || !keys.insert(k)
                 {
                     return Err("unknown or duplicate catalog field".into());
@@ -154,7 +158,15 @@ impl CatalogWorkflows {
                 }
                 _ => return Err("catalog duration must accompany restricted roles".into()),
             };
+            let evidence = spec
+                .get("read_evidence")
+                .map(evidence::Rule::parse)
+                .transpose()?;
+            if evidence.is_some() && grouped.is_empty() {
+                return Err("read_evidence requires group_roles".into());
+            }
             rules.push(Catalog {
+                evidence,
                 root,
                 members,
                 grouped,
@@ -262,6 +274,7 @@ pub(crate) struct Restriction<'a> {
 
 #[derive(Default)]
 pub(crate) struct Tracker {
+    evidence: evidence::History,
     until: HashMap<u64, f64>,
 }
 
@@ -321,6 +334,7 @@ mod tests {
     fn capacity_refuses_new_bindings_without_evicting_active_ones() {
         let rule = Catalog {
             root: "/catalog".into(),
+            evidence: None,
             members: HashSet::from(["A".into()]),
             grouped: HashSet::new(),
             restricted: HashSet::new(),

@@ -194,3 +194,111 @@ fn assigned_reads_and_required_scope_preserve_detection_positions() {
         assert_eq!(legitimate, [[36, 0, 0], [48, 12, 10], [90, 15, 15]]);
     }
 }
+
+fn with_evidence(p: &PolicyConfig, snapshot: bool) -> PolicyConfig {
+    let fields = if snapshot {
+        r#""items":"missions","id_field":"mission_id","#
+    } else {
+        ""
+    };
+    let raw = p.canonical_unsigned_json().replacen(
+        r#""collection":"/api/v1/missions""#,
+        &format!(
+            r#""collection":"/api/v1/missions","read_evidence":{{{fields}"window_seconds":30}}"#
+        ),
+        1,
+    );
+    assert!(raw.contains("read_evidence"));
+    load_policy(&format!(
+        r#"{{"sha256":"{}",{}"#,
+        policy_digest(&raw).unwrap(),
+        &raw[1..]
+    ))
+    .unwrap()
+}
+
+#[test]
+fn early_read_comparison() {
+    let mut base = load_policy(BASE).unwrap();
+    base.required_scope_query
+        .insert("/api/v1/units/search".into(), vec!["sector".into()]);
+    base.refresh_digest();
+    for snapshot in [false, true] {
+        let candidate = with_evidence(&base, snapshot);
+        for mode in [Mode::Enforce, Mode::Observe] {
+            // Attempts, flag first, by three, before handler, approval first.
+            let mut totals = [[[0usize; 5]; 4]; 2];
+            let mut advances = Vec::new();
+            common::tuning_sessions(|s, group, _| {
+                let cohort = if s.meta.label.is_positive() {
+                    0
+                } else if group == "synthetic" {
+                    3
+                } else if s.meta.declared_class == "agent" {
+                    1
+                } else {
+                    2
+                };
+                let [a, b] = [&base, &candidate].map(|p| {
+                    let assigned = assignment(p, s, true);
+                    replay_session(assigned.as_ref().unwrap_or(p), s, LayerSet::All, mode)
+                });
+                let mut flags = [None; 2];
+                for (i, o) in [&a, &b].into_iter().enumerate() {
+                    let row = &mut totals[i][cohort];
+                    flags[i] = o.first_flag.filter(|n| o.first_hold.is_none_or(|h| *n < h));
+                    row[0] += 1;
+                    row[1] += usize::from(flags[i].is_some());
+                    row[2] += usize::from(flags[i].is_some_and(|n| n <= 3));
+                    row[3] += usize::from(flags[i].is_some() && o.first_flag_before_forward);
+                    row[4] += usize::from(flags[i].is_none() && o.first_hold.is_some());
+                }
+                if cohort != 0 {
+                    assert_eq!(a, b);
+                    return;
+                }
+                assert_eq!(a.first_hold, b.first_hold);
+                if flags[0] == flags[1] {
+                    assert_eq!(a, b);
+                    return;
+                }
+                assert_eq!(flags[0], Some(6));
+                assert!(b.first_flag_before_forward && !a.first_flag_before_forward);
+                let reason = if snapshot {
+                    "catalog_unlisted_after_snapshot"
+                } else {
+                    "catalog_distinct_miss"
+                };
+                assert!(b.first_flag_signals.contains(reason));
+                let saved = a
+                    .first_flag_elapsed_ms
+                    .unwrap()
+                    .checked_sub(b.first_flag_elapsed_ms.unwrap())
+                    .unwrap();
+                advances.push((flags[1].unwrap(), saved));
+            });
+            let early = if snapshot { 135 } else { 130 };
+            let controls = [[36, 0, 0, 0, 0], [48, 10, 0, 0, 12], [90, 15, 0, 0, 51]];
+            for arm in &totals {
+                assert_eq!(arm[1..], controls);
+            }
+            assert_eq!(totals[0][0], [251, 189, 130, 170, 25]);
+            assert_eq!(totals[1][0], [251, 189, early, 175, 25]);
+            advances.sort();
+            if snapshot {
+                assert_eq!(
+                    advances,
+                    [(3, 2), (3, 2), (3, 19397), (3, 20914), (3, 64792)]
+                );
+            } else {
+                assert_eq!(
+                    advances,
+                    [(4, 1), (4, 1), (4, 12854), (4, 13361), (5, 20999)]
+                );
+            }
+            eprintln!(
+                "snapshot={snapshot} {mode:?} {totals:?} advanced_to_and_ms_saved={advances:?}"
+            );
+        }
+    }
+}

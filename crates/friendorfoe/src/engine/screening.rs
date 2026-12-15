@@ -374,13 +374,23 @@ impl Engine {
         }
         let policy = self.policy();
         let rules = policy.catalog_workflows.as_ref()?;
-        let _ = ctx.catalog.set(());
-        let binding = rules.restriction(ctx, &self.record_hash)?;
+        let ticket = rules.read_ticket(ctx, req, &self.record_hash);
+        let binding = rules.restriction(ctx, &self.record_hash);
+        if ticket.is_none() && binding.is_none() {
+            let _ = ctx.catalog.set(None);
+            return None;
+        }
         let mut tracker = self.catalogs[usize::from(ctx.enforcing())]
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
+        let now = self.clock.now_unix_secs();
+        let ticket = match tracker.preview_read(ticket, now) {
+            Err(reason) => return Some(Self::catalog_hit(reason)),
+            Ok(value) => value,
+        };
+        let _ = ctx.catalog.set(ticket.map(Arc::new));
         tracker
-            .check(&binding, req, self.clock.now_unix_secs(), false)
+            .check(&binding?, req, now, false)
             .err()
             .map(Self::catalog_hit)
     }

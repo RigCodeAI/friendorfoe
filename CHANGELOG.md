@@ -6,6 +6,11 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+- Added [optional catalog read evidence](docs/policy/catalog.md#check-successive-reads-against-a-closed-catalog)
+  to check a proposed read against a recent complete listing or distinct
+  404. Review the [stale bookmark tradeoff](behavior-bench/TUNING.md#early-catalog-decisions)
+  before enabling it.
+
 - Added [payload field checks](docs/policy/payloads.md) and an XSS finding.
   Command, traversal and decoding changes also affect existing policies.
   Review [the measured false positives](behavior-bench/EVIDENCE.md#payload-checks)

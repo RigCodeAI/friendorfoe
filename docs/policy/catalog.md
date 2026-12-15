@@ -102,3 +102,62 @@ Grouping all positions first reduced legitimate flags to 8/84 but lost two
 hostile flags. The scripted controls remained at 15/90. These assignments
 were added for analysis and were absent from the original recordings.
 Do not give every dispatcher an exemption.
+
+## Check successive reads against a closed catalog
+
+Available from source after 0.7.0. Use this optional check only when the
+listed IDs cover the entire set the role normally reads. Start in observe
+mode. Two independent stale links can look like someone guessing IDs.
+
+```json
+{
+  "policy_name": "job-review",
+  "catalog_workflows": [{
+    "collection": "/jobs",
+    "member_ids": ["A", "B"],
+    "group_roles": ["operator"],
+    "read_evidence": {"window_seconds": 30}
+  }]
+}
+```
+
+Add the authenticated operator principals to the policy before deploying.
+With this setting, a GET of an unlisted job is initially inconclusive.
+If the service replies 404, another unlisted ID in the same window
+produces `catalog_distinct_miss` before forwarding. Retrying the same
+ID does not trigger the rule or restart the clock.
+
+If operators always choose from a fresh, exhaustive list, replace
+`read_evidence` with the following object.
+
+```json
+{"window_seconds": 30, "items": "jobs", "id_field": "id"}
+```
+
+A successful GET of `/jobs` returning
+`{"jobs":[{"id":"A"},{"id":"B"}]}` now confirms the configured set.
+During the window, a request for `/jobs/X` produces
+`catalog_unlisted_after_snapshot` before it reaches the handler.
+This option also checks distinct misses. Both findings use the catalog
+layer and deny that request in enforce mode. They do not establish intent.
+A legitimate stale bookmark can trigger the snapshot rule. Avoid snapshot
+mode for mutable, filtered or paginated lists.
+
+- Rules apply to verified `group_roles` and exact, bodyless, query-free
+  GETs of the collection or one literal member. The session follows the
+  verified principal. Do not share a principal across unrelated workflows.
+- Only an unmodified, complete UTF-8 HTTP 200 reply with exactly one
+  occurrence of every configured ID confirms the list. Both names are
+  case-sensitive top-level keys in their respective objects. An incomplete
+  list, a listed ID returning 404 or a successful unlisted read clears
+  earlier evidence. A denied or mirrored request cannot establish a list.
+- The window is 1–300 whole seconds from screening, including time in
+  flight. A response must arrive before expiry to count. Concurrent
+  requests can precede that response. New evidence applies to later
+  requests only. Keep using authorization checks for protected resources.
+- Each mode tracks up to 4,096 bindings per engine. At capacity the
+  check skips new bindings without evicting active ones. A restart or
+  policy replacement clears this history. The engine retains hashes and
+  timestamps. It does not retain copies of the returned records here.
+
+See the [paired comparison and stale-link control](../../behavior-bench/TUNING.md#early-catalog-decisions).
