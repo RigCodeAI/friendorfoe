@@ -2,7 +2,7 @@
 
 [Policy guide](../../POLICY.md) · [Replay results](../../behavior-bench/EVIDENCE.md#payload-checks)
 
-These changes require a source build after 0.7.0. Test existing policies in
+These checks require 0.8.0 or later. Test existing policies in
 observe mode before deploying. A valid code example can look identical to
 a script submitted to a page that renders HTML.
 

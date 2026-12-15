@@ -18,11 +18,10 @@ keep [task traffic on a dedicated detector](docs/policy/tasks.md).
 
 ## Version compatibility
 
-**Source only after 0.7.0.** The 0.7.0 release rejects `payload_fields`,
-`catalog_workflows[].read_evidence` and `session_changes`. Use the
-[0.7.0 guide](https://github.com/RigCodeAI/friendorfoe/blob/v0.7.0/POLICY.md)
-for a released deployment, or build the detector and bindings from the
-same revision as these docs. Run validation with that build.
+Version 0.8.0 adds `payload_fields`, `catalog_workflows[].read_evidence`
+and `session_changes`. Read the [upgrade notes](docs/compatibility.md#upgrading-from-070)
+before deploying. For an older installation use the
+[0.7.0 guide](https://github.com/RigCodeAI/friendorfoe/blob/v0.7.0/POLICY.md).
 
 Assigned reviews, required scope queries, per-operation
 resource limits, agent approval routes, single-use action grants, minimum

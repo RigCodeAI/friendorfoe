@@ -1,7 +1,21 @@
 # Compatibility and operating limits
 
-These checks cover compatibility with 0.7.0. They do not establish
+These checks cover compatibility with 0.8.0. They do not establish
 detection accuracy on your workload.
+
+## Upgrading from 0.7.0
+
+- Replay representative requests in observe mode first. The new active
+  markup finding (`cross_site_scripting`) and changes to decoding, traversal
+  and command checks can affect existing policies. Test legitimate code
+  samples and documentation with the [payload guide](policy/payloads.md).
+- [Catalog read evidence](policy/catalog.md#check-successive-reads-against-a-closed-catalog)
+  and [session changes](policy/baselines.md#detect-a-change-within-a-verified-session)
+  are opt-in. Upgrade all workers before enabling either. Test stale links
+  and legitimate changes of assignment.
+- Rust callers initializing `PolicyConfig` explicitly can use
+  `payload_fields: Default::default()` and `session_changes: None`.
+  Review any code that matches findings by layer or reason.
 
 ## Upgrading from 0.6.0
 
