@@ -1,7 +1,7 @@
 //! Correlate ordered reads of the same records across verified identities.
 use crate::json::JsonValue as Json;
 use crate::policy::{PolicyConfig, PolicyPrincipal};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::hash::{BuildHasher, RandomState};
 
 const SCOPES: usize = 128;
@@ -25,16 +25,6 @@ pub struct Campaign {
     windows: Vec<Window>,
 }
 
-fn fields(obj: &Json, names: &[&str]) -> Result<(), String> {
-    let mut seen = HashSet::new();
-    for (key, _) in obj.as_object().ok_or("expected campaign object")? {
-        if !names.contains(&key.as_str()) || !seen.insert(key) {
-            return Err(format!("unknown or duplicate campaign field {key}"));
-        }
-    }
-    Ok(())
-}
-
 impl Campaign {
     pub(crate) fn accepts(&self, step: usize, age: f64) -> bool {
         step < self.steps.len() && self.windows.last().is_some_and(|w| age <= w.seconds as f64)
@@ -45,24 +35,16 @@ impl Campaign {
             return Ok(None);
         };
         if root
-            .as_object()
-            .unwrap_or_default()
-            .iter()
-            .filter(|(k, _)| k == "campaign")
-            .count()
-            != 1
-            || root
-                .get("scope_route_prefix")
-                .and_then(Json::as_str)
-                .is_none_or(|s| s.trim().is_empty())
+            .get("scope_route_prefix")
+            .and_then(Json::as_str)
+            .is_none_or(|s| s.trim().is_empty())
             || root
                 .get("resource_scopes")
                 .and_then(Json::as_object)
                 .is_none_or(|m| m.is_empty())
         {
-            return Err("campaign requires one definition and scoped routes and records".into());
+            return Err("campaign requires scoped routes and records".into());
         }
-        fields(raw, &["steps", "windows", "exempt_roles"])?;
         let mut steps = Vec::new();
         for item in raw
             .get("steps")
@@ -122,17 +104,12 @@ impl Campaign {
             .filter(|a| (1..=4).contains(&a.len()))
             .ok_or("campaign requires 1..4 windows")?
         {
-            fields(spec, &["seconds", "min_principals", "min_shared_resources"])?;
-            let number = |key: &str, min, max| {
-                spec.get(key)
-                    .and_then(Json::as_f64)
-                    .filter(|n| n.fract() == 0. && (min..=max).contains(n))
-                    .map(|n| n as usize)
-                    .ok_or_else(|| format!("invalid campaign {key}"))
+            let number = |key, min, max| {
+                crate::policy::required_integer(spec, "campaign.windows", key, min, max)
             };
-            let seconds = number("seconds", 1., 86400.)? as u64;
-            let principals = number("min_principals", 2., PAIRS as f64)?;
-            let resources = number("min_shared_resources", 2., PAIRS as f64)?;
+            let seconds = number("seconds", 1, 86400)?;
+            let principals = number("min_principals", 2, PAIRS as u64)? as usize;
+            let resources = number("min_shared_resources", 2, PAIRS as u64)? as usize;
             if principals * resources > PAIRS
                 || windows.iter().any(|w: &Window| w.seconds == seconds)
             {

@@ -107,6 +107,47 @@ const BUDGET: Shape = Object(&[
     ("max_coverage_percent", Unsigned),
 ]);
 
+const CAMPAIGN: Shape = Object(&[
+    ("steps", STRINGS),
+    ("exempt_roles", STRINGS),
+    (
+        "windows",
+        Array(&Object(&[
+            ("seconds", Unsigned),
+            ("min_principals", Count),
+            ("min_shared_resources", Count),
+        ])),
+    ),
+]);
+
+const WORKLOAD: Shape = Object(&[
+    ("name", Text),
+    ("roles", STRINGS),
+    ("routes", STRINGS),
+    ("window_seconds", Unsigned),
+    ("history_seconds", Unsigned),
+    ("min_windows", Count),
+    (
+        "peer_profile",
+        Object(&[("min_peers", Count), ("mode", Text)]),
+    ),
+    ("request_floor", Unsigned),
+    ("write_floor", Unsigned),
+    ("path_floor", Unsigned),
+    ("byte_floor", Unsigned),
+]);
+
+const SESSION_CHANGES: Shape = Object(&[
+    ("roles", STRINGS),
+    ("resources", STRINGS),
+    ("sensitive_actions", STRINGS),
+    ("min_reads", Count),
+    ("max_known_resources", Count),
+    ("window_seconds", Unsigned),
+    ("burst_seconds", Unsigned),
+    ("new_resources", Count),
+]);
+
 const ROOT: Shape = Object(&[
     ("policy_name", Text),
     ("version", Text),
@@ -136,10 +177,17 @@ const ROOT: Shape = Object(&[
     ("task_authorization", Delegated),
     ("action_authorization", Delegated),
     ("catalog_workflows", Delegated),
-    ("campaign", Delegated),
-    ("prospective_scoring", Delegated),
-    ("adaptive_baselines", Delegated),
-    ("session_changes", Delegated),
+    ("campaign", CAMPAIGN),
+    (
+        "prospective_scoring",
+        Object(&[
+            ("routes", STRINGS),
+            ("defer_reads_after", STRINGS),
+            ("direct_read_burst_count", Count),
+        ]),
+    ),
+    ("adaptive_baselines", Array(&WORKLOAD)),
+    ("session_changes", SESSION_CHANGES),
     ("canary_markers", STRINGS),
     (
         "sensitive_egress_values",
@@ -194,6 +242,22 @@ const ROOT: Shape = Object(&[
     ("hmac_sig", Text),
     ("ed25519_sig", Text),
 ]);
+
+/// Required domain bounds, including limits that depend on a sibling field.
+pub(crate) fn required_integer(
+    object: &JsonValue,
+    section: &str,
+    key: &str,
+    min: u64,
+    max: u64,
+) -> Result<u64, String> {
+    object
+        .get(key)
+        .and_then(JsonValue::as_f64)
+        .filter(|n| n.fract() == 0.0 && (min as f64..=max as f64).contains(n))
+        .map(|n| n as u64)
+        .ok_or_else(|| format!("{section}.{key} must be an integer in {min}..={max}"))
+}
 
 pub(super) fn validate(root: &JsonValue) -> Result<(), String> {
     ROOT.check(root, "policy")

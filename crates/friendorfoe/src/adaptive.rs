@@ -67,17 +67,13 @@ struct PeerRule {
 
 impl PeerRule {
     fn parse(spec: &Json) -> Result<Self, String> {
-        let mut keys = HashSet::new();
-        for (key, _) in spec.as_object().ok_or("expected peer_profile object")? {
-            if !matches!(key.as_str(), "min_peers" | "mode") || !keys.insert(key) {
-                return Err("unknown or duplicate peer_profile field".into());
-            }
-        }
-        let minimum =
-            spec.get("min_peers")
-                .and_then(Json::as_f64)
-                .filter(|n| n.fract() == 0. && (3.0..MAX_ACCOUNTS as f64).contains(n))
-                .ok_or("peer_profile requires 3..4095 other principals")? as usize;
+        let minimum = crate::policy::required_integer(
+            spec,
+            "peer_profile",
+            "min_peers",
+            3,
+            MAX_ACCOUNTS as u64 - 1,
+        )? as usize;
         let mode = match spec.get("mode").and_then(Json::as_str) {
             Some("cold_start") => PeerMode::ColdStart,
             Some("either") => PeerMode::Either,
@@ -139,45 +135,12 @@ impl AdaptiveBaselines {
         let Some(raw) = root.get("adaptive_baselines") else {
             return Ok(None);
         };
-        if root
-            .as_object()
-            .unwrap_or_default()
-            .iter()
-            .filter(|(k, _)| k == "adaptive_baselines")
-            .count()
-            != 1
-        {
-            return Err("duplicate adaptive_baselines".into());
-        }
         let mut rules: Vec<Rule> = vec![];
         for spec in raw
             .as_array()
             .filter(|items| !items.is_empty() && items.len() <= 16)
             .ok_or("expected 1..16 adaptive workloads")?
         {
-            let mut keys = HashSet::new();
-            for (k, _) in spec
-                .as_object()
-                .ok_or("expected adaptive workload object")?
-            {
-                if !matches!(
-                    k.as_str(),
-                    "name"
-                        | "roles"
-                        | "routes"
-                        | "window_seconds"
-                        | "history_seconds"
-                        | "min_windows"
-                        | "peer_profile"
-                        | "request_floor"
-                        | "write_floor"
-                        | "path_floor"
-                        | "byte_floor"
-                ) || !keys.insert(k)
-                {
-                    return Err("unknown or duplicate adaptive field".into());
-                }
-            }
             let name = spec
                 .get("name")
                 .and_then(Json::as_str)
@@ -218,12 +181,8 @@ impl AdaptiveBaselines {
                     return Err("duplicate name or overlapping adaptive workloads".into());
                 }
             }
-            let number = |k: &str, min: u64, max: u64| -> Result<u64, String> {
-                spec.get(k)
-                    .and_then(Json::as_f64)
-                    .filter(|v| v.fract() == 0. && *v >= min as f64 && *v <= max as f64)
-                    .map(|v| v as u64)
-                    .ok_or_else(|| format!("invalid adaptive {k}"))
+            let number = |key: &str, min, max| {
+                crate::policy::required_integer(spec, "adaptive_baselines", key, min, max)
             };
             let seconds = number("window_seconds", 1, 86400)?;
             let minimum = number("min_windows", 3, MAX_HISTORY as u64)?;

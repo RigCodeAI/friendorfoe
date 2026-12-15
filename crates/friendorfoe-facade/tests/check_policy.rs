@@ -29,6 +29,23 @@ fn inspect(input: &str) -> (bool, String) {
 #[test]
 fn typos_wrong_types_and_duplicates_fail_at_authoring_and_loading() {
     for (field, hint) in [
+        (r#""session_changes":{"min_read":4}"#, "min_reads"),
+        (
+            r#""campaign":{"windows":[{"seconds":30,"seconds":40}]}"#,
+            "campaign.windows[0].seconds",
+        ),
+        (
+            r#""adaptive_baselines":[{"peer_profile":{"min_peers":1.5}}]"#,
+            "peer_profile.min_peers",
+        ),
+        (
+            r#""prospective_scoring":{"routes":[false]}"#,
+            "prospective_scoring.routes[0]",
+        ),
+        (
+            r#""prospective_scoring":{"routes":["/jobs"],"direct_read_burst_count":2}"#,
+            "direct_read_burst_count",
+        ),
         (r#""response_budget":[] "#, "response_budgets"),
         (r#""response_budgets":[{"max_byte":10}]"#, "max_bytes"),
         (
