@@ -88,6 +88,7 @@ fn inspect(raw: &str) -> Result<(), String> {
         p.allowed_body_fields.len(),
         p.immutable_fields.len()
     );
+    println!("  payload_routes={}", p.payload_fields.len());
     println!(
         "  scoped_field_maps={} ownership_routes={} serialized_routes={}",
         p.scope_resource_paths.len()

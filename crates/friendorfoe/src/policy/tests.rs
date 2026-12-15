@@ -897,3 +897,37 @@ fn extra_scope_suffixes_cover_more_routes_and_are_unsigned_when_unset() {
     assert!(after.contains("\"scope_route_suffixes\":[\"/status\"]"));
     assert_ne!(before, after);
 }
+
+#[test]
+fn signed_payload_rules_reject_ambiguous_selectors_and_survive_round_trip() {
+    let load = |rules: &str| {
+        PolicyConfig::from_json_str_with_secret(
+            &bundle_with_digest(&format!(
+                r#"{{"policy_name":"sample","payload_fields":{rules}}}"#
+            )),
+            None,
+            &TestCrypto,
+        )
+    };
+    for invalid in [
+        r#"{"/a":{"query.id":"free"}}"#,
+        r#"{"/a":{"query.id":"url","query.id":"code"}}"#,
+        r#"{"/a":{"query.id":"url"},"/a/":{"body.a":"code"}}"#,
+        r#"{"/a":{"body.*":"code"}}"#,
+        r#"{"/a":{"note":"prose"}}"#,
+        r#"{"/a":{"body.item.code":"code"}}"#,
+        r#"{"/../a":{"body.a":"code"}}"#,
+        r#"{"/a":{}}"#,
+    ] {
+        assert!(load(invalid).is_err(), "{invalid}");
+    }
+    let p = load(r#"{"/a":{"query.id":"identifier","body.item":"structured","body.code":"code"}}"#)
+        .unwrap();
+    let raw = bundle_with_digest(&p.canonical_unsigned_json());
+    let parse = |s: &str| PolicyConfig::from_json_str_with_secret(s, None, &TestCrypto);
+    assert_eq!(parse(&raw).unwrap().payload_fields, p.payload_fields);
+    assert!(parse(&raw.replace("identifier", "prose")).is_err());
+    assert!(!PolicyConfig::empty()
+        .canonical_unsigned_json()
+        .contains("payload_fields"));
+}

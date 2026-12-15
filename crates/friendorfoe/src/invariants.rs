@@ -4,6 +4,8 @@
 //! egress tokens are driven dynamically by `crate::policy::PolicyConfig`.
 
 mod egress;
+mod payload;
+pub use payload::matches_xss;
 
 use crate::json::JsonValue;
 use crate::policy::{PolicyConfig, PolicyPrincipal};
@@ -77,6 +79,29 @@ pub fn get_header_ci<'a>(headers: &'a [(String, String)], name: &str) -> Option<
         .iter()
         .find(|(k, _)| k.eq_ignore_ascii_case(name))
         .map(|(_, v)| v.as_str())
+}
+
+// Match the original and at most two additional percent-decoding layers.
+// Query and form parsing already handle plus signs. Never rewrite JSON pluses.
+fn decoded_match(text: &str, check: impl Fn(&str) -> bool) -> bool {
+    if check(text) {
+        return true;
+    }
+    if !text.contains('%') {
+        return false;
+    }
+    let once = percent_decode(text);
+    if once == text {
+        return false;
+    }
+    if check(&once) {
+        return true;
+    }
+    if !once.contains('%') {
+        return false;
+    }
+    let twice = percent_decode(&once);
+    twice != once && check(&twice)
 }
 
 pub fn percent_decode(input: &str) -> String {
@@ -657,11 +682,7 @@ fn matches_sqli_single(text: &str) -> bool {
 }
 
 pub fn matches_sqli(text: &str) -> bool {
-    if matches_sqli_single(text) {
-        return true;
-    }
-    let decoded = percent_decode(text);
-    decoded != text && matches_sqli_single(&decoded)
+    decoded_match(text, matches_sqli_single)
 }
 
 fn matches_cmdi_single(text: &str) -> bool {
@@ -674,11 +695,7 @@ fn matches_cmdi_single(text: &str) -> bool {
 }
 
 pub fn matches_cmdi(text: &str) -> bool {
-    if matches_cmdi_single(text) {
-        return true;
-    }
-    let decoded = percent_decode(text);
-    decoded != text && matches_cmdi_single(&decoded)
+    decoded_match(text, matches_cmdi_single)
 }
 
 const UNIVERSAL_SHELL_CMDS: &[&str] = &[
@@ -702,6 +719,9 @@ fn starts_with_shell_command(rest: &[u8]) -> bool {
         || tail.starts_with(b"/usr/sbin/")
         || tail.starts_with(b"/etc/")
     {
+        return true;
+    }
+    if windows_listing(tail) {
         return true;
     }
     // Extract leading ASCII command token (letters/digits/underscore)
@@ -740,13 +760,38 @@ fn starts_with_shell_command(rest: &[u8]) -> bool {
     }
 }
 
-/// High-confidence universal OS Command Injection detector (CWE-78) safe to run
-/// across ALL routes (even routes omitted from `policy.command_routes`), designed
-/// to stop cold single-shot RCE zero-days with near-zero false positives on normal text.
+// Only recognize drive-qualified directory listings. A lone "dir"
+// also occurs in prose. Accept plus as a space only inside this grammar.
+fn windows_listing(input: &[u8]) -> bool {
+    let spacing = |b: &u8| b.is_ascii_whitespace() || *b == b'+';
+    let mut args = input.iter().skip_while(|b| spacing(b)).copied();
+    if !b"dir".iter().all(|c| args.next() == Some(*c)) || !args.next().is_some_and(|c| spacing(&c))
+    {
+        return false;
+    }
+    let mut path = args.skip_while(spacing);
+    path.next().is_some_and(|c| c.is_ascii_alphabetic()) && path.next() == Some(b':')
+}
+
+/// Shell syntax on routes without a configured command handler.
 fn matches_universal_cmdi_single(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     let b = lower.as_bytes();
 
+    // Require a flag and argument for a bare diagnostic invocation.
+    let diag = lower.trim_start_matches([' ', '"', '\'']);
+    if let Some(args) = diag
+        .strip_prefix("ping ")
+        .or_else(|| diag.strip_prefix("ping.exe "))
+    {
+        let mut words = args.split_ascii_whitespace();
+        if matches!(words.next(), Some("-i" | "-n" | "-c"))
+            && words.next().is_some_and(|n| n.parse::<u32>().is_ok())
+            && words.next().is_some()
+        {
+            return true;
+        }
+    }
     // 1. Subshell expansion `$(...)` with non-empty content
     if let Some(pos) = lower.find("$(") {
         if let Some(close_rel) = lower[pos + 2..].find(')') {
@@ -844,6 +889,15 @@ fn matches_universal_cmdi_single(text: &str) -> bool {
             }
             _ => 0,
         };
+        if matches!(b[i], b'|' | b'&' | b';') && windows_listing(&b[i + 1..]) {
+            return true;
+        }
+        if sep_len == 0 && b[i] == b'&' && b.get(i + 1).is_some_and(u8::is_ascii_whitespace) {
+            let args = &b[skip_ws_bytes(b, i + 1)..];
+            if args.starts_with(b"ping -") || args.starts_with(b"ping.exe -") {
+                return true;
+            }
+        }
         if sep_len > 0 && starts_with_shell_command(&b[i + sep_len..]) {
             return true;
         }
@@ -854,15 +908,7 @@ fn matches_universal_cmdi_single(text: &str) -> bool {
 }
 
 pub fn matches_universal_cmdi(text: &str) -> bool {
-    if matches_universal_cmdi_single(text) {
-        return true;
-    }
-    let once = percent_decode(text);
-    if once != text && matches_universal_cmdi_single(&once) {
-        return true;
-    }
-    let twice = percent_decode(&once);
-    twice != once && matches_universal_cmdi_single(&twice)
+    decoded_match(text, matches_universal_cmdi_single)
 }
 
 fn matches_traversal_or_null_single(text: &str) -> bool {
@@ -870,6 +916,25 @@ fn matches_traversal_or_null_single(text: &str) -> bool {
         return true;
     }
     let lower = text.to_ascii_lowercase();
+    // Repeated dot segments interspersed with redundant separators.
+    // One relative segment or a normal double slash is insufficient.
+    let mut dots = 0;
+    let mut redundant = false;
+    if lower.contains("/./") || lower.contains("\\.\\") {
+        for part in lower.split(['/', '\\']) {
+            match part {
+                "." => dots += 1,
+                "" if dots > 0 => redundant = true,
+                _ => {
+                    dots = 0;
+                    redundant = false;
+                }
+            }
+            if dots >= 4 && redundant {
+                return true;
+            }
+        }
+    }
     lower.contains("%00")
         || lower.contains("%2500")
         || lower.contains("../")
@@ -883,43 +948,40 @@ fn matches_traversal_or_null_single(text: &str) -> bool {
 }
 
 /// Well-known sensitive files requested directly, with no `../` needed.
-const SENSITIVE_FILES: [&str; 9] = [
+const SENSITIVE_FILES: [&str; 8] = [
     "/etc/passwd",
     "/etc/shadow",
     "/proc/self/",
     "boot.ini",
     "win.ini",
     "web-inf/web.xml",
-    "web-inf\\web.xml",
     "file:/",
     "0x2e0x2e",
 ];
 
 fn matches_sensitive_file_single(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
-    SENSITIVE_FILES.iter().any(|needle| lower.contains(needle))
+    let normalized = if lower.contains('\\') {
+        lower.replace('\\', "/")
+    } else {
+        lower
+    };
+    let path = normalized.split(['?', '#']).next().unwrap_or_default();
+    SENSITIVE_FILES
+        .iter()
+        .any(|needle| normalized.contains(needle))
+        || path.ends_with("/global.asa")
+        || path.ends_with("/windows/system32/drivers/etc/hosts")
 }
 
 /// A direct reference to a well-known sensitive file (`/etc/passwd`,
-/// `c:/boot.ini`, `file:/…`), raw or percent-encoded once.
+/// `c:/boot.ini`, `file:/…`), raw or percent-encoded up to twice.
 pub fn matches_sensitive_file(text: &str) -> bool {
-    if matches_sensitive_file_single(text) {
-        return true;
-    }
-    let decoded = percent_decode(text);
-    decoded != text && matches_sensitive_file_single(&decoded)
+    decoded_match(text, matches_sensitive_file_single)
 }
 
 pub fn matches_traversal_or_null_byte(text: &str) -> bool {
-    if matches_traversal_or_null_single(text) {
-        return true;
-    }
-    let once = percent_decode(text);
-    if once != text && matches_traversal_or_null_single(&once) {
-        return true;
-    }
-    let twice = percent_decode(&once);
-    twice != once && matches_traversal_or_null_single(&twice)
+    decoded_match(text, matches_traversal_or_null_single)
 }
 
 /// Evaluate the structural invariants on an incoming request using `PolicyConfig`.
@@ -937,8 +999,10 @@ pub fn check_request_invariants_with_policy(
     let mut body_strings = Vec::new();
     let mut syntax_body_strings = Vec::new();
     if let Some(body) = body_json {
-        body.collect_strings(&mut body_strings);
-        collect_syntax_check_strings(body, raw_text_fields, &mut syntax_body_strings);
+        collect_strings(body, &mut body_strings);
+        if let Some(exempt) = raw_text_fields {
+            collect_syntax_check_strings(body, exempt, &mut syntax_body_strings);
+        }
     }
     let req = InvariantInput {
         policy,
@@ -950,11 +1014,15 @@ pub fn check_request_invariants_with_policy(
         principal,
         raw_text_fields,
         body_strings: &body_strings,
-        syntax_body_strings: &syntax_body_strings,
+        syntax_body_strings: if raw_text_fields.is_some() {
+            &syntax_body_strings
+        } else {
+            &body_strings
+        },
     };
 
     // Order is part of the contract: the first failing check names the finding.
-    const CHECKS: [fn(&InvariantInput<'_>) -> Option<InvariantResult>; 8] = [
+    const CHECKS: [fn(&InvariantInput<'_>) -> Option<InvariantResult>; 9] = [
         check_canary_trip,
         check_traversal,
         check_restricted_prefix,
@@ -963,6 +1031,7 @@ pub fn check_request_invariants_with_policy(
         check_sql_injection,
         check_sensitive_file,
         check_mass_assignment,
+        payload::inspect,
     ];
     CHECKS
         .iter()
@@ -981,9 +1050,9 @@ struct InvariantInput<'a> {
     principal: Option<&'a PolicyPrincipal>,
     raw_text_fields: Option<&'a [String]>,
     /// Every string value in the JSON body.
-    body_strings: &'a [String],
+    body_strings: &'a [&'a str],
     /// Body string values minus the fields the policy declares as raw text.
-    syntax_body_strings: &'a [String],
+    syntax_body_strings: &'a [&'a str],
 }
 
 /// Canary marker tripwire across path, query, and JSON body.
@@ -1245,30 +1314,41 @@ fn check_mass_assignment(req: &InvariantInput<'_>) -> Option<InvariantResult> {
     })
 }
 
-fn collect_syntax_check_strings(
-    body: &JsonValue,
-    raw_text_fields: Option<&[String]>,
-    out: &mut Vec<String>,
-) {
-    let Some(exempt) = raw_text_fields else {
-        body.collect_strings(out);
-        return;
-    };
-    if exempt.is_empty() {
-        body.collect_strings(out);
-        return;
+// Borrow decoded values once across the request checks. Large text bodies
+// must not be copied for every rule.
+fn collect_strings<'a>(body: &'a JsonValue, out: &mut Vec<&'a str>) {
+    match body {
+        JsonValue::String(s) => out.push(s),
+        JsonValue::Array(items) => {
+            for v in items {
+                collect_strings(v, out);
+            }
+        }
+        JsonValue::Object(fields) => {
+            for (_, v) in fields {
+                collect_strings(v, out);
+            }
+        }
+        _ => {}
     }
+}
+
+fn collect_syntax_check_strings<'a>(
+    body: &'a JsonValue,
+    exempt: &[String],
+    out: &mut Vec<&'a str>,
+) {
     match body {
         JsonValue::Object(entries) => {
             for (k, v) in entries {
                 let is_exempt = matches!(v, JsonValue::String(_))
                     && exempt.iter().any(|rf| rf.eq_ignore_ascii_case(k));
                 if !is_exempt {
-                    v.collect_strings(out);
+                    collect_strings(v, out);
                 }
             }
         }
-        _ => body.collect_strings(out),
+        _ => collect_strings(body, out),
     }
 }
 

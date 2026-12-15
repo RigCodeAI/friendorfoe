@@ -13,8 +13,8 @@
 //!
 //! Each value is sent through the whole engine as the query parameter `q` of an
 //! anonymous GET, so the numbers are for the default request path, not for a
-//! matcher called in isolation. The dataset's `xss` class is reported for
-//! completeness; the library has no XSS invariant.
+//! matcher called in isolation. First findings can come from another class.
+//! See the reason counts for dedicated coverage.
 
 use std::collections::BTreeMap;
 use std::process::ExitCode;
@@ -117,12 +117,14 @@ fn main() -> ExitCode {
             .iter()
             .map(|(reason, n)| format!("{reason}={n}"))
             .collect();
-        println!(
-            "{class:<16} {:>7} {:>8} {rate:>7.2}%  {}",
-            tally.total,
-            tally.flagged,
-            reasons.join(" ")
+        print!(
+            "{class:<16} {:>7} {:>8} {rate:>7.2}%",
+            tally.total, tally.flagged
         );
+        if !reasons.is_empty() {
+            print!("  {}", reasons.join(" "));
+        }
+        println!();
     }
     let Some(norm) = by_class.get("norm") else {
         eprintln!("no benign (`norm`) records found: is this the right file?");

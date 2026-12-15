@@ -158,6 +158,10 @@ const ROOT: Shape = Object(&[
     ("behavioral_envelope", ENVELOPE),
     ("role_envelopes", Map(KeyKind::Role, &ENVELOPE)),
     ("role_allowed_transitions", Map(KeyKind::Role, &ROUTES)),
+    (
+        "payload_fields",
+        Map(KeyKind::Route, &Map(KeyKind::Exact, &Text)),
+    ),
     ("raw_text_fields", ROUTES),
     ("per_session_canaries", Boolean),
     (

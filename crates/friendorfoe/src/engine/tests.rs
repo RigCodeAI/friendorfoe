@@ -1717,3 +1717,43 @@ fn empty_identity_mirror_and_upgrade_do_not_train_a_shared_session() {
         e.begin(&keyed, None, Mode::Enforce).session_hash
     );
 }
+
+#[test]
+fn payload_media_types_preserve_request_evidence() {
+    for (media, bytes, expected) in [
+        ("Text/HTML; charset=UTF-8", "<script>demo()</script>", true),
+        ("text/plain", "<svg onload=demo()>", true),
+        ("image/svg+xml", "<svg onload=demo()>", true),
+        ("application/octet-stream", "<script>demo()</script>", false),
+        (
+            "text/plain",
+            "Documentation: &lt;script&gt;demo()&lt;/script&gt;",
+            false,
+        ),
+        (
+            "application/problem+json",
+            r#"{"items":[{"name":"<img onerror=demo()>"}]}"#,
+            true,
+        ),
+        (
+            "application/x-www-form-urlencoded; charset=UTF-8",
+            "a=hello&a=%3Csvg+onload%3Ddemo%28%29%3E",
+            true,
+        ),
+    ] {
+        let e = engine_with(|_| {});
+        let mut req = view("POST", "/notes");
+        let headers = [("cONTent-Type".into(), media.into())];
+        req.headers = &headers;
+        req.body = bytes.as_bytes();
+        let ctx = e.begin(&req, None, Mode::Enforce);
+        if media.starts_with("text") {
+            assert!(ctx.body_json.is_none());
+        }
+        let hit = e.screen(&ctx, &req).blocking;
+        assert_eq!(hit.is_some(), expected, "{media}");
+        if let Some(hit) = hit {
+            assert_eq!(hit.reason, "cross_site_scripting");
+        }
+    }
+}

@@ -7,6 +7,8 @@
 
 mod identity;
 mod parse;
+mod payload;
+pub use payload::PayloadKind;
 mod schema;
 mod serialize;
 #[cfg(test)]
@@ -672,6 +674,8 @@ pub struct PolicyConfig {
     pub behavioral_envelope: Option<BehavioralEnvelope>,
     pub role_envelopes: HashMap<String, BehavioralEnvelope>,
     pub role_allowed_transitions: HashMap<String, HashMap<String, Vec<String>>>,
+    /// Exact HTTP route and source-qualified field name to payload interpretation.
+    pub payload_fields: HashMap<String, HashMap<String, PayloadKind>>,
     pub raw_text_fields: HashMap<String, Vec<String>>,
     pub per_session_canaries: bool,
     /// What a bearer token must carry. Written to the bundle as `token_rules`
@@ -782,6 +786,7 @@ impl PolicyConfig {
             behavioral_envelope: None,
             role_envelopes: HashMap::new(),
             role_allowed_transitions: HashMap::new(),
+            payload_fields: HashMap::new(),
             raw_text_fields: HashMap::new(),
             per_session_canaries: false,
             token_rules: TokenRules::default(),

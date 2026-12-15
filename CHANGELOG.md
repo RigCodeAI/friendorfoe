@@ -6,6 +6,13 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+- Added [payload field checks](docs/policy/payloads.md) and an XSS finding.
+  Command, traversal and decoding changes also affect existing policies.
+  Review [the measured false positives](behavior-bench/EVIDENCE.md#payload-checks)
+  before enforcing on source code or documentation. Rust callers using
+  exhaustive `PolicyConfig` literals can set `payload_fields` to
+  `Default::default()`.
+
 ## [0.7.0] - 2026-12-14
 
 - Added a [durable authorization interface](https://github.com/RigCodeAI/friendorfoe/blob/v0.7.0/integrations/shared/README.md)
