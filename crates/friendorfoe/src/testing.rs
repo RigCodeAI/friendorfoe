@@ -174,6 +174,7 @@ pub fn sample_policy() -> PolicyConfig {
         behavioral_envelope: None,
         role_envelopes: HashMap::new(),
         role_allowed_transitions: HashMap::new(),
+        payload_fields: HashMap::new(),
         raw_text_fields: HashMap::new(),
         per_session_canaries: false,
         token_rules: Default::default(),

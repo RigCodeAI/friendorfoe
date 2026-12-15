@@ -4,8 +4,8 @@
 
 use friendorfoe::engine::parse_query_params;
 use friendorfoe::invariants::{
-    matches_cmdi, matches_sqli, matches_traversal_or_null_byte, matches_universal_cmdi,
-    percent_decode,
+    matches_cmdi, matches_sensitive_file, matches_sqli, matches_traversal_or_null_byte,
+    matches_universal_cmdi, matches_xss, percent_decode,
 };
 use friendorfoe::policy::PolicyConfig;
 use libfuzzer_sys::fuzz_target;
@@ -25,6 +25,8 @@ fuzz_target!(|data: &[u8]| {
     for (name, matcher) in [
         ("sqli", matches_sqli as fn(&str) -> bool),
         ("cmdi", matches_cmdi),
+        ("xss", matches_xss),
+        ("sensitive_file", matches_sensitive_file),
         ("universal_cmdi", matches_universal_cmdi),
         ("traversal", matches_traversal_or_null_byte),
     ] {

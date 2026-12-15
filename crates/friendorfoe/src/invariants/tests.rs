@@ -904,3 +904,78 @@ fn sensitive_file_and_binary_path_rules() {
         assert!(matches_universal_cmdi(attack), "should flag: {attack}");
     }
 }
+
+#[test]
+fn payload_field_rules_are_local_and_preserve_stronger_findings() {
+    use crate::policy::PayloadKind::*;
+    let mut p = default_policy();
+    p.payload_fields.insert(
+        "/notes".into(),
+        [
+            ("body.source".into(), Code),
+            ("query.message".into(), Prose),
+            ("body.url".into(), Url),
+            ("body.data".into(), Structured),
+            ("query.id".into(), Identifier),
+        ]
+        .into(),
+    );
+    let check = |path: &str, body: &str, q: &[(&str, &str)]| {
+        let pairs = q
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect::<Vec<_>>();
+        check_request_invariants_with_policy(
+            &p,
+            "POST",
+            path,
+            &pairs,
+            Some(&parse_json(body).unwrap()),
+            &[],
+            None,
+        )
+    };
+    let code = r#"{"source":"<script>demo()</script>"}"#;
+    assert!(check("/notes", code, &[]).allowed);
+    for other in ["/notes/42", "/NOTES", "/other"] {
+        let hit = check(other, code, &[]);
+        assert_eq!(hit.reason.as_deref(), Some("cross_site_scripting"));
+        assert_eq!(hit.cwe.as_deref(), Some("CWE-79"));
+        assert_eq!(hit.action, Action::Divert);
+    }
+    for body in [
+        r#"{"source":"ok","sibling":"<script>demo()</script>"}"#,
+        r#"{"source":"ok","records":[{"source":"<script>demo()</script>"}]}"#,
+        r#"{"source":"ok","other":"ok","other":"<script>demo()</script>"}"#,
+        r#"{"data":"[\"\u005cu003cscript\u005cu003edemo()\u005cu003c/script\u005cu003e\"]"}"#,
+    ] {
+        assert_eq!(
+            check("/notes", body, &[]).reason.as_deref(),
+            Some("cross_site_scripting")
+        );
+    }
+    assert!(check("/notes", "{}", &[("message", "javascript:demo()")]).allowed);
+    assert!(!check("/notes", "{}", &[("message", "<script>demo()</script>")]).allowed);
+    assert!(!check("/notes", code, &[("source", "<script>demo()</script>")]).allowed);
+    assert!(!check("/notes", "{}", &[("id", "alpha"), ("id", "beta/other")]).allowed);
+    for body in [
+        r#"{"source":["snippet"]}"#,
+        r#"{"data":"null"}"#,
+        r#"{"data":"broken"}"#,
+        r#"{"url":"//example.org"}"#,
+        r#"{"url":"https://a@b"}"#,
+    ] {
+        assert_eq!(
+            check("/notes", body, &[]).reason.as_deref(),
+            Some("invalid_payload_field")
+        );
+    }
+    assert!(check("/notes", r#"{"url":"/docs","data":"[]"}"#, &[]).allowed);
+    for body in [
+        r#"{"source":"../other"}"#,
+        r#"{"source":"x; echo demo"}"#,
+        r#"{"source":"1 UNION SELECT name FROM people"}"#,
+    ] {
+        assert!(!check("/notes", body, &[]).allowed);
+    }
+}

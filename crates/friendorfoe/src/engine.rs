@@ -1225,6 +1225,27 @@ impl Engine {
         jwt_secret: Option<&[u8]>,
         mode: Mode,
     ) -> RequestContext {
+        // Screen text without passing it to the application's JSON guards.
+        let text = if body_json.is_none()
+            && !req.body.is_empty()
+            && req.headers.iter().any(|(name, v)| {
+                let mime = v.split(';').next().unwrap_or_default().trim();
+                name.eq_ignore_ascii_case("content-type")
+                    && [
+                        "text/plain",
+                        "text/html",
+                        "application/xhtml+xml",
+                        "image/svg+xml",
+                    ]
+                    .iter()
+                    .any(|ct| mime.eq_ignore_ascii_case(ct))
+            }) {
+            Some(JsonValue::String(
+                String::from_utf8_lossy(req.body).into_owned(),
+            ))
+        } else {
+            None
+        };
         let (
             principal,
             jwt_claims,
@@ -1248,7 +1269,7 @@ impl Engine {
                 req.method,
                 req.path,
                 req.query_params,
-                body_json.as_ref(),
+                body_json.as_ref().or(text.as_ref()),
                 req.headers,
                 principal.as_ref(),
             );

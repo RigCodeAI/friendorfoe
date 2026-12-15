@@ -124,6 +124,7 @@ impl PolicyConfig {
                 .and_then(Self::parse_behavioral_envelope),
             role_envelopes: parse_role_envelopes(root),
             role_allowed_transitions: parse_role_transitions(root),
+            payload_fields: payload::parse(root)?,
             raw_text_fields: route_field_map(root, "raw_text_fields", false),
             per_session_canaries: root
                 .get("per_session_canaries")

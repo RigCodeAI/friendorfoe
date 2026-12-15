@@ -9,25 +9,60 @@
 The evaluator sends each value from
 [HttpParamsDataset](https://github.com/Morzeux/HttpParamsDataset) through the engine as a query parameter. The public dataset contains 31,067 labeled values and uses the MIT license.
 
-| Class | Samples | Flagged |
-|---|---|---|
-| Benign | 19,304 | 0 (0.00% false positives) |
-| SQL injection | 10,852 | 98.4% |
-| Path traversal | 290 | 80.0% |
-| Command injection | 89 | 65.2% |
-| Cross-site scripting | 532 | 6.8% |
+Each row is a single value passed to a fresh HTTP engine as the decoded
+query parameter `q`. The policy has no application-specific rules. A flag
+counts regardless of which check fired.
 
-The 36 cross-site scripting samples flagged triggered SQL or command
-injection rules. This test does not establish dedicated XSS coverage.
+| Class | Samples | v0.7.0 flags | Current source flags | Change |
+|---|---:|---:|---:|---:|
+| Benign | 19,304 | 0 | 0 | 0 |
+| SQL injection | 10,852 | 10,680 (98.42%) | 10,680 (98.42%) | 0 |
+| Path traversal | 290 | 232 (80.00%) | 241 (83.10%) | +9 |
+| Command injection | 89 | 58 (65.17%) | 72 (80.90%) | +14 |
+| Cross-site scripting | 532 | 36 (6.77%) | 323 (60.71%) | +287 |
+| All attack values | 11,763 | 11,006 (93.56%) | 11,316 (96.20%) | +310 |
 
-The benign values are short form fields, not free text,
-so they say little about prose-heavy inputs. The attacks are tool-generated,
-and the rules were tuned with this dataset in view, so the recall figures are
-in-sample. Reproduce them with:
+Comparing the missed values by class with duplicates retained showed no
+lost flags. Of the 323 XSS flags, 287 were from the new markup check,
+35 from SQL detection and one from command detection. The [pinned
+output](expected/payloads.txt) includes first findings. The dataset
+contains mostly SQL attacks and short benign fields. Its generated
+payloads informed the rules. These are in-sample measurements.
 
-```bash
+### Matched controls
+
+The [paired example](../crates/friendorfoe-bench/examples/payload_pairs.rs)
+compares each input against a legitimate value on the same route, in the
+same field and transport. Each value gets a fresh engine. Observation
+and enforcement must agree on flags. We repeat 25 pairs across query,
+JSON, form and plain text, then five field-specific pairs on the three
+named transports. These are 30 constructed scenarios, not 115 independent
+samples. Some test application constraints such as allowed identifier
+characters rather than known attacks.
+
+| Configuration | Findings on designated violations | Legitimate values flagged |
+|---|---:|---:|
+| v0.7.0 | 27/115 | 0/115 |
+| Current defaults | 106/115 | 3/115 |
+| With [field rules](../docs/policy/payloads.md) | 115/115 | 0/115 |
+
+The three false flags are the same literal script example submitted as
+code through three transports. The explicit code field clears those
+flags. The nine extra findings with rules are an invalid identifier, an
+unsupported URL scheme and embedded JSON, repeated three ways. Only use
+that exception where the application treats code as inert text.
+
+From the repository root, run the checksum-verified corpus and the paired
+checks. For the baseline, use a separate archive of v0.7.0, copy just
+`crates/friendorfoe-bench/examples/payload_pairs.rs` to the same path there
+and run the example without flags. Use `eval_params --misses` on both
+builds to compare the missed rows locally.
+
+```sh
 scripts/fetch-eval-data.sh
-cargo run --release -p friendorfoe-bench --bin eval_params -- eval-data/httpparams/payload_full.csv
+cargo run --release --locked -p friendorfoe-bench --bin eval_params -- eval-data/httpparams/payload_full.csv --strict
+cargo run --locked -p friendorfoe-bench --example payload_pairs -- --check
+cargo run --locked -p friendorfoe-bench --example payload_pairs -- --check --fields
 ```
 
 ### Misuse of a valid login by an AI agent

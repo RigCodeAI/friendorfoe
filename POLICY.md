@@ -6,6 +6,7 @@ guide are JSON fragments for a named policy unless marked as complete files.
 
 | What do you need to control? | Guide |
 |---|---|
+| How to inspect code, prose, URLs and identifiers | [Request payloads](docs/policy/payloads.md) |
 | Which records a caller can access | [Identity, required filters and decoys](docs/policy/access.md) |
 | Which jobs an agent may delegate | [Task grants and shared limits](docs/policy/tasks.md) |
 | Whether a write has explicit approval | [Single-use action grants](docs/policy/writes.md) |

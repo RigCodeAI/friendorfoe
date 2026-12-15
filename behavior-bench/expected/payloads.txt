@@ -1,0 +1,8 @@
+class              total  flagged     rate  reasons
+cmdi                  89       72   80.90%  cmdi_universal_invariant=68 sensitive_file_access=1 sql_injection=3
+norm               19304        0    0.00%
+path-traversal       290      241   83.10%  path_traversal_or_null_byte=195 sensitive_file_access=46
+sqli               10852    10680   98.42%  sql_injection=10680
+xss                  532      323   60.71%  cmdi_universal_invariant=1 cross_site_scripting=287 sql_injection=35
+
+false positives on benign values: 0 of 19304 (0.000%)

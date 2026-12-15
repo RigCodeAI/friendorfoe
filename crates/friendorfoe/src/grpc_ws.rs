@@ -2,13 +2,14 @@
 //!
 //! Lets a host inspect binary gRPC / gRPC-Web length-prefixed protobuf
 //! payloads (without needing `.proto` schemas) and live bidirectional WebSocket text
-//! frames for SQLi (CWE-89), CMDi (CWE-78), Path Traversal (CWE-22), and JSON
+//! frames for SQLi (CWE-89), CMDi (CWE-78), Path Traversal (CWE-22), XSS (CWE-79), and JSON
 //! Mass Assignment (CWE-915), with no external crates.
 
 use std::io::{self, Read};
 
 use crate::invariants::{
     get_header_ci, matches_sqli, matches_traversal_or_null_byte, matches_universal_cmdi,
+    matches_xss,
 };
 use crate::json::{parse_json, JsonValue};
 
@@ -472,6 +473,14 @@ fn check_text_for_injection(protocol: &'static str, text: &str) -> Option<Protoc
             sample,
         });
     }
+    if matches_xss(text) {
+        return Some(ProtocolViolation {
+            protocol,
+            cwe: "CWE-79",
+            reason: format!("{protocol} payload matched XSS invariant"),
+            sample: String::new(),
+        });
+    }
     None
 }
 
@@ -570,13 +579,29 @@ fn find_immutable_field_in_json(val: &JsonValue, immutable: &[String]) -> Option
     }
 }
 
+fn inspect_json_strings(value: &JsonValue) -> Option<ProtocolViolation> {
+    match value {
+        JsonValue::String(text) => check_text_for_injection("websocket", text),
+        JsonValue::Object(entries) => entries.iter().find_map(|(_, v)| inspect_json_strings(v)),
+        JsonValue::Array(items) => items.iter().find_map(inspect_json_strings),
+        _ => None,
+    }
+}
+
 /// Inspect an unmasked WebSocket text frame payload against injection and mass-assignment guards.
 pub fn inspect_ws_text_frame(text: &str, immutable_fields: &[String]) -> Option<ProtocolViolation> {
     if let Some(v) = check_text_for_injection("websocket", text) {
         return Some(v);
     }
-    if !immutable_fields.is_empty() && text.trim_start().starts_with('{') {
+    if text.trim_start().starts_with(['{', '[', '"']) {
         if let Ok(json_val) = parse_json(text) {
+            // Inspect strings after JSON decoding, including nested arrays.
+            if let Some(v) = inspect_json_strings(&json_val) {
+                return Some(v);
+            }
+            if immutable_fields.is_empty() {
+                return None;
+            }
             if let Some(field) = find_immutable_field_in_json(&json_val, immutable_fields) {
                 return Some(ProtocolViolation {
                     protocol: "websocket",
@@ -765,6 +790,23 @@ mod tests {
         out.extend_from_slice(&(msg.len() as u32).to_be_bytes());
         out.extend_from_slice(msg);
         out
+    }
+
+    #[test]
+    fn active_markup_across_protocols() {
+        for (s, expected) in [
+            ("<svg onload=demo()>", Some("CWE-79")),
+            ("<svg><title>Example</title></svg>", None),
+        ] {
+            let frame = wrap_grpc_frame(&encode_pb_string(1, s));
+            assert_eq!(
+                inspect_grpc_payload("application/grpc", &frame).map(|v| v.cwe),
+                expected
+            );
+            assert_eq!(inspect_ws_text_frame(s, &[]).map(|v| v.cwe), expected);
+        }
+        let nested = r#"[{"text":"\u003cscript\u003edemo()\u003c/script\u003e"}]"#;
+        assert_eq!(inspect_ws_text_frame(nested, &[]).unwrap().cwe, "CWE-79");
     }
 
     #[test]

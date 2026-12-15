@@ -337,6 +337,17 @@ impl PolicyConfig {
                 root_fields.push(field(key, string_list_map(map)));
             }
         }
+        if !self.payload_fields.is_empty() {
+            let routes = sorted_object(self.payload_fields.iter().map(|(route, fields)| {
+                (
+                    route.clone(),
+                    sorted_object(fields.iter().map(|(name, kind)| {
+                        (name.clone(), JsonValue::String(kind.label().into()))
+                    })),
+                )
+            }));
+            root_fields.push(field("payload_fields", routes));
+        }
         if !self.agent_approval_routes.is_empty() {
             root_fields.push(field(
                 "agent_approval_routes",
