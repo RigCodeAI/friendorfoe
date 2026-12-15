@@ -16,10 +16,11 @@ npm test
 npm start
 ```
 
-The example links the local binding so CI checks the current code. In an
-existing Express 5 app, install `npm install @rigcodeai/friendorfoe` and
-copy [app.js](app.js). The published package supplies the native binary
-on supported platforms.
+The example links the local binding. [app.js](app.js) shows how to wrap
+a handler yourself. To use the [checkedJson middleware](../../docs/adapters.md#express-5)
+in an existing Express 5 app, build the binding above and run
+`npm install /absolute/path/to/friendorfoe/bindings/node` from your app.
+The npm package at 0.6.0 lacks that middleware.
 
 In another terminal:
 

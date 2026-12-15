@@ -4,6 +4,11 @@
 
 ## What is and is not validated
 
+These results cover individual payloads and one dispatch service. Keep
+their denominators separate. A blocked value, a flagged session and a
+prevented action answer different questions. See [how to interpret the
+studies](README.md#what-a-result-can-tell-you).
+
 ### Payload checks
 
 The evaluator sends each value from

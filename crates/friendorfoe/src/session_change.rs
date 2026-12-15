@@ -44,29 +44,9 @@ impl SessionChanges {
         let Some(spec) = root.get("session_changes") else {
             return Ok(None);
         };
-        let mut seen = HashSet::new();
-        for (key, _) in spec.as_object().ok_or("expected session_changes object")? {
-            if !matches!(
-                key.as_str(),
-                "roles"
-                    | "resources"
-                    | "sensitive_actions"
-                    | "min_reads"
-                    | "max_known_resources"
-                    | "window_seconds"
-                    | "burst_seconds"
-                    | "new_resources"
-            ) || !seen.insert(key)
-            {
-                return Err("unknown or duplicate session_changes field".into());
-            }
-        }
-        let number = |key: &str, min: usize, max: usize| {
-            spec.get(key)
-                .and_then(Json::as_f64)
-                .filter(|v| v.fract() == 0. && *v >= min as f64 && *v <= max as f64)
-                .map(|v| v as usize)
-                .ok_or_else(|| format!("session_changes requires {key} in {min}..={max}"))
+        let number = |key, min: usize, max: usize| {
+            crate::policy::required_integer(spec, "session_changes", key, min as u64, max as u64)
+                .map(|n| n as usize)
         };
         let list = |key: &str| -> Result<Vec<String>, String> {
             let mut out = Vec::new();

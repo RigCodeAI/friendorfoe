@@ -1,8 +1,13 @@
 # Evaluate FriendOrFoe
 
-Start with the [published measurements](EVIDENCE.md) for accuracy and timing.
-The historical studies cover one dispatch API. The current regression tests
-answer narrower questions about specific controls on recorded or scripted inputs.
+## What a result can tell you
+
+| Evidence | What you can conclude |
+|---|---|
+| [Regression fixtures](FIXTURES.md) | A named rule still gives the expected result for a fixed input. A passing test gives no estimate of production accuracy. |
+| [Policy comparisons](TUNING.md) | On the same examples, see which decisions changed, how early they changed and which legitimate jobs were affected. These cases informed development. |
+| [Historical evaluations](EVIDENCE.md) | The dispatch results apply to the recorded policy, application and callers. The public payload study measures individual input values. |
+| [Independent validation](validation/STUDY.md) | Freeze the policies and criteria before collecting fresh, independently labeled traffic. The protocol is available. Independent results across applications are still missing. |
 
 ## See what a policy costs
 

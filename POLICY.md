@@ -1,8 +1,37 @@
 # Configure a policy
 
-Start with one rule for one endpoint. Use [observe mode](README.md#connect-your-application)
-to check a normal request and one that should fail. The examples in each
-guide are JSON fragments for a named policy unless marked as complete files.
+## Choose a starting policy
+
+Pick one workflow. Start in [observe mode](README.md#connect-your-application)
+and check the outcome on both sides of the limit. We tested all three with
+`friendorfoe-detect==0.7.0` for Python.
+
+| Workflow | Start with | Check the boundary |
+|---|---|---|
+| [Orders API](docs/policy/access.md#resource-ids-in-urls) | Verified identity, resource scope and a per-response row cap | Jane can read order A. Order B belongs to another region. A two-row reply for C exceeds her cap. |
+| [Delegated customer updates](examples/shared_budget.py) | Signed task identity, allowed operations and resources, and a shared mutation limit | Alice and Bob can make three updates together. The fourth stops before the handler. |
+| [Paginated export](docs/policy/budgets.md#limit-a-paginated-export) | Verified identity, per-page row cap and a rolling distinct-record limit | Repeating a page is fine. Withhold the page that would disclose a fourth distinct record. |
+
+The limits are small so you can exercise them locally. Replace the example
+identities and limits with values from your application. For a delegated job,
+keep [task traffic on a dedicated detector](docs/policy/tasks.md).
+
+## Version compatibility
+
+**Source only after 0.7.0.** The 0.7.0 release rejects `payload_fields`,
+`catalog_workflows[].read_evidence` and `session_changes`. Use the
+[0.7.0 guide](https://github.com/RigCodeAI/friendorfoe/blob/v0.7.0/POLICY.md)
+for a released deployment, or build the detector and bindings from the
+same revision as these docs. Run validation with that build.
+
+Assigned reviews, required scope queries, per-operation
+resource limits, agent approval routes, single-use action grants, minimum
+remaining bytes for writes and in-flight reservations require 0.7.0 or later.
+For 0.6.0, use the [versioned reference](https://github.com/RigCodeAI/friendorfoe/blob/v0.6.0/POLICY.md).
+
+## Policy reference
+
+Examples are JSON fragments for a named policy unless marked as complete files.
 
 | What do you need to control? | Guide |
 |---|---|
@@ -17,12 +46,6 @@ guide are JSON fragments for a named policy unless marked as complete files.
 | When a verified session abruptly changes jobs | [Session changes](docs/policy/baselines.md#detect-a-change-within-a-verified-session) |
 | When multiple callers are acting together | [Coordinated reads and workflows](docs/policy/coordination.md) |
 | What other instances can see | [Replica exchange](docs/policy/replicas.md) |
-
-**Version check.** Assigned reviews, required scope queries, per-operation
-resource limits, agent approval routes, single-use action grants, minimum
-remaining bytes for writes and in-flight reservations require 0.7.0 or later.
-For 0.6.0,
-use the [versioned reference](https://github.com/RigCodeAI/friendorfoe/blob/v0.6.0/POLICY.md).
 
 ## Validate and deploy
 

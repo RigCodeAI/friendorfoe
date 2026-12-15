@@ -2,6 +2,11 @@
 
 [Benchmark guide](README.md) · [Trace sources](traces/README.md)
 
+Use these comparisons to choose what to test on your own workload. The
+scripted pairs exercise particular rules. Replaying recorded tuning sessions
+can expose regressions, but those sessions influenced policy development.
+For a fresh estimate, [freeze a study before collection](validation/STUDY.md).
+
 ## Scripted baselines
 
 `gen_baselines` writes eight baselines against the reference API. They are

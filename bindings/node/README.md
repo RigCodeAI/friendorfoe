@@ -210,5 +210,6 @@ Copyright 2026 Cortex Coding, Corp. Licensed under
 
 ## Express middleware
 
-Version 0.7.0 includes `checkedJson` in
-`@rigcodeai/friendorfoe/express`. See [setup and limits](https://github.com/RigCodeAI/friendorfoe/blob/main/docs/adapters.md#express-5).
+The `@rigcodeai/friendorfoe/express` entry point requires 0.7.0 or later.
+If npm installs 0.6.0, [build the local binding](https://github.com/RigCodeAI/friendorfoe/tree/main/integrations/express)
+to use `checkedJson`. See [setup and limits](https://github.com/RigCodeAI/friendorfoe/blob/main/docs/adapters.md#express-5).
