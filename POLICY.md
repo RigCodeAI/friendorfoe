@@ -14,6 +14,7 @@ guide are JSON fragments for a named policy unless marked as complete files.
 | What counts as a normal review of a known list | [Catalog workflows](docs/policy/catalog.md) |
 | Which signals can trigger a decision | [Scoring and preflight checks](docs/policy/scoring.md) |
 | How to set thresholds from past traffic | [Baselines and calibration](docs/policy/baselines.md) |
+| When a verified session abruptly changes jobs | [Session changes](docs/policy/baselines.md#detect-a-change-within-a-verified-session) |
 | When multiple callers are acting together | [Coordinated reads and workflows](docs/policy/coordination.md) |
 | What other instances can see | [Replica exchange](docs/policy/replicas.md) |
 

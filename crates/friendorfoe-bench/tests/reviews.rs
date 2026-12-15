@@ -302,3 +302,94 @@ fn early_read_comparison() {
         }
     }
 }
+
+#[test]
+fn compare_session_changes() {
+    let mut base = load_policy(BASE).unwrap();
+    base.required_scope_query
+        .insert("/api/v1/units/search".into(), vec!["sector".into()]);
+    base.refresh_digest();
+    let base = with_evidence(&base, true);
+    let config = |reads, known, sensitive| {
+        let actions = if sensitive {
+            r#""sensitive_actions":["POST /api/v1/dispatch/assign","GET /api/v1/reports/daily"],"#
+        } else {
+            ""
+        };
+        let raw = format!(
+            r#"{{"session_changes":{{
+            "roles":["dispatcher","fleet-agent"],
+            "resources":["/api/v1/units/{{id}}/status","/api/v1/units/{{id}}/position"],
+            {actions}
+            "min_reads":{reads},"max_known_resources":{known},
+            "window_seconds":120,"burst_seconds":5,"new_resources":3
+        }},{}"#,
+            &base.canonical_unsigned_json()[1..]
+        );
+        load_policy(&format!(
+            r#"{{"sha256":"{}",{}"#,
+            policy_digest(&raw).unwrap(),
+            &raw[1..]
+        ))
+        .unwrap()
+    };
+    let policies = [
+        base.clone(),
+        config(4, 1, false),
+        config(4, 1, true),
+        config(3, 2, true),
+    ];
+    for mode in [Mode::Enforce, Mode::Observe] {
+        let mut totals = [[[0usize; 5]; 4]; 4];
+        let mut changes = [[0usize; 4]; 4];
+        common::tuning_sessions(|s, group, _| {
+            let cohort = if s.meta.label.is_positive() {
+                0
+            } else if group == "synthetic" {
+                3
+            } else if s.meta.declared_class == "agent" {
+                1
+            } else {
+                2
+            };
+            let mut original = None;
+            for (i, p) in policies.iter().enumerate() {
+                let assigned = assignment(p, s, true);
+                let outcome =
+                    replay_session(assigned.as_ref().unwrap_or(p), s, LayerSet::All, mode);
+                let flag = outcome
+                    .first_flag
+                    .filter(|n| outcome.first_hold.is_none_or(|h| *n < h));
+                let row = &mut totals[i][cohort];
+                row[0] += 1;
+                row[1] += usize::from(flag.is_some());
+                row[2] += usize::from(flag.is_some_and(|n| n <= 3));
+                row[3] += usize::from(flag.is_some() && outcome.first_flag_before_forward);
+                row[4] += usize::from(flag.is_none() && outcome.first_hold.is_some());
+                if i == 0 {
+                    original = Some(outcome);
+                } else if original.as_ref() != Some(&outcome) {
+                    changes[i][cohort] += 1;
+                }
+            }
+        });
+        // Sessions, flags before approval, early flags, pre-forward flags, holds first.
+        let baseline = [
+            [251, 189, 135, 175, 25],
+            [36, 0, 0, 0, 0],
+            [48, 10, 0, 0, 12],
+            [90, 15, 0, 0, 51],
+        ];
+        let mut sensitive = baseline;
+        sensitive[3] = [90, 21, 0, 6, 46];
+        let broad = [
+            baseline[0],
+            [36, 6, 0, 6, 0],
+            [48, 12, 0, 2, 12],
+            [90, 41, 0, 41, 41],
+        ];
+        assert_eq!(totals, [baseline, baseline, sensitive, broad], "{mode:?}");
+        assert_eq!(changes, [[0; 4], [0; 4], [0, 0, 0, 7], [0, 6, 2, 48]]);
+        eprintln!("{mode:?} {totals:?} changed={changes:?}");
+    }
+}

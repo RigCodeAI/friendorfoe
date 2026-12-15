@@ -159,6 +159,7 @@ pub fn sample_policy() -> PolicyConfig {
         action_authorization: None,
         catalog_workflows: None,
         adaptive_baselines: None,
+        session_changes: None,
         campaign: None,
         prospective_scoring: None,
         canary_markers,

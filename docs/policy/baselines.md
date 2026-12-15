@@ -176,3 +176,70 @@ Each mode has separate history. Start in observe mode and keep fixed
 controls. A coordinated majority can distort the population, and
 `corroborate` can relax a personal limit. See the
 [paired replay and limits](../../behavior-bench/FIXTURES.md#peer-profile-fixture).
+
+## Detect a change within a verified session
+
+Use `session_changes` for roles that usually stay on one job. Start in
+observe mode. If workers often switch jobs, share credentials or export
+results after a review, test those paths before considering enforcement.
+An authorized reassignment can look exactly like misuse.
+
+```json
+{
+  "session_changes": {
+    "roles": ["operator", "worker"],
+    "resources": ["/jobs/{id}", "/jobs/{id}/status"],
+    "sensitive_actions": ["POST /exports"],
+    "min_reads": 4,
+    "max_known_resources": 1,
+    "window_seconds": 120,
+    "burst_seconds": 5,
+    "new_resources": 3
+  }
+}
+```
+
+The example learns from four successful bodyless GETs for the same job
+within 120 seconds. Feed the engine both request and response. Failed,
+blocked, diverted and mirror-only requests cannot establish the baseline.
+The last four qualifying reads must agree on one ID. A caller reading many
+jobs from the start can stay outside this rule.
+
+Once established, the engine checks these requests before forwarding.
+
+| Proposed request | Finding |
+|---|---|
+| POST, PUT, PATCH or DELETE on an unfamiliar job | `session_write_shift` |
+| POST /exports, even if the caller exported earlier | `session_workflow_shift` |
+| Third distinct unfamiliar job read in five seconds | `session_resource_shift` |
+
+A retry of the same ID counts once. The burst includes pending reads
+and the proposed request. Failed or cancelled reads release their places.
+New IDs stay outside the established set until the baseline expires.
+Returning to the original job can keep that baseline active. Findings
+report counts. In observe mode the host still forwards the request.
+
+**Configuration.** Omit the section to disable this layer. Use one ID
+namespace per policy. Each resource template has exactly one `{id}` segment.
+Literal segments and roles ignore ASCII case. Decoded IDs preserve case.
+Query fields do not select IDs. Optional `sensitive_actions` entries are
+literal method and path pairs outside those templates. Omit the list for
+ordinary transitions. Each list accepts 1–32 entries.
+
+Choose 3–64 reads, at least one known ID and fewer known IDs than reads.
+Use a window of 2–3600 seconds, a shorter burst of at least one second
+and a threshold of 2–32 new IDs.
+
+**Session boundaries.** Use verified certificate identity or a verified
+JWT with a resolved principal, scope and matching role. A shared certificate
+shares history. A distinct verified token session starts cold. If a handoff
+needs immediate access, use a separate verified session or exclude that
+workflow. Keep [authorization checks](access.md) in place throughout.
+
+History stays local to one engine, separately for observe and enforce.
+Policy changes clear it. Each mode tracks up to 4,096 sessions. At capacity
+new sessions stay untracked until space expires. A 65th simultaneous
+unfamiliar read can return a temporary `session_change_capacity` conflict.
+
+See the [paired tests and dispatch replay](../../behavior-bench/TUNING.md#changes-after-a-trusted-start)
+for measured false flags.

@@ -140,6 +140,13 @@ impl Engine {
                 self.settle(&mut shadow, ctx, hit)
             })
             .or_else(|| {
+                if !layers.contains(Layer::SessionChange) || ctx.would_block() {
+                    return None;
+                }
+                let hit = self.screen_change(ctx, req)?;
+                self.settle(&mut shadow, ctx, hit)
+            })
+            .or_else(|| {
                 let ticket = action?;
                 if ctx.would_block() {
                     return None;
@@ -308,6 +315,52 @@ impl Engine {
             .unwrap_or_else(PoisonError::into_inner)
             .check_write(principal, ctx.enforcing(), &rules, now)?;
         Some(Self::consumption_hit(excess))
+    }
+
+    fn screen_change(&self, ctx: &RequestContext, req: &RequestView<'_>) -> Option<Hit> {
+        let policy = self.policy();
+        let rule = policy.session_changes.as_ref()?;
+        let sample = rule.sample(ctx, req, &self.record_hash)?;
+        let mut tracker = self.change[usize::from(ctx.enforcing())]
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        use crate::session_change::Rejection;
+        let (reason, detail, disposition) =
+            match tracker.screen(rule, sample, self.clock.now_unix_secs()) {
+                Ok(ticket) => {
+                    if let Some(t) = ticket {
+                        if ctx.change.set(t).is_err() {
+                            return Some(Self::reservation_hit("reservation_already_screened"));
+                        }
+                    }
+                    return None;
+                }
+                Err(Rejection::Capacity) => (
+                    "session_change_capacity",
+                    Detail::None,
+                    Disposition::Conflict,
+                ),
+                Err(Rejection::Shift {
+                    reason,
+                    baseline_reads,
+                    known_resources,
+                    new_resources,
+                }) => (
+                    reason,
+                    Detail::SessionChange {
+                        baseline_reads,
+                        known_resources,
+                        new_resources,
+                    },
+                    Disposition::Deny,
+                ),
+            };
+        let mut finding = Finding::new(Layer::SessionChange, disposition, reason, None);
+        finding.detail = detail;
+        Some(Hit {
+            finding,
+            penalty: Penalty::None,
+        })
     }
 
     pub(super) fn adaptive_hit(error: crate::adaptive::Rejection) -> Hit {

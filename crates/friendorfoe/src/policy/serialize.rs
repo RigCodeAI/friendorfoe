@@ -390,6 +390,9 @@ impl PolicyConfig {
         if let Some(rule) = &self.campaign {
             root_fields.push(field("campaign", rule.to_json()));
         }
+        if let Some(rule) = &self.session_changes {
+            root_fields.push(field("session_changes", rule.to_json()));
+        }
         if let Some(adaptive) = &self.adaptive_baselines {
             root_fields.push(field("adaptive_baselines", adaptive.to_json()));
         }

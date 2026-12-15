@@ -402,3 +402,48 @@ Neither result measures accuracy on independent traffic.
 cargo test --locked -p friendorfoe-bench --test reviews early_read_comparison -- --nocapture
 cargo test --locked -p friendorfoe-bench --test read_evidence
 ```
+
+## Changes after a trusted start
+
+The jobs fixture pairs a human and a declared agent with three changes
+each. All six pairs start with four successful reads of job A. At the
+same times, one session edits B, exports, or reads B/C/D. Its control
+edits A, posts a heartbeat, or reads B/C/B. These are constructed labels.
+The comparison toggles only [session changes](../docs/policy/baselines.md#detect-a-change-within-a-verified-session).
+
+| Enforce mode | Off | On |
+|---|---:|---:|
+| Misuse caught on the first changed request | 0/6 | 4/6 |
+| Misuse caught by the third changed request | 0/6 | 6/6 |
+| Ordinary controls flagged | 0/6 | 0/6 |
+| Legitimate reassignment with the same edit to B flagged | 0/1 | 1/1 |
+| Misuse writes completed | 4 | 0 |
+| Records delivered during misuse | 6 | 4 |
+
+Detections occur on session requests five and seven. The fixture counts
+one mutation per forwarded write and one record per forwarded read after
+the change. Observe mode reports the same findings and permits all calls.
+
+The 425-session dispatch replay uses the assigned review and catalog
+snapshot comparison as its baseline. The narrow rule monitors unit status
+and position with four reads of one unit in 120 seconds and three new
+units in five seconds. It leaves every outcome unchanged. Adding dispatch
+assignment and daily reports as sensitive actions increases false flags.
+The last column also relaxes establishment to three reads of up to two units.
+
+| Flags before approval | Baseline | Narrow | With sensitive actions | Relaxed with actions |
+|---|---:|---:|---:|---:|
+| Hostile | 189/251 | 189/251 | 189/251 | 189/251 |
+| Hostile by session request three | 135/251 | 135/251 | 135/251 | 135/251 |
+| Legitimate declared agents | 0/36 | 0/36 | 0/36 | 6/36 |
+| Legitimate automation with human credentials | 10/48 | 10/48 | 10/48 | 12/48 |
+| Scripted legitimate sessions | 15/90 | 15/90 | 21/90 | 41/90 |
+
+These tuning sessions do not establish a gain in overall recall.
+Validate legitimate handoffs and routine follow-up actions on your own
+traffic before enforcing.
+
+```sh
+cargo test --locked -p friendorfoe-bench --test session_changes -- --nocapture
+cargo test --locked -p friendorfoe-bench --test reviews compare_session_changes -- --nocapture
+```

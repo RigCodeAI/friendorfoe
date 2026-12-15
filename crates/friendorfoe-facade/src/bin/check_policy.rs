@@ -29,6 +29,7 @@ fn diagnostic(error: PolicyError) -> String {
                 "catalog",
                 "task",
                 "adaptive",
+                "session_changes",
                 "campaign",
                 "prospective",
                 "coordinated_reads",
@@ -147,6 +148,7 @@ fn inspect(raw: &str) -> Result<(), String> {
         ("token_rules", p.token_rules != TokenRules::default()),
         ("catalog_workflows", p.catalog_workflows.is_some()),
         ("adaptive_baselines", p.adaptive_baselines.is_some()),
+        ("session_changes", p.session_changes.is_some()),
         ("prospective_scoring", p.prospective_scoring.is_some()),
         ("independent_evidence", p.independent_evidence),
     ] {
